@@ -271,24 +271,35 @@ static void session_xauthority(void) {
             break;
         }
 }
+static GtkWidget *canvas;
+// GTK scales X11 backing buffers for integer GDK_SCALE. Fractional KDE
+// scaling is exposed as font DPI (XSETTINGS Xft/DPI) instead; scale the whole
+// drawing with it.
+static void apply_scale(void) {
+    double dpi = gdk_screen_get_resolution(gdk_screen_get_default());
+    widget_scale = dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0;
+    gtk_widget_set_size_request(canvas, widget_pixels(260), widget_pixels(52));
+    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
+    gtk_window_resize(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
+}
+static void resolution_changed(G_GNUC_UNUSED GdkScreen *screen, G_GNUC_UNUSED GParamSpec *pspec,
+                               G_GNUC_UNUSED void *user) {
+    apply_scale();
+    // Recompute the position for the new size on the next update.
+    g_clear_pointer(&last_position, g_free);
+    gtk_widget_queue_draw(window);
+}
 int overlay_run(void) {
     session_xauthority();
     if (!gtk_init_check(NULL, NULL))
         return 1;
-    // GTK scales X11 backing buffers for integer GDK_SCALE. Fractional KDE
-    // scaling is exposed as font DPI instead; scale the whole drawing with it.
-    double dpi = gdk_screen_get_resolution(gdk_screen_get_default());
-    widget_scale = dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0;
-    // The user prefers the KDE HUD 20% larger than its DPI-scaled size.
-    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
-    if (desktop && strstr(desktop, "KDE"))
-        widget_scale *= 1.2;
     window = gtk_window_new(GTK_WINDOW_POPUP);
     gtk_window_set_title(GTK_WINDOW(window), "Givoice widget");
-    GtkWidget *canvas = gtk_drawing_area_new();
-    gtk_widget_set_size_request(canvas, widget_pixels(260), widget_pixels(52));
+    canvas = gtk_drawing_area_new();
     gtk_container_add(GTK_CONTAINER(window), canvas);
-    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
+    apply_scale();
+    // The overlay outlives display changes; follow OS scale changes live.
+    g_signal_connect(gdk_screen_get_default(), "notify::resolution", G_CALLBACK(resolution_changed), NULL);
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
     gtk_window_set_accept_focus(GTK_WINDOW(window), FALSE);
     gtk_window_set_focus_on_map(GTK_WINDOW(window), FALSE);

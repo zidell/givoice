@@ -195,9 +195,8 @@ that verifies held recording keys, toggle cancellation, modifier Escape,
 swallowed press/release, and normal Escape delivery while idle.
 The positioned non-activating widget uses GTK through Ubuntu's XWayland; it
 receives no keyboard or pointer input. Its background, text, waveform and margins
-follow XWayland DPI scaling. On KDE the widget adds 20% to the DPI-scaled
-size for readability (about 436×87 physical pixels at 140% when GTK uses an
-X11 scale of one). The main settings app remains Wayland native.
+follow XWayland DPI scaling and update live when the OS display scale changes.
+The main settings app remains Wayland native.
 Existing macOS and Windows implementations are unchanged.
 
 ## KDE Plasma 6 keyboard helper
