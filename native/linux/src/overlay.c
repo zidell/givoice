@@ -274,10 +274,15 @@ static void session_xauthority(void) {
 static GtkWidget *canvas;
 // GTK scales X11 backing buffers for integer GDK_SCALE. Fractional KDE
 // scaling is exposed as font DPI (XSETTINGS Xft/DPI) instead; scale the whole
-// drawing with it.
+// drawing with it. Enlarge the widget by another 20% only on KDE.
 static void apply_scale(void) {
     double dpi = gdk_screen_get_resolution(gdk_screen_get_default());
-    widget_scale = dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0;
+    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    g_auto(GStrv) desktops = g_strsplit(desktop ? desktop : "", ":", -1);
+    gboolean kde = FALSE;
+    for (int i = 0; desktops[i]; i++)
+        kde |= g_ascii_strcasecmp(desktops[i], "KDE") == 0;
+    widget_scale = (kde ? 1.2 : 1.0) * (dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0);
     gtk_widget_set_size_request(canvas, widget_pixels(260), widget_pixels(52));
     gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
     gtk_window_resize(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));

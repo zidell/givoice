@@ -196,6 +196,8 @@ swallowed press/release, and normal Escape delivery while idle.
 The positioned non-activating widget uses GTK through Ubuntu's XWayland; it
 receives no keyboard or pointer input. Its background, text, waveform and margins
 follow XWayland DPI scaling and update live when the OS display scale changes.
+On KDE only, the complete widget is enlarged by an additional 20%; other Linux
+desktops retain their original size.
 The main settings app remains Wayland native.
 Existing macOS and Windows implementations are unchanged.
 
