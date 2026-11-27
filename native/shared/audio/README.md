@@ -20,12 +20,22 @@ overlapping speech.
   whose peak frame power is below background +6 dB. Apply this filter only when
   another voiced frame reaches that contrast; sustained or low-contrast speech
   retains VAD decisions. Digital-zero frames are always non-speech.
+- Adapt to each recording's stationary background, even if VAD labels that
+  background as speech. Analyze one-second windows every 500 ms; require their
+  frame powers to stay within 3 dB. Estimate background from the lower 20th
+  percentile of non-periodic steady-window powers, capped by a lower reliable
+  VAD-negative estimate when available. Never use the full recording's average.
+  Require 100 ms of VAD-positive foreground continuously at background +6 dB.
+  Only then clear steady, non-periodic windows entirely below background +3 dB.
+  Retain varying/ambiguous sound and protect steady periodic voice (normalized
+  autocorrelation >0.35), including overlaps between protected and noise windows.
+  Existing one-second minimum gaps and 300 ms speech padding still apply.
 - These are conservative project defaults, not a universal dB standard. They
   prioritize preserving speech over trimming every noise-only interval.
 - Unsupported files or preprocessing/write errors use the original audio.
   Prepared files are temporary, and cancellation/completion removes them.
 - After the existing trim decisions, encode the remaining audio as Opus/WebM.
-  The trim thresholds above are unchanged. Encoder failure retains the trimmed
+  Encoder failure retains the trimmed
   WAV, or the original if trimming was not needed. Captures shorter than one
   20 ms codec frame retain WAV. Legacy local system STT retains its WAV path.
   Preserve codec lookahead and final sample padding so word endings survive.
@@ -148,6 +158,32 @@ existing transcription HTTP completion logs to distinguish completed requests.
 The combined byte fields include unchanged recordings in the savings denominator.
 `compressed` reports the final WebM size, including both any prior trimming and
 encoding savings. `trimmed` now means encoding failed but a trimmed WAV survived.
+
+### 2026-11-27: recording-relative stationary background
+
+Extend the earlier isolated-noise filter with the conservative per-recording
+policy above. Absolute microphone level is not a deletion criterion. Low
+foreground/background contrast or a missing reliable stationary background keeps
+the existing VAD decisions. Only the decision mask changes; original/retained
+audio samples and the 16 kbps encoder are unchanged. A periodic quiet vowel gets
+priority over overlapping noise candidates so two cuts cannot join through it.
+This trims background-only time; it does not remove noise overlapping speech or
+identify the user's voice against other speakers.
+
+The public 5.4-second speech fixture mixed with uniform +/-2048 PCM16 noise and
+four-second noisy waits became 6.80 seconds rather than the prior 13.40 seconds.
+All annotated speech plus 100 ms remained sample-identical. The same protection
+passes with gain 0.1, alongside the earlier gain-0.03/low-noise cases and a quiet
+sustained 220 Hz vowel between loud noisy waits. Heuristics are project defaults,
+not universal speech/noise boundaries; keep adjustment evidence here.
+
+Interleaved seven-run Linux medians for trim-only processing: the 21.12/21.70/
+78.98-second outdoor originals added 0.225/0.036/0.412 ms respectively, retaining
+their original durations because no confident steady background qualified.
+The 27.60-second quiet reference added 0.081 ms, kept its prior 23.64-second
+result and preserved the reference word span plus 100 ms. The 13.40-second loud
+white-noise fixture added 3.694 ms (3.298 -> 6.992 ms), while shortening to 6.80 s.
+These are local CPU measurements, excluding Opus, network and STT latency.
 
 ## Dependency and checks
 

@@ -95,6 +95,35 @@ for gain in (.1, .03):
     assert status == 1 and mixed_pcm[:protected_end] in result[44:]
 # The fixture's remaining tail is unspoken audio; preserving that noise is not a goal.
 
+# A loud stationary background can keep mode-0 VAD positive. Adapt to its level
+# without cutting annotated speech, even when microphone gain changes together.
+rng = random.Random(129)
+loud_wait = array.array('h', [rng.randint(-2048, 2048) for _ in range(16000 * 4)])
+speech_samples = array.array('h', speech)
+if sys.byteorder != 'little': speech_samples.byteswap()
+mixed_samples = array.array('h', [s + rng.randint(-2048, 2048) for s in speech_samples])
+for gain in (1, .1):
+    def scaled(values):
+        pcm = array.array('h', [round(v * gain) for v in values])
+        if sys.byteorder != 'little': pcm.byteswap()
+        return pcm.tobytes()
+    mixed_pcm = scaled(mixed_samples)
+    original = wav(scaled(loud_wait) + mixed_pcm + scaled(loud_wait))
+    status, result = trim(original)
+    assert status == 1 and len(result) < len(original) * .7
+    assert mixed_pcm[:protected_end] in result[44:], 'Adaptive trim cut annotated speech'
+
+# A sustained soft vowel-like tone must not become a bridge between two
+# background cuts, even if its absolute level is lower than the background.
+vowel = array.array('h', [round(1000 * math.sin(2 * math.pi * 220 * i / 16000))
+                         for i in range(16000)])
+if sys.byteorder != 'little':
+    vowel.byteswap()
+    loud_wait.byteswap()
+original = wav(loud_wait.tobytes() + vowel.tobytes() + loud_wait.tobytes() + speech)
+status, result = trim(original)
+assert vowel.tobytes() in (result or original)[44:], 'Adaptive cuts lost a quiet sustained vowel'
+
 # RIFF chunk offsets, alignment and final partial frames.
 extra = wav(bytes(96000) + speech + bytes(96000))
 with_metadata = extra[:12] + b'JUNK' + struct.pack('<I', 3) + b'abc\0' + extra[12:]
@@ -113,4 +142,4 @@ assert status == 1 and word in result[44:]
 assert trim(wav(speech, 48000))[0] == -1
 for malformed in (b'', b'RIFF', wav(speech)[:-1], b'garbage' * 100):
     assert trim(malformed)[0] == -1
-print('PASS: silence, real/quiet speech preservation, white noise, long/short gaps, metadata, malformed WAV, immutable originals')
+print('PASS: silence, real/quiet speech preservation, adaptive loud background at two gains, sustained quiet vowel, long/short gaps, metadata, malformed WAV, immutable originals')
