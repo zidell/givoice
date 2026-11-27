@@ -19,7 +19,7 @@ static gboolean minimal;
 static char elapsed[16] = "00:00";
 static const char *spinner_frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
 static void apply_scale(void);
-static int widget_width(void) { return minimal ? 72 : 260; }
+static int widget_width(void) { return minimal ? 69 : 260; }
 static int widget_height(void) { return minimal ? 30 : 52; }
 static int widget_pixels(double logical) {
     return (int)round(logical * widget_scale);
@@ -238,7 +238,7 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
             cairo_arc(cr, 14, 15, 4, 0, 2 * G_PI);
             cairo_fill(cr);
         }
-        draw_text(cr, elapsed, 28, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
+        draw_text(cr, elapsed, 25, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
         return TRUE;
     }
     if (recording) {

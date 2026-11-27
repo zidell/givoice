@@ -136,7 +136,7 @@ is no longer offered in Settings. Saved service keys and models are retained.
 
 The placement picker has 15 choices: hidden, seven regular positions, and seven
 minimal positions. Minimal positions use the `minimal_` prefix, such as
-`minimal_bottom_center`. The minimal widget is 72 x 30 logical pixels: a red
+`minimal_bottom_center`. The minimal widget is 69 x 30 logical pixels: a red
 recording dot and elapsed mm:ss, without a separate volume bar. The dot diameter
 responds to the strongest existing spectrum band, from 6 pixels when quiet up
 to 12 pixels at full level. During transcription the dot becomes

@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
     cairo_surface_flush(surface);
     data = cairo_image_surface_get_data(surface);
     stride = cairo_image_surface_get_stride(surface);
-    g_assert_cmpint(widget_width(), ==, 72);
+    g_assert_cmpint(widget_width(), ==, 69);
     g_assert_cmpint(widget_height(), ==, 30);
     g_assert_cmpint(data[3], ==, 0);
     g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
@@ -142,6 +142,6 @@ int main(int argc, char **argv) {
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_print(
-        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 72x30 time/reactive dot and smooth persistent white pending dot\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 69x30 time/reactive dot and smooth persistent white pending dot\n");
     return 0;
 }

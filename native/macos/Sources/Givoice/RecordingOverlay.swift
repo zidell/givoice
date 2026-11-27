@@ -73,7 +73,7 @@ final class RecordingOverlay {
     }
 
     private var minimal = false
-    private var width: CGFloat { minimal ? 72 : 260 }
+    private var width: CGFloat { minimal ? 69 : 260 }
     private var height: CGFloat { minimal ? 30 : 52 }
     private let dot = CALayer()
     private var elapsed = "00:00"
@@ -130,7 +130,7 @@ final class RecordingOverlay {
         self.state = state
         window.setContentSize(NSSize(width: width, height: height))
         window.contentView?.layer?.cornerRadius = height / 2
-        label.frame = minimal ? NSRect(x: 28, y: 6, width: 44, height: 18)
+        label.frame = minimal ? NSRect(x: 25, y: 6, width: 44, height: 18)
                               : NSRect(x: 20, y: 15, width: 165, height: 22)
         label.font = minimal ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
                              : .systemFont(ofSize: 14, weight: .medium)

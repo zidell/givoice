@@ -60,7 +60,7 @@ impl Position {
         self.0 == HIDDEN_POSITION
     }
     fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
-    fn size(self) -> (i32, i32) { if self.is_minimal() { (72, 30) } else { (WIDTH, HEIGHT) } }
+    fn size(self) -> (i32, i32) { if self.is_minimal() { (69, 30) } else { (WIDTH, HEIGHT) } }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
@@ -367,7 +367,7 @@ unsafe extern "system" fn procedure(
                     if !font.is_null() { SelectObject(dc, font as _); }
                     SetTextColor(dc, if data.time_warning { 0x005959ff } else { 0x00ffffff });
                     let time: Vec<u16> = data.elapsed.encode_utf16().collect();
-                    TextOutW(dc, 28, 7, time.as_ptr(), time.len() as i32);
+                    TextOutW(dc, 25, 7, time.as_ptr(), time.len() as i32);
                     SelectObject(dc, old_font);
                     if !font.is_null() { DeleteObject(font as _); }
                     SelectObject(dc, old_pen);
@@ -467,8 +467,8 @@ mod tests {
     #[test]
     fn places_widget_at_the_requested_corner() {
         assert_eq!(Position::parse("minimal_top_left").origin(WORK), (8, 8));
-        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 72 - 8, 1080 - 30 - 8));
-        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 72) / 2, (1080 - 30) / 2));
+        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 69 - 8, 1080 - 30 - 8));
+        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 69) / 2, (1080 - 30) / 2));
         assert_eq!(super::POSITIONS.len(), 15);
         assert_eq!(Position::parse("top_left").origin(WORK), (MARGIN, MARGIN));
         assert_eq!(
