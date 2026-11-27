@@ -97,7 +97,18 @@ separately for GNOME and KDE so switching cannot overwrite the other grant.
 4. Focus the target text field, hold the recording shortcut, speak, then release.
    Holding it for more than a second stops recording on release; a shorter tap keeps
    recording until the next press. The recording button and tray menu always use toggle mode. Recording started from the app UI produces a
-   result for manual copying, because that UI has keyboard focus.
+   result for manual copying on normal stop, because that UI has keyboard focus.
+
+During toggle recording with a visible widget, plain Enter or
+keypad Enter finishes the current turn, transcribes it, pastes and sends it, then
+starts the next toggle recording after input finishes. This explicit send ignores
+`auto_send=false`; Shift+Enter and hold-to-record are unaffected. Escape cancels
+continuation, and failed/empty results do not send or restart. The existing
+GNOME Shell/KWin input integration captures Enter before it reaches the target
+app and retains repeats/key-up. `native/linux/test.sh --turn` checks production
+turn handling with fake transcription/input and no microphone, network or desktop
+key injection. `--kde-escape` also checks Enter/keypad Enter and modifier bypass
+in a private focused test window.
 
 On GNOME and KDE Plasma Wayland the app uses the **GlobalShortcuts**, **RemoteDesktop** (keyboard),
 and, where available, **Clipboard** desktop portals. It also works on X11 when
@@ -224,6 +235,9 @@ Log in again after the initial helper installation, or load the bootstrap in KWi
 Givoice also requests helper loading at startup. The helper observes Givoice's
 D-Bus recording state, releases its cancellation state when the app exits, and
 keeps a consumed Escape held through key-up without touching the recording shortcut.
+The Enter-capable helper uses a new plugin ID (`givoice-shortcuts-v3`) so KWin
+does not reuse an older library cached in the current session. Startup unloads
+the earlier helper before loading this one.
 
 Quit idle Givoice, then run `native/linux/test.sh --kde-escape` in a live KDE
 session. The private test injects keys only while its test window has focus,

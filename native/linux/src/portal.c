@@ -313,6 +313,15 @@ static void escape_method(GDBusConnection *bus, const char *sender, const char *
     Portal *p = user;
     if (g_str_equal(method, "GetState")) {
         g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", p->escape_active));
+    } else if (g_str_equal(method, "GetSubmitState")) {
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", p->submit_active));
+    } else if (g_str_equal(method, "Submit")) {
+        gboolean down;
+        g_variant_get(parameters, "(b)", &down);
+        p->submit_down = down;
+        if (down && p->submit_active && p->event)
+            p->event("submit", TRUE, p->user);
+        g_dbus_method_invocation_return_value(invocation, NULL);
     } else if (g_str_equal(method, "GetTrigger")) {
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(s)", p->native_shortcut ? p->preferred_trigger : ""));
@@ -337,6 +346,13 @@ void portal_capture_escape(Portal *p, gboolean active) {
         g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
                                       "StateChanged", g_variant_new("(b)", active), NULL);
 }
+void portal_capture_submit(Portal *p, gboolean active) {
+    if (p->submit_active == active) return;
+    p->submit_active = active;
+    if (p->bus && p->escape_registration)
+        g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
+                                      "SubmitStateChanged", g_variant_new("(b)", active), NULL);
+}
 gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error) {
     *p = (Portal){.event = event, .user = user};
     p->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, error);
@@ -345,6 +361,9 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
     g_autoptr(GDBusNodeInfo) escape_info = g_dbus_node_info_new_for_xml(
         "<node><interface name='" ESCAPE_IFACE "'>"
         "<method name='GetState'><arg type='b' direction='out'/></method>"
+        "<method name='GetSubmitState'><arg type='b' direction='out'/></method>"
+        "<method name='Submit'><arg type='b' direction='in'/></method>"
+        "<signal name='SubmitStateChanged'><arg type='b'/></signal>"
         "<method name='GetTrigger'><arg type='s' direction='out'/></method>"
         "<method name='Record'><arg type='b' direction='in'/></method>"
         "<signal name='TriggerChanged'><arg type='s'/></signal>"
@@ -356,12 +375,12 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
     const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
     if (desktop && strstr(desktop, "KDE")) {
         // Retire the earlier Escape-only / Right-Alt-only effects on upgrades.
-        const char *legacy[] = {"givoice-escape", "givoice-input"};
+        const char *legacy[] = {"givoice-escape", "givoice-input", "givoice-shortcuts"};
         for (guint i = 0; i < G_N_ELEMENTS(legacy); i++)
             g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
                 "unloadEffect", g_variant_new("(s)", legacy[i]), NULL, 0, 3000, NULL, NULL, NULL);
         g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
-            "loadEffect", g_variant_new("(s)", "givoice-shortcuts"), NULL, 0, 3000,
+            "loadEffect", g_variant_new("(s)", "givoice-shortcuts-v3"), NULL, 0, 3000,
             NULL, NULL, NULL);
     }
     // New portals require an application identity for unsandboxed native applications.

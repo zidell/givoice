@@ -49,6 +49,8 @@ typedef struct {
     guint timer;
     gboolean from_shortcut;
     gboolean trigger_down;
+    gboolean toggle_recording, continue_turn, restart_after_paste;
+    guint turn_generation;
     // 지금 누르고 있는 단축키가 녹음을 시작했다면 그 시각. 오래 누른 뒤 떼면 녹음을 끝낸다.
     gint64 press_started_recording_at;
     GCancellable *cancel, *models_cancel;
@@ -80,6 +82,10 @@ static void process_results(void);
 static void cancel_jobs(void);
 static void discard_settings(GtkWidget *w, void *user);
 static void keyboard_done(GVariant *values, const GError *error, void *user);
+static void update_submit_capture(void) {
+    portal_capture_submit(&app.portal, app.state == RECORDING && app.toggle_recording &&
+                          !g_str_equal(app.settings.overlay_position, "hidden"));
+}
 static void update_overlay(void) {
     if (app.closing)
         return;
@@ -107,6 +113,7 @@ static void set_state(State state) {
         state = TRANSCRIBING;
     app.state = state;
     portal_capture_escape(&app.portal, state != IDLE);
+    update_submit_capture();
     g_autofree char *event =
         g_strdup_printf("state=%d pending=%u", state, g_queue_get_length(&app.jobs));
     debug_log(event);
@@ -212,14 +219,21 @@ static void restart(GtkMenuItem *item, void *user) {
 static void toggle(GtkWidget *button, void *user) {
     (void)button;
     (void)user;
+    app.continue_turn = app.restart_after_paste = FALSE;
+    ++app.turn_generation;
     if (app.state == RECORDING || app.state == CONNECTING)
         stop_recording(FALSE);
-    else if (app.state == IDLE || app.state == TRANSCRIBING)
+    else if (app.state == IDLE || app.state == TRANSCRIBING) {
         start_recording(FALSE);
+        app.toggle_recording = TRUE;
+        update_submit_capture();
+    }
 }
 static void cancel_action(GtkWidget *button, void *user) {
     (void)button;
     (void)user;
+    app.continue_turn = app.restart_after_paste = FALSE;
+    ++app.turn_generation;
     if (app.state == RECORDING || app.state == CONNECTING)
         stop_recording(TRUE);
     cancel_jobs();
@@ -239,6 +253,14 @@ static gboolean key_press(GtkWidget *w, GdkEventKey *event, void *user) {
 #define HOLD_TO_TALK_US G_USEC_PER_SEC
 static void shortcut(const char *id, gboolean pressed, void *user) {
     (void)user;
+    if (g_str_equal(id, "submit")) {
+        if (pressed && app.portal.submit_active) {
+            ++app.turn_generation;
+            app.continue_turn = TRUE;
+            stop_recording(FALSE);
+        }
+        return;
+    }
     if (g_str_equal(id, "cancel")) {
         if (pressed)
             cancel_action(NULL, NULL);
@@ -251,6 +273,8 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
     app.trigger_down = pressed;
     debug_log(pressed ? "record shortcut pressed" : "record shortcut released");
     if (pressed) {
+        app.continue_turn = app.restart_after_paste = FALSE;
+        ++app.turn_generation;
         if (app.state == IDLE || app.state == TRANSCRIBING) {
             start_recording(TRUE);
             if (app.state == RECORDING || app.state == CONNECTING)
@@ -266,6 +290,10 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
     if (held_since && g_get_monotonic_time() - held_since >= HOLD_TO_TALK_US &&
         (app.state == RECORDING || app.state == CONNECTING))
         stop_recording(FALSE);
+    else if (held_since && (app.state == RECORDING || app.state == CONNECTING)) {
+        app.toggle_recording = TRUE;
+        update_submit_capture();
+    }
 }
 static void binding_done(GVariant *values, const GError *error, void *user) {
     (void)user;
@@ -441,7 +469,8 @@ typedef struct {
     char *path, *text;
     GError *error;
     GCancellable *cancel;
-    gboolean paste, ready;
+    gboolean paste, ready, submit;
+    guint turn_generation;
     guint references;
 } Job;
 static void job_free(void *data) {
@@ -467,6 +496,20 @@ static void finish_paste(gboolean success) {
     app.paste_timer = 0;
     app.paste_index = 0;
     app.pasting_text = FALSE;
+    gboolean restart = success && app.continue_turn && app.restart_after_paste;
+    app.restart_after_paste = FALSE;
+    if (!success) app.continue_turn = FALSE;
+    if (restart) {
+        app.continue_turn = FALSE;
+        start_recording(TRUE);
+        app.toggle_recording = TRUE;
+        update_submit_capture();
+        if (app.state != RECORDING && app.state != CONNECTING) {
+            set_state(IDLE);
+            process_results();
+        }
+        return;
+    }
     if (app.state != RECORDING && app.state != CONNECTING) {
         set_state(IDLE);
         if (success)
@@ -476,6 +519,7 @@ static void finish_paste(gboolean success) {
 }
 static gboolean paste_tick(void *user) {
     (void)user;
+    if (app.portal.submit_down) return G_SOURCE_CONTINUE;
     if ((app.state == RECORDING || app.state == CONNECTING) && !app.paste_key_phase)
         return G_SOURCE_CONTINUE;
     if (app.portal.keyboard_pending)
@@ -568,7 +612,9 @@ static void paste_last_result(GtkMenuItem *item, void *user) {
     set_status("마지막 결과를 다시 입력하고 있습니다…");
 }
 static void deliver(Job *j) {
+    gboolean resume = j->submit && j->turn_generation == app.turn_generation && app.continue_turn;
     if (j->error) {
+        if (resume) app.continue_turn = FALSE;
         set_status(g_error_matches(j->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
                        ? "취소했습니다. 녹음 원본은 보관됩니다."
                        : j->error->message);
@@ -577,6 +623,7 @@ static void deliver(Job *j) {
     g_autofree char *text = apply_replacements(j->text, j->settings.replacements);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
     if (!*text) {
+        if (resume) app.continue_turn = FALSE;
         set_status("인식된 음성이 없습니다");
         return;
     }
@@ -584,10 +631,12 @@ static void deliver(Job *j) {
     app.last_result = g_strdup(text);
     update_last_result_item();
     if (j->paste && app.portal.keyboard) {
-        debug_log(j->settings.auto_send ? "automatic input queued with Enter" :
+        gboolean send = j->submit || j->settings.auto_send;
+        app.restart_after_paste = resume;
+        debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
         g_autofree char *with_enter =
-            g_strconcat(text, j->settings.auto_send ? "[enter]" : "", NULL);
+            g_strconcat(text, send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
@@ -595,6 +644,7 @@ static void deliver(Job *j) {
         set_state(TRANSCRIBING);
         set_status("인식한 내용을 입력하고 있습니다…");
     } else {
+        if (resume) app.continue_turn = FALSE;
         debug_log(j->paste ? "delivery copied only: keyboard permission missing" :
                              "delivery copied only: recording started from settings");
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text, -1);
@@ -776,6 +826,7 @@ static void context_state(pa_context *context, void *user) {
 static void start_recording(gboolean from_shortcut) {
     if (app.state == RECORDING || app.state == CONNECTING)
         return;
+    app.toggle_recording = FALSE;
     if (!provider_from_key(app.settings.api_key)) {
         set_status("설정에서 API 키를 입력하고 저장하세요");
         if (!from_shortcut)
@@ -856,6 +907,7 @@ static void stop_recording(gboolean cancel) {
     }
     set_state(IDLE);
     if (!ok) {
+        app.continue_turn = FALSE;
         set_status("녹음 파일 저장 실패");
         return;
     }
@@ -865,6 +917,7 @@ static void stop_recording(gboolean cancel) {
         return;
     }
     if (app.bytes < 9600) {
+        app.continue_turn = FALSE;
         set_status("녹음이 너무 짧습니다. 조금 더 길게 말하세요.");
         process_results();
         return;
@@ -872,7 +925,9 @@ static void stop_recording(gboolean cancel) {
     Job *j = g_new0(Job, 1);
     settings_copy(&j->settings, &app.settings);
     j->path = g_strdup(app.wav);
-    j->paste = app.from_shortcut;
+    j->submit = app.continue_turn;
+    j->paste = app.from_shortcut || j->submit;
+    j->turn_generation = app.turn_generation;
     j->cancel = g_cancellable_new();
     j->references = 2;
     g_queue_push_tail(&app.jobs, j);

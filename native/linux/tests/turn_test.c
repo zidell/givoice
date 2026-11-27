@@ -1,0 +1,191 @@
+// Exercise production turn handling without microphone access, network requests,
+// clipboard changes or injected desktop keys. Only invisible GTK objects exist.
+#define transcribe fixture_transcribe
+#define portal_key fixture_key
+#define portal_set_text fixture_text
+#define pa_context_connect fixture_connect
+#define gtk_clipboard_set_text fixture_clipboard
+#define main givoice_app_main
+#include "../src/main.c"
+#undef main
+
+static int sent_enters, sent_texts;
+static gboolean fail_transcription, empty_transcription;
+void fixture_clipboard(GtkClipboard *clipboard, const gchar *text, gint length) {
+    (void)clipboard; (void)text; (void)length;
+}
+char *fixture_transcribe(const char *path, const Settings *settings,
+                        GCancellable *cancel, GError **error) {
+    (void)path; (void)settings; (void)cancel;
+    if (fail_transcription) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "fixture error");
+        return NULL;
+    }
+    return g_strdup(empty_transcription ? "" : "다음 턴 검사");
+}
+gboolean fixture_key(Portal *portal, int symbol, gboolean down, GError **error) {
+    (void)portal; (void)error;
+    if (symbol == GDK_KEY_Return && down) sent_enters++;
+    return TRUE;
+}
+gboolean fixture_text(Portal *portal, const char *text, GError **error) {
+    (void)portal; (void)error;
+    g_assert_cmpstr(text, ==, "다음 턴 검사");
+    sent_texts++;
+    return TRUE;
+}
+int fixture_connect(pa_context *context, const char *server, pa_context_flags_t flags,
+                    const pa_spawn_api *api) {
+    (void)context; (void)server; (void)flags; (void)api;
+    return 0;
+}
+static void recording(gboolean toggle) {
+    app.toggle_recording = toggle;
+    app.from_shortcut = TRUE;
+    app.file = tmpfile();
+    g_assert_nonnull(app.file);
+    app.bytes = 16000;
+    app.started = g_get_monotonic_time();
+    set_state(RECORDING);
+}
+static void wait_for_result(void) {
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!g_queue_is_empty(&app.jobs) && g_get_monotonic_time() < deadline) {
+        g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+    g_assert_true(g_queue_is_empty(&app.jobs));
+    if (app.paste_timer) {
+        g_source_remove(app.paste_timer);
+        app.paste_timer = 0;
+    }
+}
+static void drain_paste(void) {
+    for (int i = 0; i < 100 && app.paste_steps; i++) paste_tick(NULL);
+    g_assert_null(app.paste_steps);
+}
+static void reset(void) {
+    cancel_action(NULL, NULL);
+    app.toggle_recording = FALSE;
+    app.portal.submit_down = FALSE;
+    fail_transcription = empty_transcription = FALSE;
+    sent_enters = sent_texts = 0;
+}
+int main(int argc, char **argv) {
+    gtk_init(&argc, &argv);
+    settings_init(&app.settings);
+    app.settings.auto_send = FALSE;
+    app.settings.sound_volume = 0;
+    app.settings.mute_during_recording = FALSE;
+    g_free(app.settings.api_key);
+    app.settings.api_key = g_strdup("gsk_fixture_no_network");
+    app.closing = TRUE; // No overlay subprocess/window in this fixture.
+    app.key = gtk_entry_new(); app.model = gtk_combo_box_text_new();
+    app.refresh = gtk_button_new(); app.status = gtk_label_new("");
+    app.menu_status = gtk_menu_item_new(); app.menu_last = gtk_menu_item_new();
+    app.result = gtk_text_view_new();
+    app.indicator = app_indicator_new_with_path("givoice-turn-fixture", "audio-input-microphone",
+                                    APP_INDICATOR_CATEGORY_APPLICATION_STATUS, NULL);
+    app.logs_dir = g_dir_make_tmp("givoice-turn-XXXXXX", NULL);
+    app.wav = g_build_filename(app.logs_dir, "fixture.wav", NULL);
+    app.portal.keyboard = g_strdup("/fixture/keyboard");
+    app.audio_loop = pa_glib_mainloop_new(NULL);
+
+    recording(FALSE);
+    g_assert_false(app.portal.submit_active); // Hold mode.
+    shortcut("submit", TRUE, NULL);
+    g_assert_cmpint(app.state, ==, RECORDING);
+    reset();
+    g_free(app.settings.overlay_position);
+    app.settings.overlay_position = g_strdup("hidden");
+    recording(TRUE);
+    g_assert_false(app.portal.submit_active);
+    reset();
+    g_free(app.settings.overlay_position);
+    app.settings.overlay_position = g_strdup("bottom_center");
+
+    for (int turn = 0; turn < 2; turn++) {
+        recording(TRUE);
+        g_assert_true(app.portal.submit_active);
+        shortcut("submit", TRUE, NULL);
+        shortcut("submit", TRUE, NULL); // A repeat cannot create another job.
+        g_assert_cmpuint(g_queue_get_length(&app.jobs), ==, 1);
+        g_assert_false(app.portal.submit_active);
+        wait_for_result();
+        g_assert_true(app.restart_after_paste);
+        app.portal.submit_down = TRUE;
+        paste_tick(NULL);
+        g_assert_cmpint(sent_texts, ==, 0); // Wait until physical Enter is released.
+        app.portal.submit_down = FALSE;
+        drain_paste();
+        g_assert_cmpint(sent_texts, ==, 1);
+        g_assert_cmpint(sent_enters, ==, 1); // Even though auto_send is disabled.
+        g_assert_cmpint(app.state, ==, CONNECTING); // New turn starts after send.
+        g_assert_true(app.toggle_recording);
+        reset();
+    }
+
+    toggle(NULL, NULL); // Tray/UI starts in toggle mode, too.
+    g_assert_true(app.toggle_recording);
+    g_assert_false(app.from_shortcut);
+    app.bytes = 16000;
+    set_state(RECORDING);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    drain_paste();
+    g_assert_cmpint(sent_enters, ==, 1);
+    g_assert_cmpint(app.state, ==, CONNECTING);
+    reset();
+
+    recording(TRUE);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    g_free(app.settings.api_key);
+    app.settings.api_key = g_strdup(""); // Failure to start the next turn settles idle.
+    drain_paste();
+    g_assert_cmpint(sent_enters, ==, 1);
+    g_assert_cmpint(app.state, ==, IDLE);
+    g_free(app.settings.api_key);
+    app.settings.api_key = g_strdup("gsk_fixture_no_network");
+    reset();
+
+    recording(TRUE);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    cancel_action(NULL, NULL); // Esc during queued input cancels restart and send.
+    g_assert_null(app.paste_steps);
+    g_assert_false(app.continue_turn);
+    g_assert_cmpint(app.state, ==, IDLE);
+    g_assert_cmpint(sent_enters, ==, 0);
+    reset();
+
+    recording(TRUE);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    app.continue_turn = app.restart_after_paste = FALSE; // Manual toggle stops chaining.
+    drain_paste();
+    g_assert_cmpint(app.state, ==, IDLE);
+    reset();
+
+    fail_transcription = TRUE;
+    recording(TRUE);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    g_assert_false(app.continue_turn);
+    g_assert_null(app.paste_steps);
+    g_assert_cmpint(sent_enters, ==, 0);
+    reset();
+    empty_transcription = TRUE;
+    recording(TRUE);
+    shortcut("submit", TRUE, NULL);
+    wait_for_result();
+    g_assert_false(app.continue_turn);
+    g_assert_null(app.paste_steps);
+    reset();
+
+    g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "
+            "forced send, two successive turns, restart after send, Esc/manual stop, errors/empty text\n");
+    pa_glib_mainloop_free(app.audio_loop);
+    g_remove(app.wav); g_rmdir(app.logs_dir);
+    return 0;
+}

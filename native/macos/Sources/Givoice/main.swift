@@ -16,6 +16,8 @@ private enum Phase {
 private final class TranscriptionJob {
     let transcriber = Transcriber()
     var result: Result<String, Error>?
+    var submit = false
+    var session = UUID()
 }
 
 private let keyCodes: [String: CGKeyCode] = [
@@ -30,9 +32,14 @@ private let keyCodes: [String: CGKeyCode] = [
     "f9": 101, "f10": 109, "f11": 103, "f12": 111,
 ]
 
+private let pasteEventMarker: Int64 = 0x47565041535445
+
 private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
                               event: CGEvent, userInfo: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     guard let userInfo else { return Unmanaged.passUnretained(event) }
+    if event.getIntegerValueField(.eventSourceUserData) == pasteEventMarker {
+        return Unmanaged.passUnretained(event)
+    }
     let app = Unmanaged<GivoiceApp>.fromOpaque(userInfo).takeUnretainedValue()
     var consumed = false
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -42,7 +49,8 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
         let flags = event.flags
         // The tap source runs on the main run loop, so the phase behind this
         // decision is the same one the handler below will act on.
-        consumed = app.consumesEscape(type: type, code: code)
+        consumed = app.consumesEscape(type: type, code: code) ||
+            app.consumesSubmit(type: type, code: code, flags: flags)
         DispatchQueue.main.async { app.handleKeyEvent(type: type, code: code, flags: flags) }
     }
     return consumed ? nil : Unmanaged.passUnretained(event)
@@ -57,9 +65,18 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     /// 마지막으로 붙여넣은 결과. 포커스가 다른 데로 가서 놓쳤을 때 메뉴에서 다시 붙여넣는다.
     private var lastResult: String?
     private var pasteScheduled = false
+    private var continueTurn = false
+    private var restartAfterPaste = false
+    private var toggleRecording = false {
+        didSet { updateSubmitHotKeys() }
+    }
+    private var submitHotKeys: [EventHotKeyRef] = []
+    private var submitHotKeysSuspended = false
+    private var submitKeysDown: Set<CGKeyCode> = []
     private var phase: Phase = .idle {
         didSet {
             guard oldValue != phase else { return }
+            updateSubmitHotKeys()
             updateStatusIcon()
             guard (oldValue == .idle) != (phase == .idle) else { return }
             if phase == .idle { unregisterEscapeHotKeys() } else { registerEscapeHotKeys() }
@@ -145,6 +162,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     private func cleanUpForExit() {
+        continueTurn = false
+        restartAfterPaste = false
+        toggleRecording = false
         if let escapeMonitor {
             NSEvent.removeMonitor(escapeMonitor)
             self.escapeMonitor = nil
@@ -279,10 +299,19 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                       eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()
-        let handlerStatus = InstallEventHandler(GetApplicationEventTarget(), { _, _, userInfo in
+        let handlerStatus = InstallEventHandler(GetApplicationEventTarget(), { _, event, userInfo in
             guard let userInfo else { return noErr }
             let app = Unmanaged<GivoiceApp>.fromOpaque(userInfo).takeUnretainedValue()
+            var identifier = EventHotKeyID()
+            guard let event,
+                  GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID), nil,
+                    UInt32(MemoryLayout<EventHotKeyID>.size), nil, &identifier) == noErr else { return noErr }
             DispatchQueue.main.async {
+                if identifier.id >= 100 {
+                    app.submitTurn()
+                    return
+                }
                 guard app.phase != .idle else { return }
                 DebugLog.shared.record("escape received by global hot key; cancelling recording/transcription")
                 app.cancelRecording()
@@ -331,6 +360,45 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         DebugLog.shared.record("global escape hot keys unregistered")
     }
 
+    private var canSubmitTurn: Bool {
+        phase == .recording && toggleRecording && overlayPosition.showsWidget &&
+            triggerKeyCode() != 36 && triggerKeyCode() != 76
+    }
+
+    private func updateSubmitHotKeys() {
+        if !canSubmitTurn || submitHotKeysSuspended {
+            submitHotKeys.forEach { _ = UnregisterEventHotKey($0) }
+            submitHotKeys = []
+        } else if submitHotKeys.isEmpty, escapeHotKeyHandler != nil {
+            for (index, code) in [kVK_Return, kVK_ANSI_KeypadEnter].enumerated() {
+                var hotKey: EventHotKeyRef?
+                let identifier = EventHotKeyID(signature: OSType(0x4B534553), id: UInt32(100 + index))
+                if RegisterEventHotKey(UInt32(code), 0, identifier,
+                    GetApplicationEventTarget(), 0, &hotKey) == noErr, let hotKey {
+                    submitHotKeys.append(hotKey)
+                }
+            }
+        }
+    }
+
+    func consumesSubmit(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) -> Bool {
+        guard code == 36 || code == 76 else { return false }
+        if type == .keyUp, submitKeysDown.remove(code) != nil { return true }
+        guard type == .keyDown else { return false }
+        if submitKeysDown.contains(code) { return true }
+        guard canSubmitTurn,
+              flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+            else { return false }
+        submitKeysDown.insert(code)
+        return true
+    }
+
+    private func submitTurn() {
+        guard canSubmitTurn else { return }
+        continueTurn = true
+        stopRecording()
+    }
+
     // Escape belongs to Givoice alone while the overlay is up: cancelling a
     // recording or a transcription must not also close a sheet or drop an
     // editor out of insert mode in the focused application. Consuming the key
@@ -356,6 +424,12 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     func handleKeyEvent(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) {
+        if type == .keyDown && (code == 36 || code == 76) && code != triggerKeyCode() {
+            if flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty {
+                submitTurn()
+            }
+            return
+        }
         if code == triggerKeyCode() || code == 53 || code == 57 || code == 61 {
             DebugLog.shared.record("key code=\(code) type=\(type.rawValue) flags=0x\(String(flags.rawValue, radix: 16)) trigger=\(triggerKeyCode()) phase=\(phase) keyDown=\(keyDown)")
         }
@@ -386,6 +460,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         keyDown = pressed
         DebugLog.shared.record("trigger state pressed=\(pressed) phase=\(phase)")
         if pressed {
+            continueTurn = false
+            restartAfterPaste = false
             // 앞선 녹음을 변환하는 중이어도 새 녹음은 바로 받는다.
             if phase != .recording {
                 startRecording()
@@ -400,6 +476,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             if phase == .recording, let heldSince,
                ProcessInfo.processInfo.systemUptime - heldSince >= holdToTalkThreshold {
                 stopRecording()
+            } else if phase == .recording, heldSince != nil {
+                toggleRecording = true
             }
         }
     }
@@ -415,6 +493,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     private func startRecording() {
+        toggleRecording = false
         DebugLog.shared.record("recording start requested")
         guard recordingLimitSound?.isPlaying != true else {
             setStatus("종료음 재생 중")
@@ -563,6 +642,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         DebugLog.shared.record("recording stopped; audio restore attempted; saved=\(url.lastPathComponent)")
         recordingURL = nil
         let job = TranscriptionJob()
+        job.submit = continueTurn
+        job.session = session
         jobs.append(job)
         refreshPhase()
         setStatus(limitReached ? "시간 제한 도달 · 변환 중" : transcribingStatus())
@@ -576,7 +657,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     private func refreshPhase() {
-        phase = recordingURL != nil ? .recording : jobs.isEmpty ? .idle : .transcribing
+        phase = recordingURL != nil ? .recording :
+            (jobs.isEmpty && !(continueTurn && (pasteScheduled || !pasteQueue.isEmpty))) ? .idle : .transcribing
     }
 
     private func transcribingStatus() -> String {
@@ -590,7 +672,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         // 먼저 녹음한 것이 끝나기 전까지는 뒤의 결과를 붙여넣지 않고 기다린다.
         while let first = jobs.first, let result = first.result {
             jobs.removeFirst()
-            deliver(result)
+            deliver(result, submit: first.submit,
+                    resume: first.submit && first.session == session && continueTurn)
         }
         refreshPhase()
         switch phase {
@@ -612,17 +695,23 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func deliver(_ result: Result<String, Error>) {
+    private func deliver(_ result: Result<String, Error>, submit: Bool, resume: Bool) {
         switch result {
         case .success(let transcript):
             DebugLog.shared.record("transcription completed characters=\(transcript.count)")
             let text = settings.applyingReplacements(to: transcript)
-            guard !text.isEmpty else { setStatus("인식된 음성이 없습니다"); return }
+            guard !text.isEmpty else {
+                if resume { continueTurn = false }
+                setStatus("인식된 음성이 없습니다")
+                return
+            }
             lastResult = text
             updateLastResultItem()
-            paste(text, autoSend: settings.autoSend)
+            if resume { restartAfterPaste = true }
+            paste(text, autoSend: submit || settings.autoSend)
             setStatus("완료")
         case .failure(let error):
+            if resume { continueTurn = false }
             DebugLog.shared.record("transcription failed type=\(type(of: error))")
             pendingFailure = error.localizedDescription
         }
@@ -631,6 +720,11 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     /// Esc는 지금 위젯에 보이는 것을 취소한다. 녹음 중이면 그 녹음만 버리고
     /// 앞서 끝낸 녹음의 변환은 이어 간다. 변환만 남았다면 변환을 모두 취소한다.
     private func cancelRecording() {
+        if continueTurn {
+            pasteQueue = []
+            restartAfterPaste = false
+        }
+        continueTurn = false
         DebugLog.shared.record("recording/transcription cancelled phase=\(phase) pending=\(jobs.count)")
         if phase == .recording {
             discardRecording()
@@ -747,12 +841,28 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     /// 조각 뒤에도 기다려야 다음 결과가 클립보드를 너무 일찍 덮어쓰지 않는다.
     private func runPaste() {
         pasteScheduled = false
-        guard !pasteQueue.isEmpty else { return }
+        guard !pasteQueue.isEmpty else {
+            if continueTurn && restartAfterPaste {
+                continueTurn = false
+                restartAfterPaste = false
+                startRecording()
+                toggleRecording = true
+                refreshPhase()
+            }
+            return
+        }
         // 녹음 단축키를 누르고 있는 동안 키를 보내면 그 수식키가 섞여 들어간다.
-        guard !keyDown else { schedulePaste(after: 0.05); return }
+        guard !keyDown && !CGEventSource.keyState(.combinedSessionState, key: 36) &&
+            !CGEventSource.keyState(.combinedSessionState, key: 76) else {
+            schedulePaste(after: 0.05)
+            return
+        }
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             DebugLog.shared.record("paste dropped: event source unavailable")
             pasteQueue = []
+            continueTurn = false
+            restartAfterPaste = false
+            refreshPhase()
             return
         }
         let segment = pasteQueue.removeFirst()
@@ -781,6 +891,19 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return }
         down.flags = flags
         up.flags = flags
+        down.setIntegerValueField(.eventSourceUserData, value: pasteEventMarker)
+        up.setIntegerValueField(.eventSourceUserData, value: pasteEventMarker)
+        // A previous transcription can finish during a newer toggle recording.
+        // Its generated Enter must reach the target app through both input paths.
+        if code == 36 || code == 76 {
+            submitHotKeysSuspended = true
+            updateSubmitHotKeys()
+            DispatchQueue.main.asyncAfter(deadline: .now() + hold + 0.02) { [weak self] in
+                guard let self else { return }
+                self.submitHotKeysSuspended = false
+                self.updateSubmitHotKeys()
+            }
+        }
         down.post(tap: .cghidEventTap)
         guard hold > 0 else {
             up.post(tap: .cghidEventTap)

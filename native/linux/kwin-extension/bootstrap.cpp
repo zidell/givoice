@@ -14,7 +14,8 @@ public:
             QDBusInterface effects("org.kde.KWin", "/Effects", "org.kde.kwin.Effects");
             effects.asyncCall("unloadEffect", "givoice-escape");
             effects.asyncCall("unloadEffect", "givoice-input");
-            effects.asyncCall("loadEffect", "givoice-shortcuts");
+            effects.asyncCall("unloadEffect", "givoice-shortcuts");
+            effects.asyncCall("loadEffect", "givoice-shortcuts-v3");
         });
     }
 };

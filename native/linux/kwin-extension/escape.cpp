@@ -27,6 +27,7 @@ public:
         auto bus = QDBusConnection::sessionBus();
         bus.registerObject("/com/videostew/givoice/Keyboard", this, QDBusConnection::ExportAllSlots);
         bus.connect(app, path, iface, "StateChanged", this, SLOT(stateChanged(bool)));
+        bus.connect(app, path, iface, "SubmitStateChanged", this, SLOT(submitStateChanged(bool)));
         bus.connect(app, path, iface, "TriggerChanged", this, SLOT(triggerChanged(QString)));
         auto watcher = new QDBusServiceWatcher(app, bus,
             QDBusServiceWatcher::WatchForOwnerChange, this);
@@ -34,6 +35,8 @@ public:
             [this](const QString &, const QString &, const QString &owner) {
                 ++m_generation;
                 m_active = false;
+                m_submitActive = false;
+                ++m_submitGeneration;
                 ++m_triggerGeneration;
                 m_trigger = nullptr;
                 if (!owner.isEmpty()) refresh();
@@ -75,19 +78,37 @@ public:
         // Latch the actual scan code, because Escape can be remapped to Caps.
         // Retain repeats and release even after cancellation makes the app idle.
         if (m_consumed.contains(event->nativeScanCode)) {
-            if (event->state == KeyboardKeyState::Released)
+            if (event->state == KeyboardKeyState::Released) {
                 m_consumed.remove(event->nativeScanCode);
+                if (event->nativeScanCode == m_submitScan) {
+                    m_submitScan = 0;
+                    submitKey(false);
+                }
+            }
             return true;
         }
-        if (!m_active || effects->isScreenLocked() || event->key != Qt::Key_Escape ||
+        const bool submit = m_submitActive &&
+            (event->key == Qt::Key_Return || event->key == Qt::Key_Enter) &&
+            !(event->modifiersRelevantForGlobalShortcuts &
+              (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier));
+        if (effects->isScreenLocked() || (!submit && (!m_active || event->key != Qt::Key_Escape)) ||
             event->state != KeyboardKeyState::Pressed)
             return false;
         m_consumed.insert(event->nativeScanCode);
         input()->keyboard()->addFilteredKey(event->nativeScanCode);
-        m_active = false;
-        ++m_generation;
-        QDBusConnection::sessionBus().asyncCall(
-            QDBusMessage::createMethodCall(app, path, iface, "Cancel"), 1000);
+        m_submitActive = false;
+        ++m_submitGeneration;
+        if (!submit) {
+            m_active = false;
+            ++m_generation;
+        }
+        if (submit) {
+            m_submitScan = event->nativeScanCode;
+            submitKey(true);
+        } else {
+            QDBusConnection::sessionBus().asyncCall(
+                QDBusMessage::createMethodCall(app, path, iface, "Cancel"), 1000);
+        }
         return true;
     }
 public Q_SLOTS:
@@ -111,7 +132,16 @@ private Q_SLOTS:
         ++m_generation;
         m_active = active;
     }
+    void submitStateChanged(bool active) {
+        ++m_submitGeneration;
+        m_submitActive = active;
+    }
 private:
+    void submitKey(bool down) {
+        auto message = QDBusMessage::createMethodCall(app, path, iface, "Submit");
+        message << down;
+        QDBusConnection::sessionBus().asyncCall(message, 1000);
+    }
     bool matches(KeyboardKeyEvent *event) const {
         unsigned mods = 0;
         auto relevant = event->modifiersRelevantForGlobalShortcuts;
@@ -132,6 +162,17 @@ private:
         QDBusConnection::sessionBus().asyncCall(message, 1000);
     }
     void refresh() {
+        const auto submitGeneration = ++m_submitGeneration;
+        auto submit = QDBusConnection::sessionBus().asyncCall(
+            QDBusMessage::createMethodCall(app, path, iface, "GetSubmitState"), 1000);
+        auto submitWatcher = new QDBusPendingCallWatcher(submit, this);
+        connect(submitWatcher, &QDBusPendingCallWatcher::finished, this,
+            [this, submitGeneration](QDBusPendingCallWatcher *watcher) {
+                QDBusPendingReply<bool> reply = *watcher;
+                if (submitGeneration == m_submitGeneration)
+                    m_submitActive = !reply.isError() && reply.value();
+                watcher->deleteLater();
+            });
         const auto triggerGeneration = ++m_triggerGeneration;
         auto trigger = QDBusConnection::sessionBus().asyncCall(
             QDBusMessage::createMethodCall(app, path, iface, "GetTrigger"), 1000);
@@ -156,9 +197,12 @@ private:
     }
     const ShortcutPreset *m_trigger = nullptr;
     uint32_t m_recordScan = 0;
+    uint32_t m_submitScan = 0;
     bool m_recordNotified = false;
     unsigned m_triggerGeneration = 0;
     bool m_active = false;
+    bool m_submitActive = false;
+    unsigned m_submitGeneration = 0;
     unsigned m_generation = 0;
     QSet<uint32_t> m_consumed;
 };

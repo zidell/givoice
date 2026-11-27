@@ -11,6 +11,7 @@ Givoice is a voice-input app that transcribes microphone recordings and pastes t
 ## Features
 
 - One key does both: tap it to keep recording until you press it again, or hold it for more than a second and recording stops when you let go. Escape cancels, and recordings have a time limit.
+- During toggle recording with the widget visible, press Enter to transcribe, paste and send the current turn, then automatically start the next recording. This sends even when automatic Enter is disabled. Shift+Enter keeps its normal behavior.
 - Shows recording and transcription status plus live input level in a small widget, placed at the bottom center of the screen by default, or hidden entirely.
 - Even with the widget hidden, the menu bar (tray) icon turns red while recording and orange while transcribing.
 - Lets you change the shortcut, language, model, sound-effect volume, recording-widget position, and automatic Enter key in Settings.

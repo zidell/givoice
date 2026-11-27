@@ -134,6 +134,15 @@ is no longer offered in Settings. Saved service keys and models are retained.
 
 ### Shortcuts
 
+During toggle recording with the widget visible, plain Enter
+(including keypad Enter) ends the current turn, transcribes and pastes it, sends
+Enter, then starts the next toggle recording after input finishes. This explicit
+send works even with auto_send=false. Hold-to-record, a hidden widget, and
+modified Enter (such as Shift+Enter) keep their normal behavior. Escape cancels
+the current action and automatic continuation; transcription/input failures or
+empty results stop continuation without sending an empty message. On Linux this
+uses the same bundled GNOME/KWin integration as global Escape cancellation.
+
 - macOS: `right_command` (default), `left_cmd`, `right_option`, `left_option`,
   `right_ctrl`, `left_ctrl`, `right_shift`, `left_shift`.
 - Windows: `right_alt`, `left_alt`, `right_ctrl`, `left_ctrl`, `right_shift`,

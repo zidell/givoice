@@ -91,6 +91,8 @@ static AUTO_STOPPED_ALT_HELD: AtomicBool = AtomicBool::new(false);
 static RIGHT_ALT_DOWN_TIME: AtomicU32 = AtomicU32::new(0);
 static ESCAPE_CAPTURE: AtomicBool = AtomicBool::new(false);
 static ESCAPE_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
+static SUBMIT_CAPTURE: AtomicBool = AtomicBool::new(false);
+static SUBMIT_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 
 fn is_recording_key(physical: u32, target: u32) -> bool {
     physical == target
@@ -252,6 +254,9 @@ struct App {
     /// 붙여넣기 타이머가 걸려 있는지. 마지막 조각 뒤에도 잠시 기다린다.
     paste_scheduled: bool,
     pressed: bool,
+    toggle_recording: bool,
+    continue_turn: bool,
+    restart_after_paste: bool,
     /// 지금 누르고 있는 키가 녹음을 시작했다면 그 시각. 오래 누른 뒤 떼면 녹음을 끝낸다.
     press_started_recording_at: Option<Instant>,
     generation: u64,
@@ -269,6 +274,8 @@ impl App {
 
 struct Job {
     id: u64,
+    submit: bool,
+    generation: u64,
     cancelled: Arc<AtomicBool>,
     result: Option<Result<String, String>>,
 }
@@ -434,6 +441,9 @@ pub fn run() -> Result<(), String> {
             paste_held: Vec::new(),
             paste_scheduled: false,
             pressed: false,
+            toggle_recording: false,
+            continue_turn: false,
+            restart_after_paste: false,
             press_started_recording_at: None,
             generation: 0,
             status: "준비됨".into(),
@@ -503,7 +513,12 @@ fn capture_escape(down: bool) -> bool {
 
 unsafe fn refresh_escape_capture(hwnd: HWND) {
     ESCAPE_CAPTURE.store(
-        app(hwnd).recording.is_some() || app(hwnd).transcribing(),
+        app(hwnd).recording.is_some() || app(hwnd).transcribing() || app(hwnd).continue_turn,
+        Ordering::Relaxed,
+    );
+    SUBMIT_CAPTURE.store(
+        app(hwnd).recording.is_some() && app(hwnd).toggle_recording &&
+            app(hwnd).settings.overlay_position != overlay::HIDDEN_POSITION,
         Ordering::Relaxed,
     );
 }
@@ -566,6 +581,18 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
         let recording_key = is_recording_key(physical, target);
         let root = ROOT.load(Ordering::Relaxed) as HWND;
+        if physical == VK_RETURN as u32 && !root.is_null() {
+            let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
+            let modified = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+                .iter().any(|key| GetAsyncKeyState(*key as i32) < 0);
+            if held || (down && !modified && SUBMIT_CAPTURE.load(Ordering::Relaxed)) {
+                SUBMIT_DOWN_CAPTURED.store(down, Ordering::Relaxed);
+                if !down || !held {
+                    PostMessageW(root, KEY_MESSAGE, VK_RETURN as usize, down as isize);
+                }
+                return 1;
+            }
+        }
         let alt_state = RIGHT_ALT_STATE.load(Ordering::Relaxed);
         if recording_key || physical == VK_RMENU as u32 || physical == VK_ESCAPE as u32 {
             crate::debug_log::log(|| {
@@ -809,6 +836,10 @@ unsafe extern "system" fn root_proc(
             } else if wparam == PASTE_TIMER {
                 KillTimer(hwnd, PASTE_TIMER);
                 if let Err(error) = run_paste_step(hwnd) {
+                    app(hwnd).continue_turn = false;
+                    app(hwnd).restart_after_paste = false;
+                    discard_paste(hwnd);
+                    refresh_escape_capture(hwnd);
                     crate::debug_log::log(|| "paste step failed".into());
                     set_status(hwnd, &format!("붙여넣기 실패: {error}"));
                 }
@@ -1126,8 +1157,15 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
         )
     });
     if key == VK_ESCAPE as u32 && down {
-        if app(hwnd).recording.is_some() || app(hwnd).transcribing() {
+        if app(hwnd).recording.is_some() || app(hwnd).transcribing() || app(hwnd).continue_turn {
             cancel(hwnd);
+        }
+        return;
+    }
+    if key == VK_RETURN as u32 {
+        if down && app(hwnd).recording.is_some() && app(hwnd).toggle_recording {
+            app(hwnd).continue_turn = true;
+            stop(hwnd, false);
         }
         return;
     }
@@ -1139,6 +1177,8 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
             return;
         }
         app(hwnd).pressed = true;
+        app(hwnd).continue_turn = false;
+        app(hwnd).restart_after_paste = false;
         // 앞선 녹음을 변환하는 중이어도 새 녹음은 바로 받는다.
         if app(hwnd).recording.is_none() {
             start(hwnd);
@@ -1159,11 +1199,14 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
             && held_since.is_some_and(|at| at.elapsed() >= HOLD_TO_TALK_THRESHOLD)
         {
             stop(hwnd, false);
+        } else if held_since.is_some() && app(hwnd).recording.is_some() {
+            app(hwnd).toggle_recording = true;
         }
     }
 }
 
 unsafe fn start(hwnd: HWND) {
+    app(hwnd).toggle_recording = false;
     crate::debug_log::log(|| "recording start requested".into());
     if app(hwnd).limit_sound_playing.load(Ordering::SeqCst) {
         set_status(hwnd, "종료음 재생 중");
@@ -1283,6 +1326,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let wav = match stopped {
         Ok(path) => path,
         Err(error) => {
+            app(hwnd).continue_turn = false;
             set_status(hwnd, &format!("녹음 오류: {error}"));
             settle_overlay(hwnd);
             return;
@@ -1292,6 +1336,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
         .map(|meta| meta.len() <= 44)
         .unwrap_or(true)
     {
+        app(hwnd).continue_turn = false;
         let _ = std::fs::remove_file(&wav);
         set_status(hwnd, "녹음된 음성이 없습니다");
         settle_overlay(hwnd);
@@ -1308,6 +1353,8 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let job = app(hwnd).next_job;
     app(hwnd).jobs.push_back(Job {
         id: job,
+        submit: app(hwnd).continue_turn,
+        generation: app(hwnd).generation,
         cancelled: cancelled.clone(),
         result: None,
     });
@@ -1356,7 +1403,8 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
         .is_some_and(|job| job.result.is_some())
     {
         let job = app(hwnd).jobs.pop_front().unwrap();
-        deliver(hwnd, job.result.unwrap());
+        let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
+        deliver(hwnd, job.result.unwrap(), job.submit, resume);
     }
     refresh_escape_capture(hwnd);
     if app(hwnd).recording.is_some() {
@@ -1364,17 +1412,20 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     }
     if app(hwnd).transcribing() {
         set_status(hwnd, &transcribing_status(hwnd));
+    } else if app(hwnd).continue_turn && app(hwnd).paste_scheduled {
+        active_overlay(hwnd, overlay::State::Transcribing);
     } else if !show_pending_failure(hwnd) {
         hide_overlay(hwnd);
     }
 }
 
-unsafe fn deliver(hwnd: HWND, result: Result<String, String>) {
+unsafe fn deliver(hwnd: HWND, result: Result<String, String>, submit: bool, resume: bool) {
     match result {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
             let text = app(hwnd).settings.apply_replacements(&transcript);
             if text.is_empty() {
+                if resume { app(hwnd).continue_turn = false; }
                 crate::debug_log::log(|| "transcription completed with empty text".into());
                 set_status(hwnd, "인식된 음성이 없습니다");
                 return;
@@ -1386,15 +1437,20 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>) {
                 )
             });
             app(hwnd).last_result = Some(text.clone());
-            match paste(hwnd, &text, app(hwnd).settings.auto_send) {
+            if resume { app(hwnd).restart_after_paste = true; }
+            match paste(hwnd, &text, submit || app(hwnd).settings.auto_send) {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
+                    app(hwnd).continue_turn = false;
+                    app(hwnd).restart_after_paste = false;
+                    discard_paste(hwnd);
                     crate::debug_log::log(|| "paste failed".into());
                     set_status(hwnd, &format!("붙여넣기 실패: {error}"));
                 }
             }
         }
         Err(error) => {
+            if resume { app(hwnd).continue_turn = false; }
             crate::debug_log::log(|| "transcription failed after retries".into());
             app(hwnd).pending_failure = Some(error);
         }
@@ -1423,6 +1479,12 @@ unsafe fn settle_overlay(hwnd: HWND) {
 /// Esc는 지금 위젯에 보이는 것을 취소한다. 녹음 중이면 그 녹음만 버리고 앞서
 /// 끝낸 녹음의 변환은 이어 간다. 변환만 남았다면 변환을 모두 취소한다.
 unsafe fn cancel(hwnd: HWND) {
+    let cancelling_turn = app(hwnd).continue_turn;
+    app(hwnd).continue_turn = false;
+    app(hwnd).restart_after_paste = false;
+    if cancelling_turn {
+        discard_paste(hwnd);
+    }
     crate::debug_log::log(|| {
         format!(
             "cancel requested recording={} pending={}; restoring audio",
@@ -1507,17 +1569,33 @@ unsafe fn queue_paste(hwnd: HWND, text: &str, auto_send: bool) {
     }
 }
 
+unsafe fn discard_paste(hwnd: HWND) {
+    KillTimer(hwnd, PASTE_TIMER);
+    app(hwnd).paste_steps.clear();
+    let held = mem::take(&mut app(hwnd).paste_held);
+    send_keys(&held.into_iter().map(|key| (key, true)).collect::<Vec<_>>());
+    app(hwnd).paste_scheduled = false;
+}
+
 unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
     app(hwnd).paste_scheduled = false;
     // 녹음 단축키를 누르고 있는 동안 키를 보내면 그 수식키가 섞여 들어간다.
     // 누른 채로 대기 중인 붙여넣기 키는 떼는 것까지 마저 보낸다.
-    let delay = if app(hwnd).pressed && app(hwnd).paste_held.is_empty() {
+    let delay = if (app(hwnd).pressed || SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed))
+        && app(hwnd).paste_held.is_empty() {
         if app(hwnd).paste_steps.is_empty() {
             return Ok(());
         }
         50
     } else {
         let Some(step) = app(hwnd).paste_steps.pop_front() else {
+            if app(hwnd).continue_turn && app(hwnd).restart_after_paste {
+                app(hwnd).continue_turn = false;
+                app(hwnd).restart_after_paste = false;
+                start(hwnd);
+                app(hwnd).toggle_recording = true;
+                refresh_escape_capture(hwnd);
+            }
             return Ok(());
         };
         match &step {

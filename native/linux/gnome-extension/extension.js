@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -16,13 +17,31 @@ export default class GivoiceEscape extends Extension {
         this._down = false;
         this._generation = 0;
         this._grabs = [];
+        this._submitActive = false;
+        this._submitDown = new Set();
+        this._submitGrabs = new Map();
+        this._submitGeneration = 0;
         this._overrides = [];
         this._pressed = global.display.connect('accelerator-activated', (_display, action) => {
+            if (this._submitGrabs.has(action)) {
+                const key = this._submitGrabs.get(action);
+                if (!this._submitDown.has(key)) {
+                    this._submitDown.add(key);
+                    this._submit(true);
+                }
+                return;
+            }
             if (!this._grabs.includes(action)) return;
             this._down = true;
             this._cancel();
         });
         this._released = global.display.connect('accelerator-deactivated', (_display, action) => {
+            if (this._submitGrabs.has(action)) {
+                this._submitDown.delete(this._submitGrabs.get(action));
+                this._submit(false);
+                this._syncSubmitGrabs();
+                return;
+            }
             if (!this._grabs.includes(action)) return;
             this._down = false;
             this._syncGrabs();
@@ -31,6 +50,24 @@ export default class GivoiceEscape extends Extension {
             Gio.BusNameWatcherFlags.NONE,
             (bus, name, owner) => {
                 this._owner = owner;
+                this._submitSubscription = bus.signal_subscribe(owner, IFACE,
+                    'SubmitStateChanged', PATH, null, Gio.DBusSignalFlags.NONE,
+                    (_bus, _sender, _path, _iface, _signal, parameters) => {
+                        this._submitGeneration++;
+                        [this._submitActive] = parameters.deep_unpack();
+                        this._syncSubmitGrabs();
+                    });
+                const submitGeneration = ++this._submitGeneration;
+                bus.call(owner, PATH, IFACE, 'GetSubmitState', null, null,
+                    Gio.DBusCallFlags.NONE, 1000, null, (connection, result) => {
+                        try {
+                            const state = connection.call_finish(result).deep_unpack()[0];
+                            if (submitGeneration === this._submitGeneration) {
+                                this._submitActive = state;
+                                this._syncSubmitGrabs();
+                            }
+                        } catch (_) { /* App exited or predates Enter support. */ }
+                    });
                 this._subscription = bus.signal_subscribe(owner, IFACE,
                     'StateChanged', PATH, null, Gio.DBusSignalFlags.NONE,
                     (_bus, _sender, _path, _iface, _signal, parameters) => {
@@ -52,6 +89,11 @@ export default class GivoiceEscape extends Extension {
                         }
                     });
             }, bus => {
+                this._submitGeneration++;
+                this._submitActive = false;
+                this._syncSubmitGrabs();
+                if (this._submitSubscription) bus.signal_unsubscribe(this._submitSubscription);
+                this._submitSubscription = 0;
                 this._generation++;
                 this._active = false;
                 this._syncGrabs();
@@ -64,6 +106,23 @@ export default class GivoiceEscape extends Extension {
             const type = event.type();
             if (type !== Clutter.EventType.KEY_PRESS && type !== Clutter.EventType.KEY_RELEASE)
                 return Clutter.EVENT_PROPAGATE;
+            const symbol = event.get_key_symbol();
+            const submitKey = symbol === Clutter.KEY_Return ? 'Return'
+                : symbol === Clutter.KEY_KP_Enter ? 'KP_Enter' : null;
+            const modified = event.get_state() & (Clutter.ModifierType.SHIFT_MASK |
+                Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK |
+                Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD5_MASK);
+            if (submitKey && (this._submitDown.has(submitKey) || (this._submitActive && !modified))) {
+                if (type === Clutter.EventType.KEY_PRESS && !this._submitDown.has(submitKey)) {
+                    this._submitDown.add(submitKey);
+                    this._submit(true);
+                } else if (type === Clutter.EventType.KEY_RELEASE) {
+                    this._submitDown.delete(submitKey);
+                    this._submit(false);
+                    this._syncSubmitGrabs();
+                }
+                return Clutter.EVENT_STOP;
+            }
             if (event.get_key_symbol() !== Clutter.KEY_Escape || (!this._active && !this._down))
                 return Clutter.EVENT_PROPAGATE;
             if (type === Clutter.EventType.KEY_PRESS && !this._down) {
@@ -85,6 +144,33 @@ export default class GivoiceEscape extends Extension {
             Gio.DBusCallFlags.NONE, 1000, null, (bus, result) => {
                 try { bus.call_finish(result); } catch (_) { /* App exited. */ }
             });
+    }
+
+    _submit(down) {
+        if (!this._owner || (down && !this._submitActive)) return;
+        if (down) this._submitActive = false;
+        Gio.DBus.session.call(this._owner, PATH, IFACE, 'Submit', new GLib.Variant('(b)', [down]), null,
+            Gio.DBusCallFlags.NONE, 1000, null, (bus, result) => {
+                try { bus.call_finish(result); } catch (_) { /* App exited. */ }
+            });
+    }
+
+    _syncSubmitGrabs() {
+        for (const key of ['Return', 'KP_Enter']) {
+            const existing = [...this._submitGrabs].find(([, name]) => name === key);
+            if (this._submitActive || this._submitDown.has(key)) {
+                if (existing) continue;
+                const action = global.display.grab_accelerator(key,
+                    Meta.KeyBindingFlags.TRIGGER_RELEASE | Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+                if (action === Meta.KeyBindingAction.NONE) continue;
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);
+                this._submitGrabs.set(action, key);
+            } else if (existing) {
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(existing[0]), Shell.ActionMode.NONE);
+                global.display.ungrab_accelerator(existing[0]);
+                this._submitGrabs.delete(existing[0]);
+            }
+        }
     }
 
     _syncGrabs() {
@@ -155,6 +241,13 @@ export default class GivoiceEscape extends Extension {
     }
 
     disable() {
+        this._submitGeneration++;
+        this._submit(false);
+        this._submitActive = false;
+        this._submitDown.clear();
+        this._syncSubmitGrabs();
+        if (this._submitSubscription) Gio.DBus.session.signal_unsubscribe(this._submitSubscription);
+        this._submitSubscription = 0;
         this._generation++;
         global.stage.disconnect(this._capture);
         global.display.disconnect(this._pressed);
