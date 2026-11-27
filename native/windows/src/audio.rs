@@ -117,8 +117,9 @@ impl Recording {
         })
     }
 
-    pub fn levels(&self) -> [f32; 5] {
-        self.level.lock().unwrap().levels()
+    pub fn levels(&self, immediate: bool) -> [f32; 5] {
+        let meter = self.level.lock().unwrap();
+        if immediate { meter.instant_levels() } else { meter.levels() }
     }
 
     pub fn stop(mut self) -> Result<PathBuf, String> {

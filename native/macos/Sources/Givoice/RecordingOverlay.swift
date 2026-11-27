@@ -191,7 +191,7 @@ final class RecordingOverlay {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let combined = min(1, max(0, self.levels.max() ?? 0))
-        let diameter = 6 + combined * 6
+        let diameter = 6 + combined * 12
         dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
                            width: diameter, height: diameter)
         dot.cornerRadius = diameter / 2

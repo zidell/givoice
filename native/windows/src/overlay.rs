@@ -347,7 +347,7 @@ unsafe extern "system" fn procedure(
                     }
                     if data.indicator == Indicator::Recording {
                         let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
-                        let diameter = (6.0 + level * 6.0).round() as i32;
+                        let diameter = (6.0 + level * 12.0).round() as i32;
                         let left = 14 - diameter / 2;
                         let top = 15 - diameter / 2;
                         let brush = CreateSolidBrush(0x004747ff);

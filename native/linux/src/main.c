@@ -779,7 +779,10 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
             spectrum_sample(&app.spectrum, n);
         }
         app.input_level = size ? MIN(1.0, sqrt(sum / (size / 2))) : 0;
-        spectrum_levels(&app.spectrum, app.bands);
+        if (widget_minimal(app.settings.overlay_position))
+            spectrum_instant_levels(&app.spectrum, app.bands);
+        else
+            spectrum_levels(&app.spectrum, app.bands);
         update_overlay();
     }
     pa_stream_drop(stream);
@@ -818,7 +821,7 @@ static void context_state(pa_context *context, void *user) {
                                .tlength = (uint32_t)-1,
                                .prebuf = (uint32_t)-1,
                                .minreq = (uint32_t)-1,
-                               .fragsize = 3200};
+                               .fragsize = widget_minimal(app.settings.overlay_position) ? 640 : 3200};
         if (pa_stream_connect_record(app.stream, NULL, &attr, PA_STREAM_ADJUST_LATENCY) < 0) {
             stop_recording(TRUE);
             set_status("마이크 연결 실패");

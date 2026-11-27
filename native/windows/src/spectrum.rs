@@ -3,7 +3,7 @@ pub struct Spectrum {
     size: usize, position: usize, filled: usize, pending: usize,
     rate: f64, window_power: f64, decay: f64,
     samples: Vec<f64>, window: Vec<f64>, real: Vec<f64>, imag: Vec<f64>,
-    cosine: Vec<f64>, sine: Vec<f64>, power: [f64; 5],
+    cosine: Vec<f64>, sine: Vec<f64>, power: [f64; 5], instant_power: [f64; 5],
 }
 impl Spectrum {
     pub fn new(rate: f64) -> Self {
@@ -14,7 +14,7 @@ impl Spectrum {
             decay: (-(size as f64 / 2.0) / (rate * 0.03)).exp(),
             samples: vec![0.0; size], window: vec![0.0; size],
             real: vec![0.0; size], imag: vec![0.0; size],
-            cosine: vec![0.0; size / 2], sine: vec![0.0; size / 2], power: [0.0; 5],
+            cosine: vec![0.0; size / 2], sine: vec![0.0; size / 2], power: [0.0; 5], instant_power: [0.0; 5],
         };
         for i in 0..size {
             s.window[i] = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / size as f64).cos();
@@ -75,11 +75,15 @@ impl Spectrum {
             }
         }
         for i in 0..5 {
+            self.instant_power[i] = power[i];
             self.power[i] = self.decay * self.power[i] + (1.0 - self.decay) * power[i];
         }
     }
     pub fn levels(&self) -> [f32; 5] {
         self.power.map(|p| ((10.0 * p.max(1e-12).log10() + 60.0) / 60.0).clamp(0.0, 1.0) as f32)
+    }
+    pub fn instant_levels(&self) -> [f32; 5] {
+        self.instant_power.map(|p| ((10.0 * p.max(1e-12).log10() + 60.0) / 60.0).clamp(0.0, 1.0) as f32)
     }
 }
 
@@ -108,4 +112,17 @@ mod tests {
         }
         assert!(tone(707.0, 0.1)[2] > tone(707.0, 0.01)[2] + 0.3);
     }
+    #[test]
+    fn immediate_levels_skip_attack_and_release_average() {
+        let mut s = Spectrum::new(16000.0);
+        for _ in 0..16000 { s.sample(0.0); }
+        for n in 0..s.size { s.sample(0.2 * (n as f64 * 0.3).sin()); }
+        let fast = s.instant_levels().into_iter().fold(0.0_f32, f32::max);
+        let averaged = s.levels().into_iter().fold(0.0_f32, f32::max);
+        assert!(fast > averaged + 0.01);
+        for _ in 0..s.size { s.sample(0.0); }
+        assert_eq!(s.instant_levels(), [0.0; 5]);
+        assert!(s.levels().into_iter().any(|level| level > 0.1));
+    }
+
 }

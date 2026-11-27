@@ -36,5 +36,25 @@ int main(void) {
     for (int n = 0; n < 16000; n++) spectrum_sample(&s, 0);
     spectrum_levels(&s, levels);
     for (int i = 0; i < 5; i++) assert(levels[i] == 0);
-    puts("PASS: silence, FFT band isolation at 16/44.1/48kHz, calibrated RMS, 20dB dynamic range, release");
+    // Minimal dot bypasses the regular 30ms power average on both edges.
+    for (int n = 0; n < s.size; n++) spectrum_sample(&s, 0.2 * sin(n * 0.3));
+    double instant[5];
+    spectrum_instant_levels(&s, instant);
+    spectrum_levels(&s, levels);
+    double fast_peak = 0, averaged_peak = 0;
+    for (int i = 0; i < 5; i++) {
+        fast_peak = fmax(fast_peak, instant[i]);
+        averaged_peak = fmax(averaged_peak, levels[i]);
+    }
+    assert(fast_peak > averaged_peak + 0.01);
+    for (int n = 0; n < s.size; n++) spectrum_sample(&s, 0);
+    spectrum_instant_levels(&s, instant);
+    spectrum_levels(&s, levels);
+    averaged_peak = 0;
+    for (int i = 0; i < 5; i++) {
+        assert(instant[i] == 0);
+        averaged_peak = fmax(averaged_peak, levels[i]);
+    }
+    assert(averaged_peak > 0.1);
+    puts("PASS: silence, FFT band isolation at 16/44.1/48kHz, calibrated RMS, 20dB dynamic range, release, immediate attack/release without averaging");
 }

@@ -820,7 +820,8 @@ unsafe extern "system" fn root_proc(
                 if expires.is_some_and(|when| Instant::now() >= when) {
                     hide_overlay(hwnd);
                 } else {
-                    let level = app(hwnd).recording.as_ref().map(Recording::levels);
+                    let immediate = app(hwnd).settings.overlay_position.starts_with("minimal_");
+                    let level = app(hwnd).recording.as_ref().map(|recording| recording.levels(immediate));
                     overlay::tick(app(hwnd).overlay, level);
                     update_recording_elapsed(hwnd);
                 }

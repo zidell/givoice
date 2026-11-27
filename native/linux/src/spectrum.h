@@ -10,7 +10,7 @@ typedef struct {
     double rate, window_power, decay;
     double samples[SPECTRUM_MAX], window[SPECTRUM_MAX];
     double real[SPECTRUM_MAX], imag[SPECTRUM_MAX];
-    double cosine[SPECTRUM_MAX / 2], sine[SPECTRUM_MAX / 2], power[5];
+    double cosine[SPECTRUM_MAX / 2], sine[SPECTRUM_MAX / 2], power[5], instant_power[5];
 } Spectrum;
 static void spectrum_init(Spectrum *s, double rate) {
     memset(s, 0, sizeof(*s));
@@ -63,8 +63,10 @@ static void spectrum_transform(Spectrum *s) {
                 break;
             }
     }
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; i++) {
+        s->instant_power[i] = power[i];
         s->power[i] = s->decay * s->power[i] + (1 - s->decay) * power[i];
+    }
 }
 static void spectrum_sample(Spectrum *s, double sample) {
     s->samples[s->position] = sample;
@@ -79,4 +81,9 @@ static void spectrum_sample(Spectrum *s, double sample) {
 static void spectrum_levels(const Spectrum *s, double levels[5]) {
     for (int i = 0; i < 5; i++)
         levels[i] = fmax(0, fmin(1, (10 * log10(fmax(s->power[i], 1e-12)) + 60) / 60));
+}
+// Minimal volume dot uses the latest FFT window without the 30ms power average.
+static void spectrum_instant_levels(const Spectrum *s, double levels[5]) {
+    for (int i = 0; i < 5; i++)
+        levels[i] = fmax(0, fmin(1, (10 * log10(fmax(s->instant_power[i], 1e-12)) + 60) / 60));
 }

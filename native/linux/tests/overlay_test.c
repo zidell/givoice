@@ -88,8 +88,8 @@ int main(int argc, char **argv) {
     g_assert_cmpint(widget_height(), ==, 30);
     g_assert_cmpint(data[3], ==, 0);
     g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
-    g_assert_cmpint(data[10 * stride + 14 * 4 + 2], >, 200); // Original 12px dot.
-    g_assert_cmpint(data[8 * stride + 14 * 4 + 2], <, 60); // Never exceed the original dot.
+    g_assert_cmpint(data[7 * stride + 14 * 4 + 2], >, 200); // Expanded 18px maximum dot.
+    g_assert_cmpint(data[5 * stride + 14 * 4 + 2], <, 60); // Do not exceed the new maximum.
     memset(levels, 0, sizeof(levels));
     draw(NULL, cr, NULL);
     cairo_surface_flush(surface);

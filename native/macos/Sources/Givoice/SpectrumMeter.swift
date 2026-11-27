@@ -19,6 +19,7 @@ final class SpectrumMeter {
     private var cosine: [Double] = []
     private var sine: [Double] = []
     private var power = [Double](repeating: 0, count: 5)
+    private var instantPower = [Double](repeating: 0, count: 5)
     private var installed = false
 
     func start() throws {
@@ -113,15 +114,17 @@ final class SpectrumMeter {
             }
         }
         for i in 0..<5 {
+            instantPower[i] = next[i]
             power[i] = decay * power[i] + (1 - decay) * next[i]
         }
     }
 
-    func levels() -> [CGFloat] {
+    func levels(immediate: Bool = false) -> [CGFloat] {
         lock.lock()
         defer { lock.unlock() }
         // Fixed -60..0 dBFS scale, shared with Linux and Windows; no gain boost.
-        return power.map { CGFloat(max(0, min(1, (10 * log10(max($0, 1e-12)) + 60) / 60))) }
+        let values = immediate ? instantPower : power
+        return values.map { CGFloat(max(0, min(1, (10 * log10(max($0, 1e-12)) + 60) / 60))) }
     }
 
     func stop() {

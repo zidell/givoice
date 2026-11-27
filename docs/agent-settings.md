@@ -16,7 +16,7 @@ required. Keep `readme.txt` consistent with all three platform settings loaders.
 positions prefixed with `minimal_` (for example `minimal_bottom_center`). The
 Settings placement list combines widget style and position; there is no separate
 style preference. Minimal widgets show a volume-reactive red recording dot and elapsed time
-in a 72×30 logical-pixel pill. The dot diameter varies from 6 to 12 pixels;
+in a 72×30 logical-pixel pill. The dot diameter varies from 6 to 18 pixels;
 there is no separate volume bar.
 The recording dot changes to a rotating braille spinner while transcribing.
 

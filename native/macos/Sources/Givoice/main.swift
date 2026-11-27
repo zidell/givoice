@@ -789,7 +789,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             let levels: [CGFloat]?
             if self.phase == .recording {
                 self.updateRecordingElapsed()
-                levels = self.spectrumMeter?.levels()
+                levels = self.spectrumMeter?.levels(immediate: self.overlayPosition.isMinimal)
             } else {
                 levels = nil
             }
