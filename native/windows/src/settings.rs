@@ -129,6 +129,13 @@ impl Settings {
         // app from starting.
         if let Ok(executable) = env::current_exe() {
             if let Some(parent) = executable.parent() {
+                // The standalone EXE carries its statically linked audio notices.
+                if let Ok(mut file) = fs::OpenOptions::new().write(true).create_new(true)
+                    .open(parent.join("audio-licenses.txt"))
+                {
+                    use io::Write;
+                    let _ = file.write_all(include_bytes!("../../shared/audio/THIRD_PARTY_NOTICES.txt"));
+                }
                 if let Ok(mut file) = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)

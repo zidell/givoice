@@ -32,6 +32,7 @@ cp "$project_root/assets/givoice.icns" "$staged_app/Contents/Resources/givoice.i
 cp "$project_root/assets/recording-start.wav" "$staged_app/Contents/Resources/recording-start.wav"
 cp "$project_root/assets/recording-limit.wav" "$staged_app/Contents/Resources/recording-limit.wav"
 cp "$project_root/docs/readme.txt" "$staged_app/Contents/Resources/readme.txt"
+cp "$project_root/native/shared/audio/THIRD_PARTY_NOTICES.txt" "$staged_app/Contents/Resources/audio-licenses.txt"
 cp "$project_root/config.toml.example" "$staged_app/Contents/Resources/config.toml.example"
 mkdir -p "$staged_app/Contents/Frameworks"
 # ditto keeps the framework's Versions symlinks intact.

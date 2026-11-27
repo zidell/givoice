@@ -1,7 +1,9 @@
 # Shared upload audio preparation
 
 Linux, macOS and Windows compile the same C implementation. This is an upload
-optimization, with no preference or microphone gain change. Originals remain
+optimization, with no preference or microphone gain change. Uploads use 16 kbps
+VBR Opus (voice mode), mono, in WebM; encoding is bundled and needs no FFmpeg or
+external installation. Originals remain
 in the recording log directory. It does not denoise speech or remove noise
 overlapping speech.
 
@@ -22,6 +24,11 @@ overlapping speech.
   prioritize preserving speech over trimming every noise-only interval.
 - Unsupported files or preprocessing/write errors use the original audio.
   Prepared files are temporary, and cancellation/completion removes them.
+- After the existing trim decisions, encode the remaining audio as Opus/WebM.
+  The trim thresholds above are unchanged. Encoder failure retains the trimmed
+  WAV, or the original if trimming was not needed. Captures shorter than one
+  20 ms codec frame retain WAV. Legacy local system STT retains its WAV path.
+  Preserve codec lookahead and final sample padding so word endings survive.
 - Continuous input remains active when the final text is empty, whitespace-only,
   removed by replacement rules, or a recording is too short. It sends no text or
   Enter and starts the next turn silently. Esc and real transcription/input errors
@@ -108,12 +115,39 @@ The tests also verify that a one-second interior silent gap is shortened, a
 half-second gap stays intact, one-second silence skips transcription, and
 sub-second recordings pass through. Original recordings remain unchanged.
 
+### 2026-11-27: compressed uploads
+
+Two outdoor originals (21.12 and 21.70 seconds) were submitted with the configured
+`gpt-4o-mini-transcribe` model as WAV, 24 kbps Opus/WebM and 16 kbps Opus/WebM.
+All six requests succeeded. The 16 kbps FFmpeg reference reduced 675,884 and
+694,444 bytes to 47,081 and 47,045 bytes (93.03% / 93.23%). Sentence content was
+retained; spacing/particles/endings varied, and the first 16 kbps transcript was
+identical to the WAV transcript. These are two observations, not a universal
+accuracy claim. Keep the existing quiet-room trim policy; no outdoor threshold
+tuning is introduced. Personal audio/transcripts and credentials stay outside
+the repository.
+
+The bundled scalar Opus 1.6.1 encoder supplies the same 16 kbps voice-mode/VBR
+settings; its bitstream need not match FFmpeg's encoder version byte-for-byte.
+WebM contains OpusHead, CodecDelay, SeekPreRoll and final DiscardPadding, with
+30-second clusters. Its first outdoor upload was 46,607 bytes (93.10% smaller),
+was accepted by the configured STT API, and retained the sentence content with
+filler/repetition/particle differences. Local decoding preserved the exact
+original sample count, including the final packet and a 30-second cluster boundary.
+See `vendor/opus/README.givoice.md` for the pinned source.
+
+The installed Linux app also logged a completed real upload: 2,527,404 original
+bytes became 175,028 WebM bytes (93.07% reduction), with 2,277 ms local preparation
+and HTTP 200. These payload sizes exclude multipart/transport overhead.
+
 Each readable preparation logs one `audio_prepare` event with `outcome`
-(`trimmed`, `unchanged`, `no_speech`, `fallback`), `original_bytes`, `upload_bytes`,
-`saved_bytes`, and `processing_ms`. `upload_bytes` is the prepared WAV payload,
+(`compressed`, `trimmed`, `unchanged`, `no_speech`, `fallback`), `original_bytes`, `upload_bytes`,
+`saved_bytes`, and `processing_ms`. `upload_bytes` is the final WebM/WAV payload,
 not measured network traffic or a confirmation of successful upload. Use the
 existing transcription HTTP completion logs to distinguish completed requests.
 The combined byte fields include unchanged recordings in the savings denominator.
+`compressed` reports the final WebM size, including both any prior trimming and
+encoding savings. `trimmed` now means encoding failed but a trimmed WAV survived.
 
 ## Dependency and checks
 
@@ -122,7 +156,8 @@ https://github.com/dpirch/libfvad at commit
 `532ab666c20d3cfda38bca63abbb0f152706c369`. LICENSE, PATENTS and AUTHORS are retained.
 The test fixture `tests/data/speech16.wav` is upstream
 `tests/data/audio_tiny16.wav` from that same revision. No runtime model download,
-Python, FFmpeg executable or separately installed VAD library is needed.
+Python, FFmpeg executable or separately installed VAD/Opus library is needed.
+Opus 1.6.1 is bundled alongside libfvad, with licenses included in app packaging.
 
 Linux: `bash native/linux/test.sh` runs the common real-audio tests plus local HTTP
 tests that verify a trimmed upload and no HTTP request for an all-silent recording.

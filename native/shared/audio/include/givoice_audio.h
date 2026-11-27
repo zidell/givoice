@@ -14,6 +14,14 @@ int gv_trim_wav(const uint8_t *input, size_t input_size,
                 uint8_t **output, size_t *output_size);
 void gv_audio_free(void *memory);
 
+/* Upload preparation keeps the same trim policy, then encodes 16 kbps mono
+ * Opus/WebM. 3: compressed WebM; other results match gv_trim_wav(). Encoding
+ * failures retain the trimmed WAV or original. Local system STT uses trim only. */
+int gv_prepare_upload(const uint8_t *input, size_t input_size,
+                      uint8_t **output, size_t *output_size);
+int gv_encode_webm(const uint8_t *input, size_t input_size,
+                   uint8_t **output, size_t *output_size);
+
 #ifdef __cplusplus
 }
 #endif

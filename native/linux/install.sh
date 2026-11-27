@@ -18,6 +18,7 @@ for lib in libatspi libatk-bridge-2.0; do
   ln -sfn "$target" "$prefix/lib/givoice/atspi/$lib.so.0"
 done
 install -Dm644 "$root/docs/readme.txt" "$prefix/share/doc/givoice/readme.txt"
+install -Dm644 "$root/native/shared/audio/THIRD_PARTY_NOTICES.txt" "$prefix/share/doc/givoice/audio-licenses.txt"
 install -Dm644 "$root/native/linux/README.md" "$prefix/share/doc/givoice/linux-readme.md"
 install -Dm644 "$root/native/linux/vendor/tomlc17/LICENSE" "$prefix/share/doc/givoice/tomlc17-LICENSE"
 mkdir -p "$prefix/share/applications"

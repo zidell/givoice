@@ -150,7 +150,7 @@ static char *transcribe_single(const char *path, const Settings *s, GCancellable
     curl_mimepart *part = curl_mime_addpart(mime);
     curl_mime_name(part, "file");
     curl_mime_filedata(part, path);
-    curl_mime_type(part, "audio/wav");
+    curl_mime_type(part, g_str_has_suffix(path, ".webm") ? "audio/webm" : "audio/wav");
     g_autofree char *auth = g_strdup_printf(
         p == PROVIDER_ELEVENLABS ? "xi-api-key: %s" : "Authorization: Bearer %s", s->api_key);
     struct curl_slist *headers = curl_slist_append(NULL, auth);
@@ -319,7 +319,7 @@ char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GErr
         return transcribe_prepared(path, s, cancel, error);
     guint8 *trimmed = NULL;
     size_t trimmed_size = 0;
-    int result = gv_trim_wav((const guint8 *)original, original_size, &trimmed, &trimmed_size);
+    int result = gv_prepare_upload((const guint8 *)original, original_size, &trimmed, &trimmed_size);
     g_clear_pointer(&original, g_free);
     if (g_cancellable_set_error_if_cancelled(cancel, error)) {
         gv_audio_free(trimmed);
@@ -329,13 +329,13 @@ char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GErr
         log_audio_preparation("no_speech", original_size, 0, started);
         return g_strdup("");
     }
-    if (result != 1) {
+    if (result != 1 && result != 3) {
         gv_audio_free(trimmed);
         log_audio_preparation(result == 0 ? "unchanged" : "fallback", original_size, original_size, started);
         return transcribe_prepared(path, s, cancel, error);
     }
     g_autofree char *temporary = NULL;
-    int fd = g_file_open_tmp("givoice-trim-XXXXXX.wav", &temporary, NULL);
+    int fd = g_file_open_tmp(result == 3 ? "givoice-upload-XXXXXX.webm" : "givoice-trim-XXXXXX.wav", &temporary, NULL);
     gboolean saved = FALSE;
     if (fd >= 0) {
         FILE *file = fdopen(fd, "wb");
@@ -350,7 +350,7 @@ char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GErr
         log_audio_preparation("fallback", original_size, original_size, started);
         return transcribe_prepared(path, s, cancel, error);
     }
-    log_audio_preparation("trimmed", original_size, trimmed_size, started);
+    log_audio_preparation(result == 3 ? "compressed" : "trimmed", original_size, trimmed_size, started);
     char *text = transcribe_prepared(temporary, s, cancel, error);
     g_unlink(temporary);
     return text;

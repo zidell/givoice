@@ -43,13 +43,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert self.headers.get('xi-api-key') == 'sk_fixture' if eleven else self.headers.get('Authorization') in ('Bearer gsk_fixture', 'Bearer sk-fixture')
             assert fields['language_code' if eleven else 'language'] == [b'ko']
             assert fields['keyterms'] == [b'Givoice', '우분투'.encode()] if eleven else fields['prompt'] == ['고유명사 표기 참고: Givoice, 우분투'.encode()]
-            wav = fields['file'][0]
-            assert wav[:4] == b'RIFF' and wav[8:12] == b'WAVE'
-            assert struct.unpack_from('<I', wav, 40)[0] == len(wav) - 44
-            assert struct.unpack_from('<I', wav, 24)[0] == 16000
+            audio = fields['file'][0]
+            file_part = next(part for part in message.iter_parts()
+                             if part.get_param('name', header='content-disposition') == 'file')
+            assert file_part.get_content_type() == 'audio/webm'
+            assert file_part.get_filename().endswith('.webm')
+            assert audio[:4] == bytes.fromhex('1a45dfa3')
+            assert b'A_OPUS' in audio and b'OpusHead' in audio
             model = fields['model_id' if eleven else 'model'][0].decode()
             if model == 'scribe_v2': assert fields['no_verbatim'] == [b'true']
-            requests.append((model, len(wav) - 44))
+            requests.append((model, len(audio)))
             status = 401 if model == 'mock-http-error' else 200
             body = {'text': '  안녕 [noise] 우분투  '}
             if model == 'mock-missing':
@@ -89,7 +92,7 @@ def run(key, model, size='small', success=True):
     if success and size == 'silent':
         assert not result.stdout.strip()
     elif success:
-        assert result.stdout.strip() == ('안녕 우분투 안녕 우분투' if size == 'large' else '안녕 우분투')
+        assert result.stdout.strip() == '안녕 우분투'
     assert 'PRIVATE SERVER DETAIL' not in result.stderr
     assert key not in result.stderr
 
@@ -99,8 +102,7 @@ try:
     run('sk_fixture','scribe_v2')
     run('gsk_fixture', 'mock-large', 'large')
     chunks = [n for model, n in requests if model == 'mock-large']
-    assert len(chunks) == 2 and sum(chunks) == 25 * 1024 * 1024
-    assert max(chunks) <= 9 * 60 * 32000
+    assert len(chunks) == 1 and sum(chunks) < 25 * 1024 * 1024 / 10
     for model in ('mock-http-error', 'mock-missing', 'mock-array', 'mock-invalid'):
         run('gsk_fixture', model, success=False)
     for key, expected in (
@@ -117,17 +119,18 @@ try:
     assert len(requests) == before, 'Silence-only recording must not reach the server'
     run('gsk_fixture', 'mock-trimmed', 'trimmed')
     sizes = [n for model, n in requests if model == 'mock-trimmed']
-    assert len(sizes) == 1 and 170000 < sizes[0] < 210000, sizes
+    assert len(sizes) == 1 and 1000 < sizes[0] < 21000, sizes
     logs = (pathlib.Path(log_dir.name) / 'debug.log').read_text()
     events = re.findall(r'audio_prepare outcome=(\w+) original_bytes=(\d+) upload_bytes=(\d+) saved_bytes=(\d+) processing_ms=([\d.]+)', logs)
-    assert {'trimmed', 'unchanged', 'no_speech'} <= {event[0] for event in events}, events
+    assert {'compressed', 'no_speech'} <= {event[0] for event in events}, events
     for outcome, original, upload, saved, elapsed in events:
         assert int(saved) == max(0, int(original) - int(upload))
         if outcome == 'unchanged': assert original == upload
+        if outcome == 'compressed': assert int(upload) < int(original)
         if outcome == 'no_speech': assert int(upload) == 0
     assert all(key not in logs for key in ('gsk_fixture', 'sk-fixture', 'sk_fixture'))
     assert not failures, failures
-    print('PASS: all three providers, Korean multipart fields, WAV upload/chunks, HTTP errors, malformed responses, secret redaction, provider model lists/filtering, trimmed upload, no-speech request skipped')
+    print('PASS: all three providers, Korean multipart fields, compressed Opus/WebM uploads, large WAV fits one request, HTTP errors, malformed responses, secret redaction, provider model lists/filtering, trimmed/compressed upload, no-speech request skipped')
 finally:
     server.shutdown()
     server.server_close()

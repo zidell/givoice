@@ -46,7 +46,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-          shared=(assets docs/readme.txt config.toml.example)
+          shared=(assets docs/readme.txt config.toml.example native/shared/audio)
           release() {
             local platform="$1" workflow="$2" first="$3"; shift 3
             local latest next

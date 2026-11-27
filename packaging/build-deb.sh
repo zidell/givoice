@@ -20,6 +20,7 @@ for file in extension.js metadata.json; do
   install -Dm644 "$root/native/linux/gnome-extension/$file" "$stage/usr/share/gnome-shell/extensions/givoice-escape@videostew.com/$file"
 done
 install -Dm644 "$root/docs/readme.txt" "$stage/usr/share/doc/givoice/readme.txt"
+install -Dm644 "$root/native/shared/audio/THIRD_PARTY_NOTICES.txt" "$stage/usr/share/doc/givoice/audio-licenses.txt"
 install -Dm644 "$root/native/linux/README.md" "$stage/usr/share/doc/givoice/linux-readme.md"
 install -Dm644 "$root/native/linux/vendor/tomlc17/LICENSE" "$stage/usr/share/doc/givoice/tomlc17-LICENSE"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/doc/givoice/copyright"

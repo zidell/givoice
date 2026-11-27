@@ -188,7 +188,7 @@ fn request(
     }
 }
 
-fn multipart(settings: &Settings, provider: Provider, boundary: &str) -> (Vec<u8>, Vec<u8>) {
+fn multipart(settings: &Settings, provider: Provider, boundary: &str, format: &str) -> (Vec<u8>, Vec<u8>) {
     let mut result = Vec::with_capacity(1024);
     let mut field = |name: &str, value: &str| {
         result.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
@@ -227,7 +227,7 @@ fn multipart(settings: &Settings, provider: Provider, boundary: &str) -> (Vec<u8
             );
         }
     }
-    result.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    result.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.{format}\"\r\nContent-Type: audio/{format}\r\n\r\n").as_bytes());
     (result, format!("\r\n--{boundary}--\r\n").into_bytes())
 }
 
@@ -241,27 +241,32 @@ impl Drop for TemporaryChunk {
 
 extern "C" {
     fn gv_trim_wav(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
+    fn gv_prepare_upload(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_audio_free(memory: *mut c_void);
 }
 
 enum PreparedAudio { Original, Trimmed(TemporaryChunk), NoSpeech }
 
-fn prepare_audio(path: &Path) -> PreparedAudio {
+fn prepare_audio(path: &Path, compress: bool) -> PreparedAudio {
     let started = Instant::now();
     let Ok(original) = std::fs::read(path) else { return PreparedAudio::Original; };
     let mut output = ptr::null_mut();
     let mut size = 0;
-    let status = unsafe { gv_trim_wav(original.as_ptr(), original.len(), &mut output, &mut size) };
+    let status = unsafe {
+        if compress { gv_prepare_upload(original.as_ptr(), original.len(), &mut output, &mut size) }
+        else { gv_trim_wav(original.as_ptr(), original.len(), &mut output, &mut size) }
+    };
     if status == 2 {
         log_audio_preparation("no_speech", original.len(), 0, started);
         return PreparedAudio::NoSpeech;
     }
-    if status != 1 {
+    if status != 1 && status != 3 {
         log_audio_preparation(if status == 0 { "unchanged" } else { "fallback" }, original.len(), original.len(), started);
         return PreparedAudio::Original;
     }
     let prepared = (|| -> std::io::Result<TemporaryChunk> {
-        let path = std::env::temp_dir().join(format!("givoice-{}-{}-trim.wav", std::process::id(),
+        let format = if status == 3 { "webm" } else { "wav" };
+        let path = std::env::temp_dir().join(format!("givoice-{}-{}-upload.{format}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
         let temporary = TemporaryChunk(path);
@@ -271,7 +276,7 @@ fn prepare_audio(path: &Path) -> PreparedAudio {
         Ok(temporary)
     })();
     unsafe { gv_audio_free(output.cast()); }
-    log_audio_preparation(if prepared.is_ok() { "trimmed" } else { "fallback" }, original.len(),
+    log_audio_preparation(if prepared.is_ok() { if status == 3 { "compressed" } else { "trimmed" } } else { "fallback" }, original.len(),
         if prepared.is_ok() { size } else { original.len() }, started);
     prepared.map_or(PreparedAudio::Original, PreparedAudio::Trimmed)
 }
@@ -288,7 +293,7 @@ pub fn transcribe(
     cancelled: &AtomicBool,
 ) -> Result<String, String> {
     if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
-    let prepared = prepare_audio(wav);
+    let prepared = prepare_audio(wav, settings.transcription_engine != crate::settings::Engine::System);
     if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
     let wav = match &prepared {
         PreparedAudio::NoSpeech => return Ok(String::new()),
@@ -373,7 +378,8 @@ fn transcribe_single(
         Provider::Groq => ("api.groq.com", "/openai/v1/audio/transcriptions"),
     };
     let boundary = format!("Givoice-{}", std::process::id());
-    let (prefix, suffix) = multipart(settings, provider, &boundary);
+    let format = if wav.extension().is_some_and(|extension| extension == "webm") { "webm" } else { "wav" };
+    let (prefix, suffix) = multipart(settings, provider, &boundary, format);
     let content_type = format!("multipart/form-data; boundary={boundary}");
     let mut last_error = String::new();
     for attempt in 0..2 {
@@ -602,7 +608,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.api_key = "sk-openai-example".into();
         settings.keyterms = vec!["Givoice".into()];
-        let (openai, suffix) = multipart(&settings, Provider::OpenAi, "boundary");
+        let (openai, suffix) = multipart(&settings, Provider::OpenAi, "boundary", "webm");
         let openai = String::from_utf8(openai).unwrap();
         assert!(openai.contains("name=\"model\"\r\n\r\ngpt-transcribe"));
         assert!(openai.contains("name=\"prompt\""));
@@ -612,13 +618,13 @@ mod tests {
         assert_eq!(suffix, b"\r\n--boundary--\r\n");
 
         settings.api_key = "sk_elevenlabs_example".into();
-        let (elevenlabs, _) = multipart(&settings, Provider::ElevenLabs, "boundary");
+        let (elevenlabs, _) = multipart(&settings, Provider::ElevenLabs, "boundary", "webm");
         let elevenlabs = String::from_utf8(elevenlabs).unwrap();
         assert!(elevenlabs.contains("name=\"model_id\"\r\n\r\nscribe_v2"));
         assert!(elevenlabs.contains("name=\"no_verbatim\""));
         assert!(!elevenlabs.contains("name=\"prompt\""));
 
-        let (groq, _) = multipart(&settings, Provider::Groq, "boundary");
+        let (groq, _) = multipart(&settings, Provider::Groq, "boundary", "webm");
         let groq = String::from_utf8(groq).unwrap();
         assert!(groq.contains("name=\"model\"\r\n\r\nwhisper-large-v3-turbo"));
         assert!(groq.contains("name=\"prompt\""));

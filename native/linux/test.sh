@@ -40,17 +40,17 @@ if [[ "${1:-}" == --input ]]; then
     "$root/native/linux/src/portal.c" -o "$output/input-smoke" ${LDFLAGS:-} "${input_libs[@]}"
   exec "$output/input-smoke" "${@:2}"
 fi
-"${CC:-cc}" -shared -o "$output/libgivoice_audio_test.so" -Wl,--whole-archive "$output/libgivoice_audio.a" -Wl,--no-whole-archive
+"${CC:-cc}" -shared -o "$output/libgivoice_audio_test.so" -Wl,--whole-archive "$output/libgivoice_audio.a" -Wl,--no-whole-archive -lm
 python3 "$root/native/shared/audio/tests/trim_test.py" "$output/libgivoice_audio_test.so" "$root/native/shared/audio/tests/data/speech16.wav"
 read -r -a cflags <<< "$(pkg-config --cflags gio-2.0 libcurl json-glib-1.0)"
 read -r -a libs <<< "$(pkg-config --libs gio-2.0 libcurl json-glib-1.0)"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${cflags[@]}" -I"$root/native/linux/src" \
-  "$root/native/linux/tests/core_test.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" -o "$output/core-test" ${LDFLAGS:-} "${libs[@]}"
+  "$root/native/linux/tests/core_test.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" -o "$output/core-test" ${LDFLAGS:-} "${libs[@]}" -lm
 "$output/core-test"
 
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${cflags[@]}" -I"$root/native/linux/src" \
   '-DGIVOICE_TEST_ENDPOINT=g_getenv("GIVOICE_TEST_ENDPOINT")' \
-  "$root/native/linux/tests/transcribe_fixture.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" -o "$output/transcribe-fixture" ${LDFLAGS:-} "${libs[@]}"
+  "$root/native/linux/tests/transcribe_fixture.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" -o "$output/transcribe-fixture" ${LDFLAGS:-} "${libs[@]}" -lm
 python3 "$root/native/linux/tests/http_test.py" "$output/transcribe-fixture"
 if [[ "${1:-}" == --desktop ]]; then
   read -r -a desktop_cflags <<< "$(pkg-config --cflags gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
