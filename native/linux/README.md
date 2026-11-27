@@ -104,7 +104,8 @@ keypad Enter finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
 `auto_send=false` keeps appending without sending. Automatic next turns skip the
 start sound while preserving output muting; the initial recording keeps its cue. Shift+Enter and hold-to-record are unaffected. Escape cancels
-continuation, and failed/empty results do not send or restart. The existing
+continuation. Empty/whitespace-only results skip input and start the next turn;
+actual transcription/input errors stop continuation. The existing
 GNOME Shell/KWin input integration captures Enter before it reaches the target
 app and retains repeats/key-up. `native/linux/test.sh --turn` checks production
 turn handling with fake transcription/input and no microphone, network or desktop
@@ -292,3 +293,21 @@ refuses presses outside that test window. Verified on KWin 6.6.6.
 The Linux build bundles an app-private AT-SPI client and GTK bridge from the pinned sources in native/linux/vendor/atspi-runtime. Clients use the authenticated accessibility bus; the bridge releases disconnected direct peers. System libraries, portal services, permissions, and login startup are unchanged. Both the local installer and Debian package include the private runtime and its source/build inputs. An incomplete runtime installation is refused rather than silently loading the affected system library.
 
 Hidden overlay animation stops. Audio-restore retries are tracked and removed on success/shutdown. Clipboard writes use nonblocking pipes, a five-second cancellation deadline and at most eight active transfers; shutdown cancels pending writes. debug.log rotates at 4MiB with one backup. The default test suite includes 10,000 restore cycles and 100 unread clipboard transfers with FD-baseline checks.
+
+## Upload audio preparation
+
+The shared native C pipeline uses bundled WebRTC VAD (quality mode 0) to remove
+only non-speech runs of at least 2 seconds, keeping 300 ms beside speech. There
+is no new setting. Original recordings remain in logs; upload copies are temporary.
+All-silent recordings of at least 2 seconds skip HTTP; short answers pass through.
+Empty text in continuous input sends nothing and keeps the next turn recording.
+See [shared audio defaults, measurements and tests](../shared/audio/README.md).
+`audio_prepare` debug events contain original/upload/saved bytes and processing
+time for trimmed, unchanged, no-speech and fallback results.
+
+Widget placement combines normal/minimal style with the seven positions, plus
+one hidden choice (15 choices). `minimal_top_left` through `minimal_bottom_right`
+use a 92×30 logical-pixel pill with just a status dot and elapsed `mm:ss`; there
+are no spectrum bars or status words. Edge padding is 8 logical pixels rather
+than the normal widget's 40. Both styles follow desktop scaling. The dot is red
+while recording and amber while processing; elapsed time remains visible.

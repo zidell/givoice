@@ -1,4 +1,5 @@
 #include "overlay.h"
+#include "widget_positions.h"
 #include <gtk/gtk.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -14,6 +15,11 @@ static double levels[5];
 static gboolean recording, time_warning;
 static char *last_position;
 static double widget_scale = 1.0;
+static gboolean minimal;
+static char elapsed[16] = "00:00";
+static void apply_scale(void);
+static int widget_width(void) { return minimal ? 92 : 260; }
+static int widget_height(void) { return minimal ? 30 : 52; }
 static int widget_pixels(double logical) {
     return (int)round(logical * widget_scale);
 }
@@ -123,7 +129,16 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     memset(levels, 0, sizeof(levels));
     for (int i = 0; i < 5 && values[i]; i++)
         levels[i] = CLAMP(g_ascii_strtod(values[i], NULL), 0, 1);
+    gboolean was_recording = recording;
     recording = g_str_has_prefix(title, "녹음 중");
+    if ((recording && !was_recording) || g_str_has_prefix(title, "마이크 연결"))
+        g_strlcpy(elapsed, "00:00", sizeof(elapsed));
+    const char *clock = strchr(title, '(');
+    unsigned minutes, seconds;
+    if (recording && clock && sscanf(clock + 1, "%u:%u", &minutes, &seconds) == 2)
+        g_snprintf(elapsed, sizeof(elapsed), "%02u:%02u", minutes, seconds);
+    gboolean next_minimal = widget_minimal(parts[0]);
+    if (minimal != next_minimal) { minimal = next_minimal; apply_scale(); }
     if (!recording)
         memset(levels, 0, sizeof(levels));
     gtk_widget_queue_draw(window);
@@ -139,16 +154,15 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     GdkMonitor *monitor = gdk_display_get_monitor_at_point(display, x, y);
     GdkRectangle area;
     monitor_area(monitor, &area);
-    x = area.x + (area.width - widget_pixels(260)) / 2;
-    y = area.y + area.height - widget_pixels(92);
-    if (strstr(parts[0], "left"))
-        x = area.x + widget_pixels(40);
-    else if (strstr(parts[0], "right"))
-        x = area.x + area.width - widget_pixels(300);
-    if (g_str_has_prefix(parts[0], "top"))
-        y = area.y + widget_pixels(40);
-    else if (g_str_equal(parts[0], "center"))
-        y = area.y + (area.height - widget_pixels(52)) / 2;
+    int width = widget_pixels(widget_width()), height = widget_pixels(widget_height());
+    int margin = widget_pixels(minimal ? 8 : 40);
+    const char *direction = widget_direction(parts[0]);
+    x = area.x + (area.width - width) / 2;
+    y = area.y + area.height - height - margin;
+    if (strstr(direction, "left")) x = area.x + margin;
+    else if (strstr(direction, "right")) x = area.x + area.width - width - margin;
+    if (g_str_has_prefix(direction, "top")) y = area.y + margin;
+    else if (g_str_equal(direction, "center")) y = area.y + (area.height - height) / 2;
     gtk_window_move(GTK_WINDOW(window), x, y);
     gtk_widget_show_all(window);
     cairo_region_t *empty = cairo_region_create();
@@ -208,8 +222,15 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     cairo_scale(cr, widget_scale, widget_scale);
     cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.9);
-    pill(cr, 0, 0, 260, 52);
+    pill(cr, 0, 0, widget_width(), widget_height());
     cairo_fill(cr);
+    if (minimal) {
+        cairo_set_source_rgb(cr, recording ? 1 : 0.85, recording ? 0.28 : 0.65, recording ? 0.28 : 0.25);
+        cairo_arc(cr, 15, 15, 4, 0, 2 * G_PI);
+        cairo_fill(cr);
+        draw_text(cr, elapsed, 28, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
+        return TRUE;
+    }
     if (recording) {
         cairo_set_source_rgb(cr, 1, 0.28, 0.28);
         cairo_arc(cr, 25, 25, 6, 0, 2 * G_PI);
@@ -283,9 +304,9 @@ static void apply_scale(void) {
     for (int i = 0; desktops[i]; i++)
         kde |= g_ascii_strcasecmp(desktops[i], "KDE") == 0;
     widget_scale = (kde ? 1.2 : 1.0) * (dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0);
-    gtk_widget_set_size_request(canvas, widget_pixels(260), widget_pixels(52));
-    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
-    gtk_window_resize(GTK_WINDOW(window), widget_pixels(260), widget_pixels(52));
+    gtk_widget_set_size_request(canvas, widget_pixels(widget_width()), widget_pixels(widget_height()));
+    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(widget_width()), widget_pixels(widget_height()));
+    gtk_window_resize(GTK_WINDOW(window), widget_pixels(widget_width()), widget_pixels(widget_height()));
 }
 static void resolution_changed(G_GNUC_UNUSED GdkScreen *screen, G_GNUC_UNUSED GParamSpec *pspec,
                                G_GNUC_UNUSED void *user) {

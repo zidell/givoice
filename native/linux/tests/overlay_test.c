@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
         g_assert_cmpint(data[bar + 2], >, 200);
         g_assert_cmpint(data[26 * stride + (215 + i * 7) * 4 + 2], <, 60);
     }
-    if (argc == 2)
+    if (argc >= 2)
         g_assert_cmpint(cairo_surface_write_to_png(surface, argv[1]), ==, CAIRO_STATUS_SUCCESS);
     g_free(title);
     title = g_strdup("변환 중...");
@@ -72,7 +72,26 @@ int main(int argc, char **argv) {
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_free(title);
+    title = NULL;
+    widget_scale = 1;
+    minimal = TRUE;
+    g_strlcpy(elapsed, "00:12", sizeof(elapsed));
+    surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, widget_width(), widget_height());
+    cr = cairo_create(surface);
+    draw(NULL, cr, NULL);
+    cairo_surface_flush(surface);
+    data = cairo_image_surface_get_data(surface);
+    stride = cairo_image_surface_get_stride(surface);
+    g_assert_cmpint(widget_width(), ==, 92);
+    g_assert_cmpint(widget_height(), ==, 30);
+    g_assert_cmpint(data[3], ==, 0);
+    g_assert_cmpint(data[15 * stride + 15 * 4 + 2], >, 200);
+    g_assert_cmpint(data[15 * stride + 82 * 4 + 2], <, 60);
+    if (argc == 3)
+        g_assert_cmpint(cairo_surface_write_to_png(surface, argv[2]), ==, CAIRO_STATUS_SUCCESS);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
     g_print(
-        "PASS: original 260x52 widget, transparent rounded corners, five frequency-band bars\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 92x30 dot/time only\n");
     return 0;
 }

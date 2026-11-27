@@ -51,7 +51,11 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
         // decision is the same one the handler below will act on.
         consumed = app.consumesEscape(type: type, code: code) ||
             app.consumesSubmit(type: type, code: code, flags: flags)
-        DispatchQueue.main.async { app.handleKeyEvent(type: type, code: code, flags: flags) }
+        let repeatedSubmit = type == .keyDown && (code == 36 || code == 76) &&
+            event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if !repeatedSubmit {
+            DispatchQueue.main.async { app.handleKeyEvent(type: type, code: code, flags: flags) }
+        }
     }
     return consumed ? nil : Unmanaged.passUnretained(event)
 }
@@ -677,6 +681,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             deliver(result,
                     resume: first.submit && first.session == session && continueTurn)
         }
+        maybeStartNextTurn()
         refreshPhase()
         switch phase {
         case .recording:
@@ -702,8 +707,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         case .success(let transcript):
             DebugLog.shared.record("transcription completed characters=\(transcript.count)")
             let text = settings.applyingReplacements(to: transcript)
-            guard !text.isEmpty else {
-                if resume { continueTurn = false }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                if resume { restartAfterPaste = true }
                 setStatus("인식된 음성이 없습니다")
                 return
             }
@@ -841,16 +846,20 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     /// 조각을 하나씩 내보낸다. 붙여넣기를 비동기로 반영하는 편집기가 있어
     /// 텍스트 뒤에는 조금 더 오래 기다렸다가 다음 조각으로 넘어간다. 마지막
     /// 조각 뒤에도 기다려야 다음 결과가 클립보드를 너무 일찍 덮어쓰지 않는다.
+    private func maybeStartNextTurn() {
+        guard continueTurn && restartAfterPaste && jobs.isEmpty && recordingURL == nil &&
+            !pasteScheduled && pasteQueue.isEmpty else { return }
+        continueTurn = false
+        restartAfterPaste = false
+        startRecording(playStartSound: false)
+        toggleRecording = true
+        refreshPhase()
+    }
+
     private func runPaste() {
         pasteScheduled = false
         guard !pasteQueue.isEmpty else {
-            if continueTurn && restartAfterPaste {
-                continueTurn = false
-                restartAfterPaste = false
-                startRecording(playStartSound: false)
-                toggleRecording = true
-                refreshPhase()
-            }
+            maybeStartNextTurn()
             return
         }
         // 녹음 단축키를 누르고 있는 동안 키를 보내면 그 수식키가 섞여 들어간다.
@@ -1077,6 +1086,14 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             DebugLog.shared.setRetention(hours: updated.logRetentionHours)
             keyDown = false
             pressStartedRecordingAt = nil
+            updateSubmitHotKeys()
+            if phase == .recording {
+                showActiveOverlay(.recording)
+                recordingSecondsShown = nil
+                updateRecordingElapsed()
+            } else if phase == .transcribing {
+                showActiveOverlay(.transcribing)
+            }
             setStatus("설정 저장됨")
         } catch {
             setStatus("설정 저장 실패: \(error.localizedDescription)")

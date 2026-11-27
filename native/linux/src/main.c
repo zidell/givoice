@@ -6,6 +6,7 @@
 #include "shortcut_presets.h"
 #include "output.h"
 #include "overlay.h"
+#include "widget_positions.h"
 #include "sounds.h"
 #ifndef GIVOICE_VERSION
 #define GIVOICE_VERSION "0.1.2"
@@ -490,6 +491,17 @@ static void release_paste_keys(void) {
         send_key(app.paste_held[--app.paste_held_count], FALSE);
     app.paste_key_phase = 0;
 }
+static gboolean maybe_start_next_turn(void) {
+    if (!app.continue_turn || !app.restart_after_paste || app.paste_steps ||
+        !g_queue_is_empty(&app.jobs) || app.state == RECORDING || app.state == CONNECTING)
+        return FALSE;
+    app.continue_turn = app.restart_after_paste = FALSE;
+    start_recording_with_sound(TRUE, FALSE);
+    app.toggle_recording = TRUE;
+    update_submit_capture();
+    if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);
+    return TRUE;
+}
 static void finish_paste(gboolean success) {
     release_paste_keys();
     debug_log(success ? "automatic input completed" : "automatic input failed");
@@ -497,20 +509,8 @@ static void finish_paste(gboolean success) {
     app.paste_timer = 0;
     app.paste_index = 0;
     app.pasting_text = FALSE;
-    gboolean restart = success && app.continue_turn && app.restart_after_paste;
-    app.restart_after_paste = FALSE;
-    if (!success) app.continue_turn = FALSE;
-    if (restart) {
-        app.continue_turn = FALSE;
-        start_recording_with_sound(TRUE, FALSE);
-        app.toggle_recording = TRUE;
-        update_submit_capture();
-        if (app.state != RECORDING && app.state != CONNECTING) {
-            set_state(IDLE);
-            process_results();
-        }
-        return;
-    }
+    if (!success) app.continue_turn = app.restart_after_paste = FALSE;
+    if (success && maybe_start_next_turn()) return;
     if (app.state != RECORDING && app.state != CONNECTING) {
         set_state(IDLE);
         if (success)
@@ -623,8 +623,11 @@ static void deliver(Job *j) {
     }
     g_autofree char *text = apply_replacements(j->text, j->settings.replacements);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
-    if (!*text) {
-        if (resume) app.continue_turn = FALSE;
+    gboolean blank = TRUE;
+    for (const char *p = text; *p; p = g_utf8_next_char(p))
+        if (!g_unichar_isspace(g_utf8_get_char(p))) { blank = FALSE; break; }
+    if (blank) {
+        if (resume) app.restart_after_paste = TRUE;
         set_status("인식된 음성이 없습니다");
         return;
     }
@@ -672,6 +675,7 @@ static void process_results(void) {
         if (app.paste_steps)
             return;
     }
+    maybe_start_next_turn();
 }
 static void cancel_jobs(void) {
     release_paste_keys();
@@ -921,7 +925,7 @@ static void stop_recording(gboolean cancel) {
         return;
     }
     if (app.bytes < 9600) {
-        app.continue_turn = FALSE;
+        app.restart_after_paste = app.continue_turn;
         set_status("녹음이 너무 짧습니다. 조금 더 길게 말하세요.");
         process_results();
         return;
@@ -1200,6 +1204,7 @@ static void save_settings(GtkWidget *w, void *user) {
     }
     settings_clear(&app.settings);
     app.settings = next;
+    update_submit_capture();
     prune_recordings(app.logs_dir, next.retention_hours);
     gboolean login_start = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.login_start));
     g_autoptr(GError) login_error = NULL;
@@ -1516,13 +1521,9 @@ static void activate(GtkApplication *application, void *user) {
     app.retention =
         combo(settings, "녹음 보관 기간", hours, hour_labels, 4, app.settings.retention_hours);
     app.position = gtk_combo_box_text_new();
-    const char *positions[] = {"hidden", "top_left",    "top_center",    "top_right",
-                               "center", "bottom_left", "bottom_center", "bottom_right"},
-               *position_labels[] = {"표시 안 함", "상단 왼쪽", "상단 중앙", "상단 오른쪽",
-                                     "정중앙",     "하단 왼쪽", "하단 중앙", "하단 오른쪽"};
-    for (int i = 0; i < 8; i++)
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app.position), positions[i],
-                                  position_labels[i]);
+    for (guint i = 0; i < G_N_ELEMENTS(widget_positions); i++)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app.position), widget_positions[i].code,
+                                  widget_positions[i].label);
     if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.position), app.settings.overlay_position))
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.position), "bottom_center");
     gtk_box_pack_start(GTK_BOX(settings), gtk_label_new("녹음 위젯 위치"), FALSE, FALSE, 0);

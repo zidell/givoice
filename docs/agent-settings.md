@@ -12,6 +12,11 @@ It describes actual per-user settings locations, platform-specific keys, support
 values, examples, and the quit/edit/relaunch procedure. Repository access is not
 required. Keep `readme.txt` consistent with all three platform settings loaders.
 
+`overlay_position` accepts `hidden`, seven regular positions, and the same seven
+positions prefixed with `minimal_` (for example `minimal_bottom_center`). The
+Settings placement list combines widget style and position; there is no separate
+style preference. Minimal widgets show only a status dot and elapsed time.
+
 macOS/Windows support `transcription_engine = "openai" | "elevenlabs" | "groq"`;
 legacy `auto` keeps API-key-prefix selection. Linux continues to select by API
 key. Each provider's credentials and model are retained when switching engines.

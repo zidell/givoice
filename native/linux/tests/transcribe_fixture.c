@@ -8,6 +8,8 @@ int main(int argc, char **argv) {
     if (argc != 4)
         return 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
+    const char *log_dir = g_getenv("GIVOICE_TEST_LOG_DIR");
+    if (log_dir) debug_log_init(log_dir);
     Settings s;
     settings_init(&s);
     g_free(s.api_key);
@@ -33,12 +35,24 @@ int main(int argc, char **argv) {
     char *path = NULL;
     int fd = g_file_open_tmp("givoice-http-XXXXXX.wav", &path, NULL);
     FILE *f = fdopen(fd, "w+b");
-    guint32 bytes = g_str_equal(argv[3], "large") ? 25 * 1024 * 1024 : 32000;
+    guint32 bytes = g_str_equal(argv[3], "large") ? 25 * 1024 * 1024 : g_str_equal(argv[3], "silent") ? 300 * 32000 : 32000;
     wav_header(f, 0);
     char zero[32000] = {0};
-    for (guint32 n = 0; n < bytes;) {
-        guint32 size = MIN(bytes - n, sizeof(zero));
-        fwrite(zero, 1, size, f);
+    g_autofree char *sample = NULL;
+    gsize sample_size = 0;
+    if (g_str_equal(argv[3], "large") || g_str_equal(argv[3], "trimmed")) {
+        if (!g_file_get_contents(g_getenv("GIVOICE_SPEECH_FIXTURE"), &sample, &sample_size, NULL) || sample_size <= 44)
+            return 2;
+    }
+    if (g_str_equal(argv[3], "trimmed")) {
+        for (int n = 0; n < 150; n++) fwrite(zero, 1, sizeof(zero), f);
+        fwrite(sample + 44, 1, sample_size - 44, f);
+        for (int n = 0; n < 150; n++) fwrite(zero, 1, sizeof(zero), f);
+        bytes = 300 * 32000 + sample_size - 44;
+    } else for (guint32 n = 0; n < bytes;) {
+        const char *data = sample ? sample + 44 : zero;
+        guint32 size = MIN(bytes - n, sample ? sample_size - 44 : sizeof(zero));
+        fwrite(data, 1, size, f);
         n += size;
     }
     wav_header(f, bytes);

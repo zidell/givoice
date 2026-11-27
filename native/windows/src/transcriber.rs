@@ -3,11 +3,11 @@ use serde_json::Value;
 use std::{
     ffi::c_void,
     fs::File,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::Networking::WinHttp::*;
 
@@ -239,11 +239,62 @@ impl Drop for TemporaryChunk {
     }
 }
 
+extern "C" {
+    fn gv_trim_wav(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
+    fn gv_audio_free(memory: *mut c_void);
+}
+
+enum PreparedAudio { Original, Trimmed(TemporaryChunk), NoSpeech }
+
+fn prepare_audio(path: &Path) -> PreparedAudio {
+    let started = Instant::now();
+    let Ok(original) = std::fs::read(path) else { return PreparedAudio::Original; };
+    let mut output = ptr::null_mut();
+    let mut size = 0;
+    let status = unsafe { gv_trim_wav(original.as_ptr(), original.len(), &mut output, &mut size) };
+    if status == 2 {
+        log_audio_preparation("no_speech", original.len(), 0, started);
+        return PreparedAudio::NoSpeech;
+    }
+    if status != 1 {
+        log_audio_preparation(if status == 0 { "unchanged" } else { "fallback" }, original.len(), original.len(), started);
+        return PreparedAudio::Original;
+    }
+    let prepared = (|| -> std::io::Result<TemporaryChunk> {
+        let path = std::env::temp_dir().join(format!("givoice-{}-{}-trim.wav", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        let temporary = TemporaryChunk(path);
+        let written = file.write_all(unsafe { std::slice::from_raw_parts(output, size) });
+        drop(file);
+        written?;
+        Ok(temporary)
+    })();
+    unsafe { gv_audio_free(output.cast()); }
+    log_audio_preparation(if prepared.is_ok() { "trimmed" } else { "fallback" }, original.len(),
+        if prepared.is_ok() { size } else { original.len() }, started);
+    prepared.map_or(PreparedAudio::Original, PreparedAudio::Trimmed)
+}
+
+fn log_audio_preparation(outcome: &str, original: usize, upload: usize, started: Instant) {
+    crate::debug_log::log(|| format!(
+        "audio_prepare outcome={outcome} original_bytes={original} upload_bytes={upload} saved_bytes={} processing_ms={:.3}",
+        original.saturating_sub(upload), started.elapsed().as_secs_f64() * 1000.0));
+}
+
 pub fn transcribe(
     wav: &Path,
     settings: &Settings,
     cancelled: &AtomicBool,
 ) -> Result<String, String> {
+    if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
+    let prepared = prepare_audio(wav);
+    if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
+    let wav = match &prepared {
+        PreparedAudio::NoSpeech => return Ok(String::new()),
+        PreparedAudio::Trimmed(file) => file.0.as_path(),
+        PreparedAudio::Original => wav,
+    };
     if settings.transcription_engine == crate::settings::Engine::System {
         return crate::system_speech::transcribe(wav, &settings.language, cancelled)
             .map(|text| clean_text(&text));

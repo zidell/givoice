@@ -10,36 +10,42 @@ enum OverlayPosition: String, CaseIterable {
     case bottomLeft = "bottom_left"
     case bottomCenter = "bottom_center"
     case bottomRight = "bottom_right"
+    case minimalTopLeft = "minimal_top_left"
+    case minimalTopCenter = "minimal_top_center"
+    case minimalTopRight = "minimal_top_right"
+    case minimalCenter = "minimal_center"
+    case minimalBottomLeft = "minimal_bottom_left"
+    case minimalBottomCenter = "minimal_bottom_center"
+    case minimalBottomRight = "minimal_bottom_right"
+
+    var isMinimal: Bool { rawValue.hasPrefix("minimal_") }
+    private var direction: String { isMinimal ? String(rawValue.dropFirst(8)) : rawValue }
 
     var title: String {
-        switch self {
-        case .hidden: return "표시 안 함"
-        case .topLeft: return "상단 왼쪽"
-        case .topCenter: return "상단 중앙"
-        case .topRight: return "상단 오른쪽"
-        case .center: return "정중앙"
-        case .bottomLeft: return "하단 왼쪽"
-        case .bottomCenter: return "하단 중앙"
-        case .bottomRight: return "하단 오른쪽"
-        }
+        if self == .hidden { return "표시 안 함" }
+        let names = ["top_left": "상단 왼쪽", "top_center": "상단 중앙", "top_right": "상단 오른쪽",
+                     "center": "정중앙", "bottom_left": "하단 왼쪽",
+                     "bottom_center": "하단 중앙", "bottom_right": "하단 오른쪽"]
+        return (isMinimal ? "미니멀 · " : "기본 · ") + (names[direction] ?? "하단 중앙")
     }
 
     /// 위젯을 아예 띄우지 않는 설정인지 여부.
     var showsWidget: Bool { self != .hidden }
 
     /// 화면 여백(visibleFrame) 안에서 주어진 크기의 창이 놓일 왼쪽 아래 좌표.
-    func origin(in frame: NSRect, size: NSSize, margin: CGFloat = 40) -> NSPoint {
+    func origin(in frame: NSRect, size: NSSize, margin: CGFloat? = nil) -> NSPoint {
+        let margin = margin ?? (isMinimal ? 8 : 40)
         let x: CGFloat
-        switch self {
-        case .topLeft, .bottomLeft: x = frame.minX + margin
-        case .hidden, .topCenter, .center, .bottomCenter: x = frame.midX - size.width / 2
-        case .topRight, .bottomRight: x = frame.maxX - size.width - margin
+        switch direction {
+        case "top_left", "bottom_left": x = frame.minX + margin
+        case "top_right", "bottom_right": x = frame.maxX - size.width - margin
+        default: x = frame.midX - size.width / 2
         }
         let y: CGFloat
-        switch self {
-        case .topLeft, .topCenter, .topRight: y = frame.maxY - size.height - margin
-        case .hidden, .center: y = frame.midY - size.height / 2
-        case .bottomLeft, .bottomCenter, .bottomRight: y = frame.minY + margin
+        switch direction {
+        case "top_left", "top_center", "top_right": y = frame.maxY - size.height - margin
+        case "hidden", "center": y = frame.midY - size.height / 2
+        default: y = frame.minY + margin
         }
         return NSPoint(x: x, y: y)
     }
@@ -66,8 +72,11 @@ final class RecordingOverlay {
         }
     }
 
-    private let width: CGFloat = 260
-    private let height: CGFloat = 52
+    private var minimal = false
+    private var width: CGFloat { minimal ? 92 : 260 }
+    private var height: CGFloat { minimal ? 30 : 52 }
+    private let dot = CALayer()
+    private var elapsed = "00:00"
     private let window: NSPanel
     private let label: NSTextField
     private var bars: [CALayer] = []
@@ -98,6 +107,10 @@ final class RecordingOverlay {
         label.textColor = .white
         label.alignment = .left
         content.addSubview(label)
+        dot.frame = NSRect(x: 11, y: 11, width: 8, height: 8)
+        dot.cornerRadius = 4
+        dot.isHidden = true
+        content.layer?.addSublayer(dot)
 
         for index in 0..<5 {
             let bar = CALayer()
@@ -111,8 +124,20 @@ final class RecordingOverlay {
 
     func show(_ state: State, position: OverlayPosition = .bottomCenter) {
         levels = Array(repeating: 0, count: 5)
+        if state == .recording { elapsed = "00:00" }
+        minimal = position.isMinimal
         self.state = state
-        label.stringValue = state.title
+        window.setContentSize(NSSize(width: width, height: height))
+        window.contentView?.layer?.cornerRadius = height / 2
+        label.frame = minimal ? NSRect(x: 28, y: 6, width: 60, height: 18)
+                              : NSRect(x: 20, y: 15, width: 165, height: 22)
+        label.font = minimal ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+                             : .systemFont(ofSize: 14, weight: .medium)
+        label.textColor = .white
+        label.stringValue = minimal ? elapsed : state.title
+        dot.isHidden = !minimal
+        dot.backgroundColor = (state == .recording ? NSColor.systemRed : NSColor.systemOrange).cgColor
+        bars.forEach { $0.isHidden = minimal }
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
@@ -123,6 +148,12 @@ final class RecordingOverlay {
 
     func updateRecordingTime(_ seconds: Int, warning: Bool) {
         let elapsed = String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        self.elapsed = elapsed
+        if minimal {
+            label.stringValue = elapsed
+            label.textColor = warning ? .systemRed : .white
+            return
+        }
         let title = "🔴  녹음 중 (\(elapsed))"
         let styled = NSMutableAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: .medium),
@@ -139,6 +170,7 @@ final class RecordingOverlay {
     }
 
     func tick(levels: [CGFloat]?) {
+        if minimal { return }
         self.levels = levels ?? Array(repeating: 0, count: 5)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

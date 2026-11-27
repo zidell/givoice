@@ -12,9 +12,11 @@ Givoice is a voice-input app that transcribes microphone recordings and pastes t
 
 - One key does both: tap it to keep recording until you press it again, or hold it for more than a second and recording stops when you let go. Escape cancels, and recordings have a time limit.
 - During toggle recording with the widget visible, press Enter to transcribe and paste the current turn, then automatically start the next recording without another start sound. The automatic Enter setting controls whether it also sends. Shift+Enter keeps its normal behavior.
+- Trims long non-speech waits from upload copies automatically while preserving speech margins and the original recordings. Empty continuous-input results skip input and keep the next turn recording.
 - Shows recording and transcription status plus live input level in a small widget, placed at the bottom center of the screen by default, or hidden entirely.
 - Even with the widget hidden, the menu bar (tray) icon turns red while recording and orange while transcribing.
 - Lets you change the shortcut, language, model, sound-effect volume, recording-widget position, and automatic Enter key in Settings.
+- Widget placement offers seven regular and seven minimal positions. Minimal widgets show only a dot and elapsed time, with a smaller pill close to the screen edge.
 - **Recognition words** improve accuracy for proper nouns, and **replacement words** (`find => replace`) fix stubborn mishearings right before pasting. Write `[enter]` or `[cmd+k]` in the replacement to press that key right there.
 - Original recordings (WAV) are kept so a network or API failure never loses what you said. Choose how long logs and recordings are kept in Settings (1 hour, 1 day, 7 days, or 30 days; 7 days by default); older ones are deleted automatically. **Logs & Recordings Folder** in the menu opens them together with the diagnostic log. API keys and transcribed content are never written to the logs.
 - If focus moved and the result was lost or landed in the wrong place, choose **Paste Again** at the top of the menu to paste the last result where your cursor is now. The result stays in memory only until the app quits, and the automatic Enter is not repeated.

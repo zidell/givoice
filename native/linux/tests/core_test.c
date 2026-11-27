@@ -297,6 +297,26 @@ static void toml_syntax(void) {
     settings_clear(&value);
     settings_cleanup(dir);
 }
+static void minimal_positions(void) {
+    g_autoptr(GError) error = NULL;
+    g_autofree char *dir = g_dir_make_tmp("givoice-minimal-positions-XXXXXX", &error);
+    const char *directions[] = {"top_left", "top_center", "top_right", "center",
+                                "bottom_left", "bottom_center", "bottom_right"};
+    for (guint i = 0; i < G_N_ELEMENTS(directions); i++) {
+        g_autofree char *position = g_strconcat("minimal_", directions[i], NULL);
+        g_autofree char *config = g_strdup_printf("overlay_position = \"%s\"\n", position);
+        settings_write(dir, "config.toml", config);
+        Settings value;
+        settings_init(&value);
+        g_assert_true(settings_load(&value, dir, &error));
+        g_assert_no_error(error);
+        g_assert_cmpstr(value.overlay_position, ==, position);
+        g_assert_true(settings_save(&value, dir, &error));
+        g_assert_no_error(error);
+        settings_clear(&value);
+    }
+    settings_cleanup(dir);
+}
 static void invalid_toml(void) {
     g_autoptr(GString) too_many_terms = g_string_new("keyterms = [");
     for (int i = 0; i < 101; i++)
@@ -512,6 +532,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/linux/settings-legacy-migration", legacy_settings);
     g_test_add_func("/linux/settings-initial-documented-config", initial_settings);
     g_test_add_func("/linux/settings-toml-syntax", toml_syntax);
+    g_test_add_func("/linux/minimal-widget-positions", minimal_positions);
     g_test_add_func("/linux/settings-migration-credentials-metadata", migration_credentials);
     g_test_add_func("/linux/settings-toml-boundaries", toml_boundaries);
     g_test_add_func("/linux/settings-invalid-toml", invalid_toml);

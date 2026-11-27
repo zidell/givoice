@@ -1340,10 +1340,10 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
         .map(|meta| meta.len() <= 44)
         .unwrap_or(true)
     {
-        app(hwnd).continue_turn = false;
+        app(hwnd).restart_after_paste = app(hwnd).continue_turn;
         let _ = std::fs::remove_file(&wav);
         set_status(hwnd, "녹음된 음성이 없습니다");
-        settle_overlay(hwnd);
+        if !maybe_start_next_turn(hwnd) { settle_overlay(hwnd); }
         return;
     }
     crate::debug_log::log(|| {
@@ -1410,6 +1410,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
         let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
         deliver(hwnd, job.result.unwrap(), resume);
     }
+    maybe_start_next_turn(hwnd);
     refresh_escape_capture(hwnd);
     if app(hwnd).recording.is_some() {
         return;
@@ -1428,8 +1429,8 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
             let text = app(hwnd).settings.apply_replacements(&transcript);
-            if text.is_empty() {
-                if resume { app(hwnd).continue_turn = false; }
+            if text.trim().is_empty() {
+                if resume { app(hwnd).restart_after_paste = true; }
                 crate::debug_log::log(|| "transcription completed with empty text".into());
                 set_status(hwnd, "인식된 음성이 없습니다");
                 return;
@@ -1581,6 +1582,19 @@ unsafe fn discard_paste(hwnd: HWND) {
     app(hwnd).paste_scheduled = false;
 }
 
+unsafe fn maybe_start_next_turn(hwnd: HWND) -> bool {
+    if !app(hwnd).continue_turn || !app(hwnd).restart_after_paste || app(hwnd).paste_scheduled
+        || !app(hwnd).paste_steps.is_empty() || app(hwnd).transcribing() || app(hwnd).recording.is_some() {
+        return false;
+    }
+    app(hwnd).continue_turn = false;
+    app(hwnd).restart_after_paste = false;
+    start_with_sound(hwnd, false);
+    app(hwnd).toggle_recording = true;
+    refresh_escape_capture(hwnd);
+    true
+}
+
 unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
     app(hwnd).paste_scheduled = false;
     // 녹음 단축키를 누르고 있는 동안 키를 보내면 그 수식키가 섞여 들어간다.
@@ -1593,13 +1607,7 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
         50
     } else {
         let Some(step) = app(hwnd).paste_steps.pop_front() else {
-            if app(hwnd).continue_turn && app(hwnd).restart_after_paste {
-                app(hwnd).continue_turn = false;
-                app(hwnd).restart_after_paste = false;
-                start_with_sound(hwnd, false);
-                app(hwnd).toggle_recording = true;
-                refresh_escape_capture(hwnd);
-            }
+            maybe_start_next_turn(hwnd);
             return Ok(());
         };
         match &step {
@@ -2701,6 +2709,7 @@ unsafe fn save_dialog(hwnd: HWND) {
             app(root).settings = updated;
             app(root).pressed = false;
             app(root).press_started_recording_at = None;
+            refresh_escape_capture(root);
             set_status(root, "설정 저장됨");
             let login_start = SendMessageW(dialog.login_start, BM_GETCHECK, 0, 0) == 1;
             if login_start != login_item::enabled() {

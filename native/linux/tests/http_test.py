@@ -10,6 +10,9 @@ import struct
 import subprocess
 import sys
 import threading
+import tempfile
+import re
+import wave
 
 requests = []
 failures = []
@@ -68,13 +71,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
-env = dict(os.environ, GIVOICE_TEST_ENDPOINT=f'http://127.0.0.1:{server.server_port}/transcribe')
+log_dir = tempfile.TemporaryDirectory(prefix='givoice-audio-log-test-')
+speech_fixture = pathlib.Path(log_dir.name) / 'speech.wav'
+with wave.open(str(pathlib.Path(__file__).resolve().parents[2] / 'shared/audio/tests/data/speech16.wav'), 'rb') as source:
+    parameters, pcm = source.getparams(), source.readframes(source.getnframes())
+with wave.open(str(speech_fixture), 'wb') as target:
+    target.setparams(parameters)
+    target.writeframes(pcm)
+env = dict(os.environ, GIVOICE_TEST_ENDPOINT=f'http://127.0.0.1:{server.server_port}/transcribe',
+           GIVOICE_TEST_LOG_DIR=log_dir.name,
+           GIVOICE_SPEECH_FIXTURE=str(speech_fixture))
 binary = str(pathlib.Path(sys.argv[1]).resolve())
 
 def run(key, model, size='small', success=True):
     result = subprocess.run([binary, key, model, size], env=env, text=True, capture_output=True, timeout=30)
     assert (result.returncode == 0) == success, (result.returncode, result.stderr)
-    if success:
+    if success and size == 'silent':
+        assert not result.stdout.strip()
+    elif success:
         assert result.stdout.strip() == ('안녕 우분투 안녕 우분투' if size == 'large' else '안녕 우분투')
     assert 'PRIVATE SERVER DETAIL' not in result.stderr
     assert key not in result.stderr
@@ -98,8 +112,23 @@ try:
         assert result.stdout.splitlines()==expected, result.stdout
     denied=subprocess.run([binary,'gsk_denied','unused','models'],env=env,text=True,capture_output=True,timeout=30)
     assert denied.returncode==1 and '403' in denied.stderr and 'PRIVATE' not in denied.stderr and 'gsk_denied' not in denied.stderr
+    before = len(requests)
+    run('gsk_fixture', 'mock-silent', 'silent')
+    assert len(requests) == before, 'Silence-only recording must not reach the server'
+    run('gsk_fixture', 'mock-trimmed', 'trimmed')
+    sizes = [n for model, n in requests if model == 'mock-trimmed']
+    assert len(sizes) == 1 and 170000 < sizes[0] < 210000, sizes
+    logs = (pathlib.Path(log_dir.name) / 'debug.log').read_text()
+    events = re.findall(r'audio_prepare outcome=(\w+) original_bytes=(\d+) upload_bytes=(\d+) saved_bytes=(\d+) processing_ms=([\d.]+)', logs)
+    assert {'trimmed', 'unchanged', 'no_speech'} <= {event[0] for event in events}, events
+    for outcome, original, upload, saved, elapsed in events:
+        assert int(saved) == max(0, int(original) - int(upload))
+        if outcome == 'unchanged': assert original == upload
+        if outcome == 'no_speech': assert int(upload) == 0
+    assert all(key not in logs for key in ('gsk_fixture', 'sk-fixture', 'sk_fixture'))
     assert not failures, failures
-    print('PASS: all three providers, Korean multipart fields, WAV upload/chunks, HTTP errors, malformed responses, secret redaction, provider model lists/filtering')
+    print('PASS: all three providers, Korean multipart fields, WAV upload/chunks, HTTP errors, malformed responses, secret redaction, provider model lists/filtering, trimmed upload, no-speech request skipped')
 finally:
     server.shutdown()
     server.server_close()
+    log_dir.cleanup()

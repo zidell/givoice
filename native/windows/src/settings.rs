@@ -498,6 +498,8 @@ mod tests {
 
     #[test]
     fn overlay_position_defaults_and_rejects_unknown_values() {
+        assert_eq!(Settings::from_config("overlay_position = \"minimal_bottom_right\"")
+            .unwrap().overlay_position, "minimal_bottom_right");
         assert_eq!(
             Settings::from_config("").unwrap().overlay_position,
             "bottom_center"

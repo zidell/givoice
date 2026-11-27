@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "core.h"
+#include "widget_positions.h"
 #include "../vendor/tomlc17/tomlc17.h"
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
@@ -201,12 +202,7 @@ static gboolean valid_settings(const Settings *s, GError **error) {
         INVALID("'log_retention_hours' must be 1, 24, 168, or 720");
         return FALSE;
     }
-    const char *positions[] = {"hidden", "top_left", "top_center", "top_right", "center",
-                              "bottom_left", "bottom_center", "bottom_right"};
-    gboolean known = FALSE;
-    for (guint i = 0; i < G_N_ELEMENTS(positions); i++)
-        known |= g_str_equal(s->overlay_position, positions[i]);
-    if (!known) {
+    if (!widget_position_valid(s->overlay_position)) {
         INVALID("'overlay_position' must be a documented widget position");
         return FALSE;
     }
@@ -447,7 +443,7 @@ gboolean settings_save(const Settings *s, const char *dir, GError **error) {
         "\n# Start sound volume, integer 0..200 percent. 0 disables it, default 100; system output mute also silences it.\nrecording_start_sound_volume = %d\n",
         s->no_verbatim ? "true" : "false", s->mute_during_recording ? "true" : "false", s->sound_volume);
     append_string(out, "overlay_position", s->overlay_position,
-        "Widget: hidden, top_left, top_center, top_right, center, bottom_left, bottom_center, bottom_right. Default bottom_center.");
+        "Widget: hidden; top_left, top_center, top_right, center, bottom_left, bottom_center, bottom_right. Prefix minimal_ for a compact dot/time widget near screen edges. Default bottom_center.");
     append_string(out, "openai_model", s->models[1], "OpenAI model name, default gpt-4o-mini-transcribe on Linux.");
     append_string(out, "elevenlabs_model", s->models[2], "ElevenLabs model name, default scribe_v2.");
     append_string(out, "groq_model", s->models[3], "Groq model name, default whisper-large-v3-turbo.");

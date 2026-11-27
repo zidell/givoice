@@ -13,7 +13,7 @@
 
 static int sent_enters, sent_texts;
 static int start_sounds, mute_requests;
-static gboolean fail_transcription, empty_transcription;
+static gboolean fail_transcription, empty_transcription, whitespace_transcription;
 void fixture_sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
     (void)volume; (void)done; (void)user;
     if (!limit) start_sounds++;
@@ -32,7 +32,7 @@ char *fixture_transcribe(const char *path, const Settings *settings,
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "fixture error");
         return NULL;
     }
-    return g_strdup(empty_transcription ? "" : "다음 턴 검사");
+    return g_strdup(empty_transcription ? "" : whitespace_transcription ? " \n\t　" : "다음 턴 검사");
 }
 gboolean fixture_key(Portal *portal, int symbol, gboolean down, GError **error) {
     (void)portal; (void)error;
@@ -79,7 +79,7 @@ static void reset(void) {
     cancel_action(NULL, NULL);
     app.toggle_recording = FALSE;
     app.portal.submit_down = FALSE;
-    fail_transcription = empty_transcription = FALSE;
+    fail_transcription = empty_transcription = whitespace_transcription = FALSE;
     sent_enters = sent_texts = 0;
     start_sounds = mute_requests = 0;
 }
@@ -194,12 +194,38 @@ int main(int argc, char **argv) {
     g_assert_null(app.paste_steps);
     g_assert_cmpint(sent_enters, ==, 0);
     reset();
+    for (int blank = 0; blank < 3; blank++) {
+        empty_transcription = blank == 0;
+        whitespace_transcription = blank == 1;
+        if (blank == 2) {
+            g_free(app.settings.replacements);
+            app.settings.replacements = g_strdup("다음 턴 검사 =>");
+        }
+        recording(TRUE);
+        shortcut("submit", TRUE, NULL);
+        wait_for_result();
+        g_assert_cmpint(app.state, ==, CONNECTING);
+        g_assert_true(app.toggle_recording);
+        g_assert_null(app.paste_steps);
+        g_assert_cmpint(sent_texts, ==, 0);
+        g_assert_cmpint(sent_enters, ==, 0);
+        g_assert_cmpint(start_sounds, ==, 0);
+        reset();
+    }
+    g_free(app.settings.replacements);
+    app.settings.replacements = g_strdup("");
+    recording(TRUE);
+    app.bytes = 0;
+    shortcut("submit", TRUE, NULL);
+    g_assert_cmpint(app.state, ==, CONNECTING);
+    g_assert_true(g_queue_is_empty(&app.jobs));
+    g_assert_cmpint(sent_enters, ==, 0);
+    reset();
     empty_transcription = TRUE;
     recording(TRUE);
-    shortcut("submit", TRUE, NULL);
+    stop_recording(FALSE); // An ordinary stopped recording must not start continuous input.
     wait_for_result();
-    g_assert_false(app.continue_turn);
-    g_assert_null(app.paste_steps);
+    g_assert_cmpint(app.state, ==, IDLE);
     reset();
 
     g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "

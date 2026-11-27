@@ -308,6 +308,7 @@ dependencies = [
 name = "givoice-windows"
 version = "0.1.2"
 dependencies = [
+ "cc",
  "cpal",
  "embed-resource",
  "hound",

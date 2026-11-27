@@ -21,15 +21,22 @@ const HEIGHT: i32 = 52;
 const MARGIN: i32 = 40;
 
 /// 설정에 저장되는 값과 설정 창에 표시할 이름.
-pub const POSITIONS: [(&str, &str); 8] = [
+pub const POSITIONS: [(&str, &str); 15] = [
     (HIDDEN_POSITION, "표시 안 함"),
-    ("top_left", "상단 왼쪽"),
-    ("top_center", "상단 중앙"),
-    ("top_right", "상단 오른쪽"),
-    ("center", "정중앙"),
-    ("bottom_left", "하단 왼쪽"),
-    ("bottom_center", "하단 중앙"),
-    ("bottom_right", "하단 오른쪽"),
+    ("top_left", "기본 · 상단 왼쪽"),
+    ("top_center", "기본 · 상단 중앙"),
+    ("top_right", "기본 · 상단 오른쪽"),
+    ("center", "기본 · 정중앙"),
+    ("bottom_left", "기본 · 하단 왼쪽"),
+    ("bottom_center", "기본 · 하단 중앙"),
+    ("bottom_right", "기본 · 하단 오른쪽"),
+    ("minimal_top_left", "미니멀 · 상단 왼쪽"),
+    ("minimal_top_center", "미니멀 · 상단 중앙"),
+    ("minimal_top_right", "미니멀 · 상단 오른쪽"),
+    ("minimal_center", "미니멀 · 정중앙"),
+    ("minimal_bottom_left", "미니멀 · 하단 왼쪽"),
+    ("minimal_bottom_center", "미니멀 · 하단 중앙"),
+    ("minimal_bottom_right", "미니멀 · 하단 오른쪽"),
 ];
 
 pub const DEFAULT_POSITION: &str = "bottom_center";
@@ -52,18 +59,23 @@ impl Position {
     fn is_hidden(self) -> bool {
         self.0 == HIDDEN_POSITION
     }
+    fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
+    fn size(self) -> (i32, i32) { if self.is_minimal() { (92, 30) } else { (WIDTH, HEIGHT) } }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
-        let x = match self.0 {
-            "top_left" | "bottom_left" => work.left + MARGIN,
-            "top_right" | "bottom_right" => work.right - WIDTH - MARGIN,
-            _ => (work.left + work.right - WIDTH) / 2,
+        let (width, height) = self.size();
+        let margin = if self.is_minimal() { 8 } else { MARGIN };
+        let direction = self.0.strip_prefix("minimal_").unwrap_or(self.0);
+        let x = match direction {
+            "top_left" | "bottom_left" => work.left + margin,
+            "top_right" | "bottom_right" => work.right - width - margin,
+            _ => (work.left + work.right - width) / 2,
         };
-        let y = match self.0 {
-            "top_left" | "top_center" | "top_right" => work.top + MARGIN,
-            "center" => (work.top + work.bottom - HEIGHT) / 2,
-            _ => work.bottom - HEIGHT - MARGIN,
+        let y = match direction {
+            "top_left" | "top_center" | "top_right" => work.top + margin,
+            "center" => (work.top + work.bottom - height) / 2,
+            _ => work.bottom - height - margin,
         };
         (x, y)
     }
@@ -97,6 +109,7 @@ impl State {
 
 struct Data {
     title: String,
+    elapsed: String,
     indicator: Indicator,
     time_warning: bool,
     levels: [f32; 5],
@@ -150,6 +163,7 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
     if !hwnd.is_null() {
         let data = Box::new(Data {
             title: String::new(),
+            elapsed: "00:00".into(),
             indicator: Indicator::None,
             time_warning: false,
             levels: [0.0; 5],
@@ -170,6 +184,9 @@ pub unsafe fn set_position(hwnd: HWND, position: &str) {
     data.position = Position::parse(position);
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
+    } else {
+        position_window(hwnd, data.position);
+        InvalidateRect(hwnd, ptr::null(), 1);
     }
 }
 
@@ -192,6 +209,7 @@ pub unsafe fn update_recording_time(hwnd: HWND, seconds: u64, warning: bool) {
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
     if data.indicator == Indicator::Recording {
+        data.elapsed = format!("{:02}:{:02}", seconds / 60, seconds % 60);
         data.title = format!("녹음 중 ({:02}:{:02})", seconds / 60, seconds % 60);
         data.time_warning = warning;
         InvalidateRect(hwnd, ptr::null(), 0);
@@ -208,11 +226,18 @@ unsafe fn show_with_message(hwnd: HWND, message: &str, indicator: Indicator) {
     data.time_warning = false;
     data.levels = [0.0; 5];
     data.phase = 0.0;
+    if indicator == Indicator::Recording { data.elapsed = "00:00".into(); }
     // "표시 안 함"이면 상태만 기억하고 창은 띄우지 않는다.
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
         return;
     }
+    position_window(hwnd, data.position);
+    InvalidateRect(hwnd, ptr::null(), 1);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+}
+
+unsafe fn position_window(hwnd: HWND, position: Position) {
     let mut pointer = mem::zeroed();
     GetCursorPos(&mut pointer);
     let monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
@@ -223,11 +248,10 @@ unsafe fn show_with_message(hwnd: HWND, message: &str, indicator: Indicator) {
         dwFlags: 0,
     };
     if GetMonitorInfoW(monitor, &mut info) != 0 {
-        let (x, y) = data.position.origin(info.rcWork);
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, WIDTH, HEIGHT, SWP_NOACTIVATE);
+        let (x, y) = position.origin(info.rcWork);
+        let (width, height) = position.size();
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
     }
-    InvalidateRect(hwnd, ptr::null(), 1);
-    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 }
 
 pub unsafe fn tick(hwnd: HWND, levels: Option<[f32; 5]>) {
@@ -262,11 +286,14 @@ unsafe extern "system" fn procedure(
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = mem::zeroed();
             let dc = BeginPaint(hwnd, &mut paint);
+            let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data;
+            let position = if pointer.is_null() { Position::default() } else { (*pointer).position };
+            let (width, height) = position.size();
             let rect = windows_sys::Win32::Foundation::RECT {
                 left: 0,
                 top: 0,
-                right: WIDTH,
-                bottom: HEIGHT,
+                right: width,
+                bottom: height,
             };
             let transparent = CreateSolidBrush(0x00ff00ff);
             FillRect(dc, &rect, transparent);
@@ -274,7 +301,7 @@ unsafe extern "system" fn procedure(
             let background = CreateSolidBrush(0x001a1a1a);
             let old_brush = SelectObject(dc, background as _);
             let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-            RoundRect(dc, 0, 0, WIDTH, HEIGHT, 52, 52);
+            RoundRect(dc, 0, 0, width, height, height, height);
             SelectObject(dc, old_brush);
             DeleteObject(background as _);
             SetBkMode(dc, 1);
@@ -282,6 +309,23 @@ unsafe extern "system" fn procedure(
             let old_font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
             if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
                 let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data);
+                if position.is_minimal() {
+                    let brush = CreateSolidBrush(if data.indicator == Indicator::Recording { 0x004747ff } else { 0x0047b0ff });
+                    SelectObject(dc, brush as _);
+                    Ellipse(dc, 11, 11, 19, 19);
+                    SelectObject(dc, old_brush);
+                    DeleteObject(brush as _);
+                    let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
+                    if !font.is_null() { SelectObject(dc, font as _); }
+                    if data.time_warning { SetTextColor(dc, 0x005959ff); }
+                    let time: Vec<u16> = data.elapsed.encode_utf16().collect();
+                    TextOutW(dc, 28, 7, time.as_ptr(), time.len() as i32);
+                    SelectObject(dc, old_font);
+                    if !font.is_null() { DeleteObject(font as _); }
+                    SelectObject(dc, old_pen);
+                    EndPaint(hwnd, &paint);
+                    return 0;
+                }
                 if data.indicator == Indicator::Recording {
                     if let Some(time) = data.title.strip_prefix("녹음 중 ") {
                         let prefix: Vec<u16> = "녹음 중 ".encode_utf16().collect();
@@ -402,6 +446,10 @@ mod tests {
 
     #[test]
     fn places_widget_at_the_requested_corner() {
+        assert_eq!(Position::parse("minimal_top_left").origin(WORK), (8, 8));
+        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 92 - 8, 1080 - 30 - 8));
+        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 92) / 2, (1080 - 30) / 2));
+        assert_eq!(super::POSITIONS.len(), 15);
         assert_eq!(Position::parse("top_left").origin(WORK), (MARGIN, MARGIN));
         assert_eq!(
             Position::parse("top_right").origin(WORK),

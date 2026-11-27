@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import GivoiceAudio
 
 enum TranscriptionError: LocalizedError {
     case missingKey
@@ -20,6 +21,7 @@ final class Transcriber {
     private var task: URLSessionUploadTask?
     private var bodyURL: URL?
     private var chunkURLs: [URL] = []
+    private var preparedURL: URL?
     private var generation = UUID()
 
     func cancel() {
@@ -31,27 +33,51 @@ final class Transcriber {
         bodyURL = nil
         chunkURLs.forEach { try? FileManager.default.removeItem(at: $0) }
         chunkURLs = []
+        if let preparedURL { try? FileManager.default.removeItem(at: preparedURL) }
+        preparedURL = nil
     }
 
     func transcribe(audioURL: URL, settings: Settings,
                     completion: @escaping (Result<String, Error>) -> Void) {
         cancel()
+        guard settings.engine == .system || !settings.apiKey.isEmpty else {
+            completion(.failure(TranscriptionError.missingKey))
+            return
+        }
+        guard settings.engine == .system || TranscriptionProvider(apiKey: settings.apiKey) == settings.engine.provider else {
+            completion(.failure(NSError(domain: "Givoice", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "선택한 엔진의 API 키를 입력해 주세요."])))
+            return
+        }
+        let currentGeneration = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let prepared = prepareRecording(audioURL)
+            DispatchQueue.main.async {
+                guard let self, self.generation == currentGeneration else {
+                    if let url = prepared.url { try? FileManager.default.removeItem(at: url) }
+                    return
+                }
+                if prepared.noSpeech { completion(.success("")); return }
+                self.preparedURL = prepared.url
+                self.transcribePrepared(audioURL: prepared.url ?? audioURL, settings: settings,
+                                        generation: currentGeneration) { [weak self] result in
+                    guard let self, self.generation == currentGeneration else { return }
+                    if let url = self.preparedURL { try? FileManager.default.removeItem(at: url) }
+                    self.preparedURL = nil
+                    completion(result)
+                }
+            }
+        }
+    }
+
+    private func transcribePrepared(audioURL: URL, settings: Settings, generation currentGeneration: UUID,
+                                    completion: @escaping (Result<String, Error>) -> Void) {
         if settings.engine == .system {
             systemSpeech.transcribe(audioURL: audioURL, settings: settings) { result in
                 completion(result.map(cleanText))
             }
             return
         }
-        guard !settings.apiKey.isEmpty else {
-            completion(.failure(TranscriptionError.missingKey))
-            return
-        }
-        guard TranscriptionProvider(apiKey: settings.apiKey) == settings.engine.provider else {
-            completion(.failure(NSError(domain: "Givoice", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "선택한 엔진의 API 키를 입력해 주세요."])))
-            return
-        }
-        let currentGeneration = generation
         let audioSize = (try? audioURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         if let provider = settings.engine.provider,
            provider != .elevenLabs, audioSize > 24 * 1024 * 1024 {
@@ -279,6 +305,49 @@ private func makeMultipartBody(audioURL: URL, boundary: String,
     }
     try destination.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
     return output
+}
+
+private func prepareRecording(_ url: URL) -> (url: URL?, noSpeech: Bool) {
+    let started = ProcessInfo.processInfo.systemUptime
+    guard let original = try? Data(contentsOf: url, options: .mappedIfSafe) else { return (nil, false) }
+    var output: UnsafeMutablePointer<UInt8>?
+    var size = 0
+    let status = original.withUnsafeBytes { bytes in
+        gv_trim_wav(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, &size)
+    }
+    defer { gv_audio_free(output) }
+    if status == 2 {
+        logAudioPreparation("no_speech", original: original.count, upload: 0, started: started)
+        return (nil, true)
+    }
+    guard status == 1, let output else {
+        logAudioPreparation(status == 0 ? "unchanged" : "fallback",
+                            original: original.count, upload: original.count, started: started)
+        return (nil, false)
+    }
+    let temporary = FileManager.default.temporaryDirectory
+        .appendingPathComponent("givoice-\(UUID().uuidString)-trim.wav")
+    do {
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil,
+                                             attributes: [.posixPermissions: 0o600]) else {
+            logAudioPreparation("fallback", original: original.count, upload: original.count, started: started)
+            return (nil, false)
+        }
+        let file = try FileHandle(forWritingTo: temporary)
+        defer { try? file.close() }
+        try file.write(contentsOf: Data(bytes: output, count: size))
+        logAudioPreparation("trimmed", original: original.count, upload: size, started: started)
+        return (temporary, false)
+    } catch {
+        try? FileManager.default.removeItem(at: temporary)
+        logAudioPreparation("fallback", original: original.count, upload: original.count, started: started)
+        return (nil, false)
+    }
+}
+
+private func logAudioPreparation(_ outcome: String, original: Int, upload: Int, started: TimeInterval) {
+    let elapsed = String(format: "%.3f", (ProcessInfo.processInfo.systemUptime - started) * 1000)
+    DebugLog.shared.record("audio_prepare outcome=\(outcome) original_bytes=\(original) upload_bytes=\(upload) saved_bytes=\(max(0, original - upload)) processing_ms=\(elapsed)")
 }
 
 private func cleanText(_ text: String) -> String {

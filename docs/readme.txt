@@ -95,7 +95,7 @@ template can supply different values; keep those unless the user requests a chan
 | Press Enter after pasting | `auto_send` | Boolean; default `true` |
 | Mute system output while recording | `mute_during_recording` | Boolean; default `true` |
 | Recording start sound volume | `recording_start_sound_volume` | Integer percent, `0`–`200`; `0` disables it; default `100`; Linux sound follows system output mute |
-| Recording widget placement | `overlay_position` | `hidden`, `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; default `bottom_center` |
+| Recording widget placement | `overlay_position` | `hidden`, or `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; prefix any of the seven positions with `minimal_` for a compact dot/time widget near the edge; default `bottom_center` |
 | Remove filler words | `no_verbatim` | Boolean; default `true`; sent only to ElevenLabs `scribe_v2` / `scribe_v2_medical` |
 | OpenAI model | `openai_model` | String; code default `gpt-transcribe` on macOS/Windows, `gpt-4o-mini-transcribe` on Linux |
 | ElevenLabs model | `elevenlabs_model` | String; default `scribe_v2` |
@@ -132,6 +132,15 @@ Legacy `system` settings switch to the API provider matching a saved key (or an
 environment key), defaulting to OpenAI when no key is available. The system engine
 is no longer offered in Settings. Saved service keys and models are retained.
 
+### Widget style and placement
+
+The placement picker has 15 choices: hidden, seven regular positions, and seven
+minimal positions. Minimal positions use the `minimal_` prefix, such as
+`minimal_bottom_center`. The minimal widget is 92 x 30 logical pixels, with only
+a status dot and elapsed mm:ss, and 8 logical pixels of edge padding instead of
+40. Desktop scaling still applies. Its dot is red while recording and amber
+while processing, retaining the last elapsed time. The regular style is 260 x 52.
+
 ### Shortcuts
 
 During toggle recording with the widget visible, plain Enter
@@ -141,8 +150,9 @@ Enter is sent after pasting: false keeps appending text without sending. The
 first recording follows the start-sound volume setting; automatic next turns
 start silently while retaining mute-during-recording behavior. Hold-to-record, a hidden widget, and
 modified Enter (such as Shift+Enter) keep their normal behavior. Escape cancels
-the current action and automatic continuation; transcription/input failures or
-empty results stop continuation without sending an empty message. On Linux this
+the current action and automatic continuation. Empty or whitespace-only results
+skip input and continue the next turn without
+sending Enter. Transcription/input failures still stop continuation. On Linux this
 uses the same bundled GNOME/KWin integration as global Escape cancellation.
 
 - macOS: `right_command` (default), `left_cmd`, `right_option`, `left_option`,
@@ -217,3 +227,49 @@ Linux KDE Plasma 6: Alt_R and Control_R require the bundled Givoice KWin helper
 installed and loaded. Hangul also uses that helper when available. Combination
 presets use KDE GlobalShortcuts, update the app's saved binding when changed,
 and verify the actual assignment. Conflicts are reported instead of claiming success.
+
+## Automatic upload audio preparation
+
+All three platforms use the same bundled WebRTC VAD (libfvad), quality mode 0,
+on 20 ms frames. Non-speech runs lasting at least 2 seconds are shortened in the
+upload copy, retaining 300 ms at each speech boundary. Short pauses and recordings
+shorter than 2 seconds stay intact. Longer recordings with no detected speech
+skip transcription. Originals are kept in the normal recording logs. This does
+not denoise speech or remove background noise overlapping speech. No additional
+setting is needed. Unsupported WAVs and preprocessing failures use the original.
+Debug logs record original/upload/saved bytes, preparation time and the outcome
+for every prepared recording, including unchanged ones. Upload size is a prepared
+file size, not measured network traffic.
+
+Bundled libfvad / WebRTC copyright and license:
+
+Copyright (c) 2011, The WebRTC project authors. All rights reserved.
+Copyright (c) 2016 Daniel Pirch
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "../../shared/audio/include/givoice_audio.h"
 
 #define FAIL(...) g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, __VA_ARGS__)
 Provider provider_from_key(const char *key) {
@@ -227,7 +228,7 @@ static char *transcribe_single(const char *path, const Settings *s, GCancellable
     curl_easy_cleanup(curl);
     return result;
 }
-char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error) {
+static char *transcribe_prepared(const char *path, const Settings *s, GCancellable *cancel, GError **error) {
     GStatBuf st;
     if (g_stat(path, &st) < 0) {
         FAIL("녹음 파일을 읽을 수 없습니다");
@@ -301,6 +302,58 @@ char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GErr
         return NULL;
     }
     return g_string_free(all, FALSE);
+}
+static void log_audio_preparation(const char *outcome, size_t original, size_t upload, gint64 started) {
+    g_autofree char *event = g_strdup_printf(
+        "audio_prepare outcome=%s original_bytes=%zu upload_bytes=%zu saved_bytes=%zu processing_ms=%.3f",
+        outcome, original, upload, original > upload ? original - upload : 0,
+        (g_get_monotonic_time() - started) / 1000.0);
+    debug_log(event);
+}
+char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error) {
+    gint64 started = g_get_monotonic_time();
+    if (g_cancellable_set_error_if_cancelled(cancel, error)) return NULL;
+    g_autofree char *original = NULL;
+    gsize original_size = 0;
+    if (!g_file_get_contents(path, &original, &original_size, NULL))
+        return transcribe_prepared(path, s, cancel, error);
+    guint8 *trimmed = NULL;
+    size_t trimmed_size = 0;
+    int result = gv_trim_wav((const guint8 *)original, original_size, &trimmed, &trimmed_size);
+    g_clear_pointer(&original, g_free);
+    if (g_cancellable_set_error_if_cancelled(cancel, error)) {
+        gv_audio_free(trimmed);
+        return NULL;
+    }
+    if (result == 2) {
+        log_audio_preparation("no_speech", original_size, 0, started);
+        return g_strdup("");
+    }
+    if (result != 1) {
+        gv_audio_free(trimmed);
+        log_audio_preparation(result == 0 ? "unchanged" : "fallback", original_size, original_size, started);
+        return transcribe_prepared(path, s, cancel, error);
+    }
+    g_autofree char *temporary = NULL;
+    int fd = g_file_open_tmp("givoice-trim-XXXXXX.wav", &temporary, NULL);
+    gboolean saved = FALSE;
+    if (fd >= 0) {
+        FILE *file = fdopen(fd, "wb");
+        if (file) {
+            saved = fwrite(trimmed, 1, trimmed_size, file) == trimmed_size;
+            if (fclose(file) != 0) saved = FALSE;
+        } else close(fd);
+    }
+    gv_audio_free(trimmed);
+    if (!saved) {
+        if (temporary) g_unlink(temporary);
+        log_audio_preparation("fallback", original_size, original_size, started);
+        return transcribe_prepared(path, s, cancel, error);
+    }
+    log_audio_preparation("trimmed", original_size, trimmed_size, started);
+    char *text = transcribe_prepared(temporary, s, cancel, error);
+    g_unlink(temporary);
+    return text;
 }
 void prune_recordings(const char *dir, int hours) {
     g_autofree char *log = g_build_filename(dir, "debug.log", NULL);

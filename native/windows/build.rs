@@ -2,6 +2,19 @@ use image::{imageops, ImageFormat, ImageReader};
 use std::{env, path::PathBuf};
 
 fn main() {
+    let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../shared/audio");
+    println!("cargo:rerun-if-changed={}", shared.display());
+    let mut audio = cc::Build::new();
+    audio.include(shared.join("include"))
+        .include(shared.join("vendor/libfvad/include"))
+        .file(shared.join("audio_trim.c"));
+    for directory in ["vendor/libfvad/src", "vendor/libfvad/src/vad", "vendor/libfvad/src/signal_processing"] {
+        for entry in std::fs::read_dir(shared.join(directory)).expect("read shared VAD sources") {
+            let source = entry.expect("VAD source entry").path();
+            if source.extension().is_some_and(|extension| extension == "c") { audio.file(source); }
+        }
+    }
+    audio.std("c11").compile("givoice_audio");
     println!("cargo:rerun-if-changed=givoice.rc");
     println!("cargo:rerun-if-changed=../../assets/givoice.ico");
     embed_resource::compile("givoice.rc", embed_resource::NONE)

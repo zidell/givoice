@@ -1,0 +1,94 @@
+"""Real WebRTC VAD + shared trimming; no user microphone or network."""
+import array
+import ctypes
+import io
+from pathlib import Path
+import random
+import struct
+import sys
+import time
+import wave
+
+library = ctypes.CDLL(sys.argv[1])
+library.gv_trim_wav.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                               ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+library.gv_audio_free.argtypes = [ctypes.c_void_p]
+
+def wav(pcm, rate=16000):
+    output = io.BytesIO()
+    with wave.open(output, 'wb') as target:
+        target.setparams((1, 2, rate, 0, 'NONE', ''))
+        target.writeframes(pcm)
+    return output.getvalue()
+
+def trim(data):
+    # Check immutable input as well as output ownership on every path.
+    original = ctypes.create_string_buffer(data)
+    output = ctypes.c_void_p()
+    size = ctypes.c_size_t()
+    status = library.gv_trim_wav(original, len(data), ctypes.byref(output), ctypes.byref(size))
+    assert original.raw[:-1] == data
+    result = ctypes.string_at(output, size.value) if output.value else None
+    library.gv_audio_free(output)
+    if status != 1:
+        assert result is None and size.value == 0
+    if result:
+        with wave.open(io.BytesIO(result), 'rb') as audio:
+            assert (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) == (16000, 1, 2)
+            assert audio.getnframes() * 2 + 44 == len(result)
+    return status, result
+
+with wave.open(sys.argv[2], 'rb') as source:
+    speech = source.readframes(source.getnframes())
+assert trim(wav(speech))[0] == 0
+assert trim(wav(bytes(32000)))[0] == 0  # Don't classify/truncate short utterances.
+assert trim(wav(bytes(300 * 32000)))[0] == 2
+
+for gain in (1, 0.1):
+    samples = array.array('h', speech)
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    quiet = array.array('h', [round(sample * gain) for sample in samples])
+    if sys.byteorder != 'little':
+        quiet.byteswap()
+    pcm = quiet.tobytes()
+    original = wav(bytes(150 * 32000) + pcm + bytes(150 * 32000))
+    started = time.perf_counter()
+    status, result = trim(original)
+    elapsed = time.perf_counter() - started
+    assert status == 1 and len(result) < len(original) / 20
+    assert pcm in result[44:]  # Every original sample, including quiet word edges.
+    print(f'PASS: speech gain={gain}: {len(original)} -> {len(result)} bytes, {elapsed:.3f}s')
+
+# Short pauses and short leading/trailing silence must remain untouched.
+assert trim(wav(bytes(16000) + speech + bytes(16000)))[0] == 0
+assert trim(wav(speech + bytes(16000) + speech))[0] == 0
+status, result = trim(wav(speech + bytes(300 * 32000) + speech))
+assert status == 1 and len(result) < len(speech) * 2 + 32000
+assert result[44:].count(speech) == 2
+
+# Low-level white noise need not be literally zero to be reduced.
+randomizer = random.Random(1234)
+noise = b''.join(struct.pack('<h', randomizer.randint(-20, 20)) for _ in range(80000)) * 60
+status, result = trim(wav(noise))
+assert status == 2 or (status == 1 and len(result) < len(noise) / 100)
+
+# RIFF chunk offsets, alignment and final partial frames.
+extra = wav(bytes(96000) + speech + bytes(96000))
+with_metadata = extra[:12] + b'JUNK' + struct.pack('<I', 3) + b'abc\0' + extra[12:]
+with_metadata = with_metadata[:4] + struct.pack('<I', len(with_metadata) - 8) + with_metadata[8:]
+assert trim(with_metadata)[0] == 1
+fmt = extra[20:36]
+extensible = struct.pack('<H', 0xfffe) + fmt[2:] + struct.pack('<HHI', 22, 16, 4)
+extensible += bytes.fromhex('0100000000001000800000aa00389b71')
+extended_wav = extra[:12] + b'fmt ' + struct.pack('<I', 40) + extensible + extra[36:]
+extended_wav = extended_wav[:4] + struct.pack('<I', len(extended_wav) - 8) + extended_wav[8:]
+assert trim(extended_wav)[0] == 1
+assert trim(wav(speech + bytes(96002)))[0] == 1
+word = speech[32000:38400]
+status, result = trim(wav(bytes(96000) + word + bytes(96000)))
+assert status == 1 and word in result[44:]
+assert trim(wav(speech, 48000))[0] == -1
+for malformed in (b'', b'RIFF', wav(speech)[:-1], b'garbage' * 100):
+    assert trim(malformed)[0] == -1
+print('PASS: silence, real/quiet speech preservation, white noise, long/short gaps, metadata, malformed WAV, immutable originals')
