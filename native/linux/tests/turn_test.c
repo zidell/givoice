@@ -7,12 +7,24 @@
 #define gtk_clipboard_set_text fixture_clipboard
 #define sound_play fixture_sound_play
 #define output_mute fixture_output_mute
+#define overlay_update fixture_overlay_update
 #define main givoice_app_main
 #include "../src/main.c"
 #undef main
 
 static int sent_enters, sent_texts;
 static int start_sounds, mute_requests;
+static gboolean watch_continuous_overlay;
+static gboolean saw_input_overlay, saw_connecting_overlay;
+void fixture_overlay_update(Overlay *overlay, const char *position, const char *text,
+                            const double bands[5], gboolean warning) {
+    (void)overlay; (void)bands; (void)warning;
+    if (watch_continuous_overlay) {
+        g_assert_cmpstr(position, !=, "hidden");
+        saw_input_overlay |= g_str_has_prefix(text, "입력");
+        saw_connecting_overlay |= g_str_has_prefix(text, "마이크 연결");
+    }
+}
 static gboolean fail_transcription, empty_transcription, whitespace_transcription;
 void fixture_sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
     (void)volume; (void)done; (void)user;
@@ -123,6 +135,9 @@ int main(int argc, char **argv) {
     for (int turn = 0; turn < 4; turn++) {
         app.settings.auto_send = turn >= 2; // Two consecutive turns for each setting.
         recording(TRUE);
+        app.closing = FALSE;
+        watch_continuous_overlay = TRUE;
+        saw_input_overlay = saw_connecting_overlay = FALSE;
         g_assert_true(app.portal.submit_active);
         shortcut("submit", TRUE, NULL);
         shortcut("submit", TRUE, NULL); // A repeat cannot create another job.
@@ -141,6 +156,10 @@ int main(int argc, char **argv) {
         g_assert_cmpint(mute_requests, ==, 1); // Skipping the cue must not skip output mute.
         g_assert_cmpint(app.state, ==, CONNECTING); // Restart after input, with or without send.
         g_assert_true(app.toggle_recording);
+        g_assert_true(saw_input_overlay);
+        g_assert_true(saw_connecting_overlay);
+        watch_continuous_overlay = FALSE;
+        app.closing = TRUE;
         reset();
     }
 
@@ -230,7 +249,7 @@ int main(int argc, char **argv) {
 
     g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "
             "auto_send on/off, silent next turns, initial cue, output mute, "
-            "restart after input, Esc/manual stop, errors/empty text\n");
+            "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);
     return 0;

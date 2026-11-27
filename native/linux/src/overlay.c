@@ -230,11 +230,12 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
             double level = 0;
             for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
             cairo_set_source_rgb(cr, 1, 0.28, 0.28);
-            cairo_arc(cr, 14, 15, 3 + CLAMP(level, 0, 1) * 5.1, 0, 2 * G_PI);
+            cairo_arc(cr, 14, 15, 3 + CLAMP(level, 0, 1) * 3, 0, 2 * G_PI);
             cairo_fill(cr);
-        } else if (title && g_str_has_prefix(title, "변환") && ((int)(phase / 4)) % 2 == 0) {
-            cairo_set_source_rgb(cr, 1, 1, 1);
-            cairo_arc(cr, 14, 15, 6, 0, 2 * G_PI);
+        } else {
+            double alpha = 0.3 + 0.6 * (0.5 + 0.5 * cos(phase * G_PI / 4));
+            cairo_set_source_rgba(cr, 1, 1, 1, alpha);
+            cairo_arc(cr, 14, 15, 4, 0, 2 * G_PI);
             cairo_fill(cr);
         }
         draw_text(cr, elapsed, 28, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);

@@ -98,8 +98,8 @@ static void update_overlay(void) {
     } else
         title = g_strdup(app.state == CONNECTING     ? "마이크 연결 중"
                          : app.state == TRANSCRIBING ? (app.paste_steps ? "입력 중..." : "변환 중...")
-                                                     : "");
-    overlay_update(&app.overlay, app.state == IDLE ? "hidden" : app.settings.overlay_position,
+                         : app.continue_turn         ? "다음 녹음 준비 중..." : "");
+    overlay_update(&app.overlay, app.state == IDLE && !app.continue_turn ? "hidden" : app.settings.overlay_position,
                    title, app.bands,
                    app.state == RECORDING &&
                        (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC >=

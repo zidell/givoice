@@ -136,7 +136,7 @@ final class RecordingOverlay {
                              : .systemFont(ofSize: 14, weight: .medium)
         label.textColor = .white
         label.stringValue = minimal ? elapsed : state.title
-        dot.isHidden = !minimal || (state != .recording && state != .transcribing)
+        dot.isHidden = !minimal
         phase = 0
         dot.frame = NSRect(x: 8, y: 9, width: 12, height: 12)
         dot.cornerRadius = 6
@@ -178,8 +178,9 @@ final class RecordingOverlay {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let combined = min(1, max(0, self.levels.max() ?? 0))
-        let diameter: CGFloat = state == .transcribing ? 12 : 6 + combined * 10.2
-        dot.opacity = state == .transcribing && Int(phase / 4) % 2 != 0 ? 0 : 1
+        let diameter: CGFloat = state == .recording ? 6 + combined * 6 : 8
+        dot.opacity = state == .recording ? 1
+            : Float(0.3 + 0.6 * (0.5 + 0.5 * cos(phase * .pi / 4)))
         phase += 0.4
         dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
                            width: diameter, height: diameter)

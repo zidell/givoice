@@ -342,16 +342,19 @@ unsafe extern "system" fn procedure(
             if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
                 let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data);
                 if position.is_minimal() {
-                    if data.indicator == Indicator::Transcribing && (data.phase / 4.0) as usize % 2 == 0 {
-                        let brush = CreateSolidBrush(0x00ffffff);
+                    if data.indicator != Indicator::Recording {
+                        let alpha = 0.3 + 0.6 * (0.5 + 0.5 * (data.phase * std::f32::consts::PI / 4.0).cos());
+                        // GDI has no per-primitive alpha: blend white over the pill's 0x1a background.
+                        let gray = (26.0 + (255.0 - 26.0) * alpha).round() as u32;
+                        let brush = CreateSolidBrush(gray | (gray << 8) | (gray << 16));
                         SelectObject(dc, brush as _);
-                        Ellipse(dc, 8, 9, 20, 21);
+                        Ellipse(dc, 10, 11, 18, 19);
                         SelectObject(dc, old_brush);
                         DeleteObject(brush as _);
                     }
                     if data.indicator == Indicator::Recording {
                         let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
-                        let diameter = (6.0 + level * 10.2).round() as i32;
+                        let diameter = (6.0 + level * 6.0).round() as i32;
                         let left = 14 - diameter / 2;
                         let top = 15 - diameter / 2;
                         let brush = CreateSolidBrush(0x004747ff);
