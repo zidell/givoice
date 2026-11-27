@@ -135,9 +135,11 @@ is no longer offered in Settings. Saved service keys and models are retained.
 ### Shortcuts
 
 During toggle recording with the widget visible, plain Enter
-(including keypad Enter) ends the current turn, transcribes and pastes it, sends
-Enter, then starts the next toggle recording after input finishes. This explicit
-send works even with auto_send=false. Hold-to-record, a hidden widget, and
+(including keypad Enter) ends the current turn, transcribes and pastes it, then
+starts the next toggle recording after input finishes. auto_send controls whether
+Enter is sent after pasting: false keeps appending text without sending. The
+first recording follows the start-sound volume setting; automatic next turns
+start silently while retaining mute-during-recording behavior. Hold-to-record, a hidden widget, and
 modified Enter (such as Shift+Enter) keep their normal behavior. Escape cancels
 the current action and automatic continuation; transcription/input failures or
 empty results stop continuation without sending an empty message. On Linux this

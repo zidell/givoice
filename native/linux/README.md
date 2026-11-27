@@ -100,9 +100,10 @@ separately for GNOME and KDE so switching cannot overwrite the other grant.
    result for manual copying on normal stop, because that UI has keyboard focus.
 
 During toggle recording with a visible widget, plain Enter or
-keypad Enter finishes the current turn, transcribes it, pastes and sends it, then
-starts the next toggle recording after input finishes. This explicit send ignores
-`auto_send=false`; Shift+Enter and hold-to-record are unaffected. Escape cancels
+keypad Enter finishes the current turn, transcribes and pastes it, then starts
+the next toggle recording after input finishes. `auto_send=true` also sends Enter;
+`auto_send=false` keeps appending without sending. Automatic next turns skip the
+start sound while preserving output muting; the initial recording keeps its cue. Shift+Enter and hold-to-record are unaffected. Escape cancels
 continuation, and failed/empty results do not send or restart. The existing
 GNOME Shell/KWin input integration captures Enter before it reaches the target
 app and retains repeats/key-up. `native/linux/test.sh --turn` checks production

@@ -5,12 +5,23 @@
 #define portal_set_text fixture_text
 #define pa_context_connect fixture_connect
 #define gtk_clipboard_set_text fixture_clipboard
+#define sound_play fixture_sound_play
+#define output_mute fixture_output_mute
 #define main givoice_app_main
 #include "../src/main.c"
 #undef main
 
 static int sent_enters, sent_texts;
+static int start_sounds, mute_requests;
 static gboolean fail_transcription, empty_transcription;
+void fixture_sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
+    (void)volume; (void)done; (void)user;
+    if (!limit) start_sounds++;
+}
+void fixture_output_mute(Output *output) {
+    (void)output;
+    mute_requests++;
+}
 void fixture_clipboard(GtkClipboard *clipboard, const gchar *text, gint length) {
     (void)clipboard; (void)text; (void)length;
 }
@@ -70,13 +81,14 @@ static void reset(void) {
     app.portal.submit_down = FALSE;
     fail_transcription = empty_transcription = FALSE;
     sent_enters = sent_texts = 0;
+    start_sounds = mute_requests = 0;
 }
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
     settings_init(&app.settings);
     app.settings.auto_send = FALSE;
-    app.settings.sound_volume = 0;
-    app.settings.mute_during_recording = FALSE;
+    app.settings.sound_volume = 100;
+    app.settings.mute_during_recording = TRUE;
     g_free(app.settings.api_key);
     app.settings.api_key = g_strdup("gsk_fixture_no_network");
     app.closing = TRUE; // No overlay subprocess/window in this fixture.
@@ -91,6 +103,10 @@ int main(int argc, char **argv) {
     app.portal.keyboard = g_strdup("/fixture/keyboard");
     app.audio_loop = pa_glib_mainloop_new(NULL);
 
+    start_recording(TRUE);
+    g_assert_cmpint(start_sounds, ==, 1); // A user-started session still plays its cue.
+    reset();
+
     recording(FALSE);
     g_assert_false(app.portal.submit_active); // Hold mode.
     shortcut("submit", TRUE, NULL);
@@ -104,7 +120,8 @@ int main(int argc, char **argv) {
     g_free(app.settings.overlay_position);
     app.settings.overlay_position = g_strdup("bottom_center");
 
-    for (int turn = 0; turn < 2; turn++) {
+    for (int turn = 0; turn < 4; turn++) {
+        app.settings.auto_send = turn >= 2; // Two consecutive turns for each setting.
         recording(TRUE);
         g_assert_true(app.portal.submit_active);
         shortcut("submit", TRUE, NULL);
@@ -119,8 +136,10 @@ int main(int argc, char **argv) {
         app.portal.submit_down = FALSE;
         drain_paste();
         g_assert_cmpint(sent_texts, ==, 1);
-        g_assert_cmpint(sent_enters, ==, 1); // Even though auto_send is disabled.
-        g_assert_cmpint(app.state, ==, CONNECTING); // New turn starts after send.
+        g_assert_cmpint(sent_enters, ==, app.settings.auto_send ? 1 : 0);
+        g_assert_cmpint(start_sounds, ==, 0); // Automatic turns stay silent at 100% volume.
+        g_assert_cmpint(mute_requests, ==, 1); // Skipping the cue must not skip output mute.
+        g_assert_cmpint(app.state, ==, CONNECTING); // Restart after input, with or without send.
         g_assert_true(app.toggle_recording);
         reset();
     }
@@ -184,7 +203,8 @@ int main(int argc, char **argv) {
     reset();
 
     g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "
-            "forced send, two successive turns, restart after send, Esc/manual stop, errors/empty text\n");
+            "auto_send on/off, silent next turns, initial cue, output mute, "
+            "restart after input, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);
     return 0;

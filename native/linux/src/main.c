@@ -78,6 +78,7 @@ typedef struct {
 static App app;
 static void stop_recording(gboolean cancel);
 static void start_recording(gboolean shortcut);
+static void start_recording_with_sound(gboolean shortcut, gboolean play_start_sound);
 static void process_results(void);
 static void cancel_jobs(void);
 static void discard_settings(GtkWidget *w, void *user);
@@ -501,7 +502,7 @@ static void finish_paste(gboolean success) {
     if (!success) app.continue_turn = FALSE;
     if (restart) {
         app.continue_turn = FALSE;
-        start_recording(TRUE);
+        start_recording_with_sound(TRUE, FALSE);
         app.toggle_recording = TRUE;
         update_submit_capture();
         if (app.state != RECORDING && app.state != CONNECTING) {
@@ -631,7 +632,7 @@ static void deliver(Job *j) {
     app.last_result = g_strdup(text);
     update_last_result_item();
     if (j->paste && app.portal.keyboard) {
-        gboolean send = j->submit || j->settings.auto_send;
+        gboolean send = j->settings.auto_send;
         app.restart_after_paste = resume;
         debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
@@ -824,6 +825,9 @@ static void context_state(pa_context *context, void *user) {
     }
 }
 static void start_recording(gboolean from_shortcut) {
+    start_recording_with_sound(from_shortcut, TRUE);
+}
+static void start_recording_with_sound(gboolean from_shortcut, gboolean play_start_sound) {
     if (app.state == RECORDING || app.state == CONNECTING)
         return;
     app.toggle_recording = FALSE;
@@ -866,7 +870,7 @@ static void start_recording(gboolean from_shortcut) {
     app.bytes = 0;
     app.started = g_get_monotonic_time();
     debug_log("recording started");
-    if (app.settings.sound_volume > 0)
+    if (play_start_sound && app.settings.sound_volume > 0)
         sound_play(FALSE, app.settings.sound_volume, chime_done, (gpointer)(gintptr)app.started);
     else if (app.settings.mute_during_recording)
         output_mute(&app.output);

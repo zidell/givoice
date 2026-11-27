@@ -1206,6 +1206,10 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
 }
 
 unsafe fn start(hwnd: HWND) {
+    start_with_sound(hwnd, true);
+}
+
+unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).toggle_recording = false;
     crate::debug_log::log(|| "recording start requested".into());
     if app(hwnd).limit_sound_playing.load(Ordering::SeqCst) {
@@ -1226,7 +1230,7 @@ unsafe fn start(hwnd: HWND) {
     // Start feedback before microphone/device setup and overlay work. Neither
     // should delay the cue, and playback must not block microphone capture.
     app(hwnd).generation += 1;
-    let volume = app(hwnd).settings.recording_start_sound_volume;
+    let volume = if play_start_sound { app(hwnd).settings.recording_start_sound_volume } else { 0 };
     if volume > 0 {
         app(hwnd)
             .chime
@@ -1404,7 +1408,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     {
         let job = app(hwnd).jobs.pop_front().unwrap();
         let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
-        deliver(hwnd, job.result.unwrap(), job.submit, resume);
+        deliver(hwnd, job.result.unwrap(), resume);
     }
     refresh_escape_capture(hwnd);
     if app(hwnd).recording.is_some() {
@@ -1419,7 +1423,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     }
 }
 
-unsafe fn deliver(hwnd: HWND, result: Result<String, String>, submit: bool, resume: bool) {
+unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
     match result {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
@@ -1438,7 +1442,7 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, submit: bool, resu
             });
             app(hwnd).last_result = Some(text.clone());
             if resume { app(hwnd).restart_after_paste = true; }
-            match paste(hwnd, &text, submit || app(hwnd).settings.auto_send) {
+            match paste(hwnd, &text, app(hwnd).settings.auto_send) {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
                     app(hwnd).continue_turn = false;
@@ -1592,7 +1596,7 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
             if app(hwnd).continue_turn && app(hwnd).restart_after_paste {
                 app(hwnd).continue_turn = false;
                 app(hwnd).restart_after_paste = false;
-                start(hwnd);
+                start_with_sound(hwnd, false);
                 app(hwnd).toggle_recording = true;
                 refresh_escape_capture(hwnd);
             }

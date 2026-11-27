@@ -492,7 +492,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         preparedRecordingStartSound?.prepareToPlay()
     }
 
-    private func startRecording() {
+    private func startRecording(playStartSound: Bool = true) {
         toggleRecording = false
         DebugLog.shared.record("recording start requested")
         guard recordingLimitSound?.isPlaying != true else {
@@ -504,7 +504,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
                 SFSpeechRecognizer.requestAuthorization { [weak self] _ in
                     DispatchQueue.main.async {
                         guard let self, self.settings.engine == .system, self.phase != .recording else { return }
-                        self.startRecording()
+                        self.startRecording(playStartSound: playStartSound)
                     }
                 }
                 return
@@ -530,7 +530,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     if granted {
                         guard self.phase != .recording else { return }
-                        self.startRecording()
+                        self.startRecording(playStartSound: playStartSound)
                     } else {
                         DebugLog.shared.record("microphone permission denied")
                         self.setStatus("마이크 권한이 필요합니다")
@@ -549,13 +549,15 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         session = UUID()
         // Keep file loading and player preparation outside the shortcut path.
         // Each attempt gets its own player so a previous stop cannot cut it off.
-        let sound = preparedRecordingStartSound
-        preparedRecordingStartSound = nil
+        let sound = playStartSound ? preparedRecordingStartSound : nil
+        if playStartSound { preparedRecordingStartSound = nil }
         recordingStartSound = sound
         let chimeEndsAt = sound?.play() == true
             ? ProcessInfo.processInfo.systemUptime + (sound?.duration ?? 0) : nil
         defer {
-            DispatchQueue.main.async { [weak self] in self?.prepareRecordingStartSound() }
+            if playStartSound {
+                DispatchQueue.main.async { [weak self] in self?.prepareRecordingStartSound() }
+            }
         }
         let url = DebugLog.shared.newRecordingURL()
         let format: [String: Any] = [
@@ -672,7 +674,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         // 먼저 녹음한 것이 끝나기 전까지는 뒤의 결과를 붙여넣지 않고 기다린다.
         while let first = jobs.first, let result = first.result {
             jobs.removeFirst()
-            deliver(result, submit: first.submit,
+            deliver(result,
                     resume: first.submit && first.session == session && continueTurn)
         }
         refreshPhase()
@@ -695,7 +697,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func deliver(_ result: Result<String, Error>, submit: Bool, resume: Bool) {
+    private func deliver(_ result: Result<String, Error>, resume: Bool) {
         switch result {
         case .success(let transcript):
             DebugLog.shared.record("transcription completed characters=\(transcript.count)")
@@ -708,7 +710,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             lastResult = text
             updateLastResultItem()
             if resume { restartAfterPaste = true }
-            paste(text, autoSend: submit || settings.autoSend)
+            paste(text, autoSend: settings.autoSend)
             setStatus("완료")
         case .failure(let error):
             if resume { continueTurn = false }
@@ -845,7 +847,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             if continueTurn && restartAfterPaste {
                 continueTurn = false
                 restartAfterPaste = false
-                startRecording()
+                startRecording(playStartSound: false)
                 toggleRecording = true
                 refreshPhase()
             }
