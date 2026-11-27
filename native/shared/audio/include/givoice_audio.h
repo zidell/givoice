@@ -9,8 +9,8 @@ extern "C" {
 /* Optimization only: unsupported/invalid WAV or allocation failures return -1.
  * 0: unchanged; 1: trimmed WAV in *output; 2: no detected speech.
  * Input is never modified. Free output with gv_audio_free().
- * Background is estimated per recording; only confidently stationary noise
- * is additionally cleared, with quiet periodic speech protected.
+ * Background is the quieter blocks' mean RMS power in each recording;
+ * compare 200 ms averages without periodicity/spectral/impulse prediction.
  * All platforms use this identical 16 kHz mono PCM16 implementation. */
 int gv_trim_wav(const uint8_t *input, size_t input_size,
                 uint8_t **output, size_t *output_size);

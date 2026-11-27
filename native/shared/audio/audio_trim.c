@@ -3,9 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { FRAME_SAMPLES = 320, LONG_GAP_FRAMES = 50, PAD_FRAMES = 15,
-       NOISE_RUN_FRAMES = 15, MIN_NOISE_FRAMES = 25, NOISE_BLIP_FRAMES = 10,
-       NOISE_WINDOW_FRAMES = 50, NOISE_STEP_FRAMES = 25 };
+enum { FRAME_SAMPLES = 320, LONG_GAP_FRAMES = 50, PAD_FRAMES = 15 };
 static int compare_power(const void *left, const void *right) {
     double a = *(const double *)left, b = *(const double *)right;
     return (a > b) - (a < b);
@@ -15,84 +13,33 @@ static uint32_t read32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* Preserve periodic voiced sounds even when their level is close to background.
- * Inspect 30 ms at 8 kHz (decimation is for this guard only; uploaded samples
- * never change). Normalized autocorrelation makes the guard gain independent.
- * Called only inside otherwise steady, low-energy candidate windows. */
-static int periodic_voice(const uint8_t *pcm, size_t samples, size_t frame) {
-    size_t start = frame * FRAME_SAMPLES;
-    if (start + 480 > samples) start = samples - 480;
-    double signal[240], mean = 0;
-    for (size_t i = 0; i < 240; i++) {
-        signal[i] = (int16_t)read16(pcm + (start + i * 2) * 2);
-        mean += signal[i];
+/* Compare smoothed RMS volume with this recording's quieter-block average.
+ * No periodicity, spectral or impulse prediction; short noises may be retained. */
+static void adaptive_noise(size_t frames, const double *power,
+                            uint8_t *decisions, double *scratch) {
+    enum { BLOCK = 10 };
+    size_t blocks = 0;
+    for (size_t f = 0; f < frames; f += BLOCK) {
+        size_t end = f + BLOCK < frames ? f + BLOCK : frames;
+        double total = 0;
+        for (size_t i = f; i < end; i++) total += power[i];
+        scratch[blocks++] = total / (end - f);
     }
-    mean /= 240;
-    for (size_t i = 0; i < 240; i++) signal[i] -= mean;
-    for (size_t lag = 20; lag <= 120; lag += 2) {
-        double correlation = 0, left = 0, right = 0;
-        for (size_t i = lag; i < 240; i++) {
-            double a = signal[i], b = signal[i - lag];
-            correlation += a * b; left += a * a; right += b * b;
-        }
-        if (correlation > 0 && correlation * correlation > 0.1225 * left * right)
-            return 1; // Normalized positive correlation > 0.35.
+    qsort(scratch, blocks, sizeof(*scratch), compare_power);
+    size_t quiet = (blocks + 1) / 2;
+    double background = 0;
+    for (size_t i = 0; i < quiet; i++) background += scratch[i];
+    background /= quiet;
+    if (background < 1) background = 1;
+    double threshold = background * 1.5; // About +1.8 dB above the quieter-block average.
+    if (scratch[blocks - 1] <= threshold) return; // No useful relative separation.
+    for (size_t f = 0; f < frames; f += BLOCK) {
+        size_t end = f + BLOCK < frames ? f + BLOCK : frames;
+        double total = 0;
+        for (size_t i = f; i < end; i++) total += power[i];
+        int speech = total / (end - f) > threshold;
+        for (size_t i = f; i < end; i++) decisions[i] = speech && power[i] != 0;
     }
-    return 0;
-}
-
-/* A whole second must stay within 3 dB. Return 1 for steady noise, 2 for
- * periodic voice evidence, 0 for varying/ambiguous sound. This avoids a
- * frame-wise amplitude gate that would cut individual soft syllables. */
-static int steady_noise(const uint8_t *pcm, size_t samples, const double *power,
-                        size_t start, double ceiling, double *level) {
-    double low = power[start], high = low, total = 0;
-    for (size_t f = start; f < start + NOISE_WINDOW_FRAMES; f++) {
-        if (power[f] < low) low = power[f];
-        if (power[f] > high) high = power[f];
-        total += power[f];
-    }
-    if (low < 1 || high > low * 2 || high > ceiling) return 0;
-    *level = total / NOISE_WINDOW_FRAMES;
-    for (size_t f = start; f < start + NOISE_WINDOW_FRAMES; f += 5)
-        if (periodic_voice(pcm, samples, f)) return 2;
-    return 1;
-}
-
-static void adaptive_noise(const uint8_t *pcm, size_t samples, size_t frames,
-                            const double *power, uint8_t *decisions,
-                            double *scratch, double vad_floor) {
-    size_t candidates = 0;
-    // Do not infer background from the full-recording average: speech occupancy
-    // would raise that threshold. Learn it only from stationary one-second runs.
-    for (size_t f = 0; f + NOISE_WINDOW_FRAMES <= frames; f += NOISE_STEP_FRAMES) {
-        double level;
-        if (steady_noise(pcm, samples, power, f, 1e30, &level) == 1) scratch[candidates++] = level;
-    }
-    if (!candidates) return;
-    qsort(scratch, candidates, sizeof(*scratch), compare_power);
-    double floor = scratch[candidates / 5]; // Lower 20th percentile, not speech peaks.
-    if (vad_floor >= 1 && vad_floor < floor) floor = vad_floor;
-
-    // Require sustained foreground contrast, never a single click. Ambiguous
-    // low-contrast recordings retain the original VAD decisions.
-    size_t foreground = 0;
-    for (size_t f = 0; f < frames && foreground < 5; f++) {
-        if (decisions[f] && power[f] >= floor * 4) foreground++;
-        else foreground = 0;
-    }
-    if (foreground < 5) return; // 100 ms continuously at background +6 dB.
-    for (size_t f = 0; f + NOISE_WINDOW_FRAMES <= frames; f += NOISE_STEP_FRAMES) {
-        double level;
-        int kind = steady_noise(pcm, samples, power, f, floor * 2, &level);
-        if (!kind) continue;
-        // Accumulate before applying: overlapping noise windows must never
-        // overwrite periodic speech protection or bridge a quiet vowel.
-        for (size_t i = f; i < f + NOISE_WINDOW_FRAMES; i++)
-            decisions[i] |= kind == 2 ? 4 : 2;
-    }
-    for (size_t f = 0; f < frames; f++)
-        decisions[f] = decisions[f] & 4 ? 1 : decisions[f] & 2 ? 0 : decisions[f];
 }
 static void write16(uint8_t *p, uint16_t n) { p[0] = (uint8_t)n; p[1] = (uint8_t)(n >> 8); }
 static void write32(uint8_t *p, uint32_t n) {
@@ -165,47 +112,8 @@ int gv_trim_wav(const uint8_t *input, size_t size, uint8_t **output, size_t *out
         voiced += speech != 0;
     }
     fvad_free(vad);
-    // Learn this recording's background only from >=300 ms VAD-negative runs.
-    // A fixed dBFS cutoff would wrongly reject a quiet microphone or speaker.
-    size_t noise_frames = 0;
-    for (size_t f = 0; f < frames;) {
-        if (decisions[f]) { f++; continue; }
-        size_t start = f;
-        while (f < frames && !decisions[f]) f++;
-        if (f - start >= NOISE_RUN_FRAMES)
-            for (size_t j = start; j < f; j++) background[noise_frames++] = power[j];
-    }
-    double noise_floor = 0;
-    if (noise_frames >= MIN_NOISE_FRAMES) {
-        qsort(background, noise_frames, sizeof(*background), compare_power);
-        double floor = background[noise_frames / 2];
-        if (floor < 1) floor = 1;
-        noise_floor = floor;
-        double threshold = floor * 4; // About 6 dB above the measured background.
-        double strongest_voice = 0;
-        for (size_t f = 0; f < frames; f++)
-            if (decisions[f] && power[f] > strongest_voice) strongest_voice = power[f];
-        // Only suppress weak impulses shorter than 200 ms. Never gate an entire
-        // sustained speech run by amplitude; a quiet word can be meaningful.
-        // Low-contrast recordings retain the VAD decisions without this filter.
-        if (strongest_voice >= threshold) {
-            for (size_t f = 0; f < frames;) {
-                if (!decisions[f]) { f++; continue; }
-                size_t start = f;
-                double peak = 0;
-                while (f < frames && decisions[f]) {
-                    if (power[f] > peak) peak = power[f];
-                    f++;
-                }
-                if (f - start < NOISE_BLIP_FRAMES && peak < threshold) {
-                    memset(decisions + start, 0, f - start);
-                    voiced -= f - start;
-                }
-            }
-        }
-    }
     if (voiced) {
-        adaptive_noise(pcm, samples, frames, power, decisions, background, noise_floor);
+        adaptive_noise(frames, power, decisions, background);
         voiced = 0;
         for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
     }

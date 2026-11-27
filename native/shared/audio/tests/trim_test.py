@@ -42,6 +42,12 @@ def trim(data):
 
 with wave.open(sys.argv[2], 'rb') as source:
     speech = source.readframes(source.getnframes())
+# The upstream file has an unspoken tail after its annotated words. Test pause
+# lengths with speech +100 ms, not that tail accidentally added to every gap.
+reference = json.loads(Path(sys.argv[2]).with_suffix('.word-spans.json').read_text())
+last_word = max(end for start, end in reference['word_spans'])
+protected_end = math.ceil((last_word + .1) * 16000) * 2
+speech = speech[:protected_end]
 assert trim(wav(speech))[0] == 0
 assert trim(wav(bytes(16000)))[0] == 0  # Don't classify/truncate sub-second utterances.
 assert trim(wav(bytes(32000)))[0] == 2  # One second of silence is enough to skip input.
@@ -113,16 +119,20 @@ for gain in (1, .1):
     assert status == 1 and len(result) < len(original) * .7
     assert mixed_pcm[:protected_end] in result[44:], 'Adaptive trim cut annotated speech'
 
-# A sustained soft vowel-like tone must not become a bridge between two
-# background cuts, even if its absolute level is lower than the background.
-vowel = array.array('h', [round(1000 * math.sin(2 * math.pi * 220 * i / 16000))
-                         for i in range(16000)])
+# Brief amplitude spikes must not disable the recording's average-volume gate.
+# Every 200 ms includes a 20 ms noise burst: no stationary one-second run exists.
+varying_wait = array.array('h', [value * (2 if i % 3200 < 320 else 1)
+                                for i, value in enumerate(loud_wait)])
+if sys.byteorder != 'little': varying_wait.byteswap()
+mixed_pcm = mixed_samples.tobytes()
 if sys.byteorder != 'little':
-    vowel.byteswap()
-    loud_wait.byteswap()
-original = wav(loud_wait.tobytes() + vowel.tobytes() + loud_wait.tobytes() + speech)
+    copy = array.array('h', mixed_samples)
+    copy.byteswap()
+    mixed_pcm = copy.tobytes()
+original = wav(varying_wait.tobytes() + mixed_pcm + varying_wait.tobytes())
 status, result = trim(original)
-assert vowel.tobytes() in (result or original)[44:], 'Adaptive cuts lost a quiet sustained vowel'
+assert status == 1 and len(result) < len(original) * .7
+assert mixed_pcm[:protected_end] in result[44:]
 
 # RIFF chunk offsets, alignment and final partial frames.
 extra = wav(bytes(96000) + speech + bytes(96000))
@@ -142,4 +152,4 @@ assert status == 1 and word in result[44:]
 assert trim(wav(speech, 48000))[0] == -1
 for malformed in (b'', b'RIFF', wav(speech)[:-1], b'garbage' * 100):
     assert trim(malformed)[0] == -1
-print('PASS: silence, real/quiet speech preservation, adaptive loud background at two gains, sustained quiet vowel, long/short gaps, metadata, malformed WAV, immutable originals')
+print('PASS: silence, real/quiet speech preservation, average-volume background at two gains, long/short gaps, metadata, malformed WAV, immutable originals')

@@ -8,28 +8,19 @@ in the recording log directory. It does not denoise speech or remove noise
 overlapping speech.
 
 - Input: 16 kHz, mono, signed PCM16 RIFF WAV; regular and extensible PCM fmt are supported.
-- Detect speech in 20 ms frames with WebRTC VAD through libfvad, mode 0 (quality,
+- Baseline/fallback: detect speech in 20 ms frames with WebRTC VAD through libfvad, mode 0 (quality,
   the least aggressive mode). The upstream API notes that stronger modes increase
   missed speech, so speech preservation takes precedence over maximum savings.
 - Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
 - Recordings shorter than 1 second pass through unchanged, protecting short
   and quiet answers. Longer recordings with no detected speech skip transcription.
-- Learn background power from VAD-negative runs of at least 300 ms (at least
-  500 ms combined). Discard only isolated VAD-positive runs shorter than 200 ms
-  whose peak frame power is below background +6 dB. Apply this filter only when
-  another voiced frame reaches that contrast; sustained or low-contrast speech
-  retains VAD decisions. Digital-zero frames are always non-speech.
-- Adapt to each recording's stationary background, even if VAD labels that
-  background as speech. Analyze one-second windows every 500 ms; require their
-  frame powers to stay within 3 dB. Estimate background from the lower 20th
-  percentile of non-periodic steady-window powers, capped by a lower reliable
-  VAD-negative estimate when available. Never use the full recording's average.
-  Require 100 ms of VAD-positive foreground continuously at background +6 dB.
-  Only then clear steady, non-periodic windows entirely below background +3 dB.
-  Retain varying/ambiguous sound and protect steady periodic voice (normalized
-  autocorrelation >0.35), including overlaps between protected and noise windows.
-  Existing one-second minimum gaps and 300 ms speech padding still apply.
+- Average RMS power in 200 ms blocks, then use the arithmetic mean of the
+  quieter half as this recording's background. Compare block power against
+  background ×1.5 (about +1.8 dB). Use power ratios directly, with no per-frame
+  logarithms, spectral/periodicity checks or impulse prediction. Short noises
+  may remain for the STT engine to handle. Without useful level separation,
+  retain VAD decisions. Digital-zero frames remain non-speech.
 - These are conservative project defaults, not a universal dB standard. They
   prioritize preserving speech over trimming every noise-only interval.
 - Unsupported files or preprocessing/write errors use the original audio.
@@ -161,14 +152,10 @@ encoding savings. `trimmed` now means encoding failed but a trimmed WAV survived
 
 ### 2026-11-27: recording-relative stationary background
 
-Extend the earlier isolated-noise filter with the conservative per-recording
-policy above. Absolute microphone level is not a deletion criterion. Low
-foreground/background contrast or a missing reliable stationary background keeps
-the existing VAD decisions. Only the decision mask changes; original/retained
-audio samples and the 16 kbps encoder are unchanged. A periodic quiet vowel gets
-priority over overlapping noise candidates so two cuts cannot join through it.
-This trims background-only time; it does not remove noise overlapping speech or
-identify the user's voice against other speakers.
+The initial recording-relative implementation required one-second windows to
+stay within 3 dB from minimum to maximum, used periodicity protection, and
+required sustained +6 dB foreground contrast. That version's measurements follow;
+it was replaced by the simpler averaged-volume policy below.
 
 The public 5.4-second speech fixture mixed with uniform +/-2048 PCM16 noise and
 four-second noisy waits became 6.80 seconds rather than the prior 13.40 seconds.
@@ -200,3 +187,49 @@ tests that verify a trimmed upload and no HTTP request for an all-silent recordi
 `bash native/linux/test.sh --turn` checks continuous-input delivery/restart using
 fake microphone, transcription, keys, clipboard, cues and output muting.
 SwiftPM builds the local GivoiceAudio C package; Cargo uses `cc` to compile it.
+
+### 2026-11-27: simplify to averaged volume after actual road-noise cases
+
+The 115.04-second near-all-noise recording and the 20.68-second recording with
+speech near 10–20 s produced no stationary candidates: even their calmest
+one-second max/min ranges were 4.17 / 5.33 dB. Their real noise contained momentary
+variations, so the stability/periodicity requirements blocked useful trimming.
+Remove those checks and the older isolated-impulse filter. Use only the 200 ms
+block averages and quieter-half mean described above, retaining the one-second
+minimum cut and 300 ms boundary padding. The 16 kbps Opus encoding is unchanged.
+
+A +3 dB candidate retained 39.94 / 10.38 seconds and the configured STT returned
+the same two final utterances / complete short sentence. It also cut the start of
+a quiet word in the earlier 27.60-second reference, so use a more conservative
+×1.5 (+1.8 dB) threshold. This keeps that reference word span plus 100 ms and the
+short road recording's 11.08–20.30-second word span plus 100 ms sample-identical.
+Word timing on the long noisy recording was unreliable and is not deletion
+reference data; compare its configured-model text and preserved final audio.
+
+The public fixture tests now use its annotated speech plus 100 ms for exact
+pause-length assertions: its original unspoken tail must not accidentally turn
+a half-second pause into a multi-second noise gap. Normal/quiet speech samples,
+low-gain noisy speech and 200 ms utterances remain protected. A separate bursty
+background case puts a 20 ms amplitude spike in every 200 ms and checks that
+trimming remains useful without losing annotated speech. Pure-tone periodicity
+is no longer a separate classification/protection feature.
+
+Final +1.8 dB results (private recordings are not stored in this repository):
+
+| Original | Retained | Opus/WebM payload | Saving vs original WAV |
+| --- | --- | --- | --- |
+| 115.04 s | 77.54 s | 167,243 bytes | 95.46% |
+| 20.68 s | 13.78 s | 30,398 bytes | 95.41% |
+| 27.60 s quiet reference | 19.40 s | 40,658 bytes | 95.40% |
+
+The final WebM uploads succeeded with the configured STT model: the long clip's
+normalized transcript matched the original exactly; the short clip retained the
+same sentence, with spelled-out numbers rendered as digits. Retained word spans
+in the short and quiet-reference recordings remained sample-identical with
+100 ms margin. Short background bursts are deliberately allowed to remain.
+
+Seven interleaved trim-only runs measured 30.386 -> 31.161 ms on the 115.04 s
+clip and 5.418 -> 5.522 ms on the 20.68 s clip (about 0.8 / 0.1 ms added).
+The quiet reference was 7.364 -> 7.319 ms, within run variation. One complete
+local preparation, including Opus, took about 2.35 / 0.41 s for the long/short
+clips; these are CPU observations, not end-to-end network/STT timings.
