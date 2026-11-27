@@ -84,13 +84,19 @@ int main(int argc, char **argv) {
     cairo_surface_flush(surface);
     data = cairo_image_surface_get_data(surface);
     stride = cairo_image_surface_get_stride(surface);
-    g_assert_cmpint(widget_width(), ==, 92);
+    g_assert_cmpint(widget_width(), ==, 72);
     g_assert_cmpint(widget_height(), ==, 30);
     g_assert_cmpint(data[3], ==, 0);
     g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
     g_assert_cmpint(data[10 * stride + 14 * 4 + 2], >, 200); // Original 12px dot.
-    g_assert_cmpint(data[7 * stride + 81 * 4 + 2], >, 200); // Last band drives combined bar.
-    g_assert_cmpint(data[15 * stride + 74 * 4 + 2], <, 60); // Gap before the single bar.
+    g_assert_cmpint(data[8 * stride + 14 * 4 + 2], <, 60); // Never exceed the original dot.
+    memset(levels, 0, sizeof(levels));
+    draw(NULL, cr, NULL);
+    cairo_surface_flush(surface);
+    g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200); // Quiet input stays visible.
+    g_assert_cmpint(data[10 * stride + 14 * 4 + 2], <, 60); // Quiet input shrinks the dot.
+    levels[4] = 1; // Restore the loud preview; any band can drive the dot.
+    draw(NULL, cr, NULL);
     if (argc == 3)
         g_assert_cmpint(cairo_surface_write_to_png(surface, argv[2]), ==, CAIRO_STATUS_SUCCESS);
     title = g_strdup("변환 중...");
@@ -115,6 +121,6 @@ int main(int argc, char **argv) {
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_print(
-        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 92x30 time/combined bar and animated processing spinner\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 72x30 time/reactive dot and animated processing spinner\n");
     return 0;
 }

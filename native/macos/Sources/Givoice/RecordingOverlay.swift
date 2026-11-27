@@ -73,7 +73,7 @@ final class RecordingOverlay {
     }
 
     private var minimal = false
-    private var width: CGFloat { minimal ? 92 : 260 }
+    private var width: CGFloat { minimal ? 72 : 260 }
     private var height: CGFloat { minimal ? 30 : 52 }
     private let dot = CALayer()
     private var elapsed = "00:00"
@@ -138,7 +138,7 @@ final class RecordingOverlay {
         self.state = state
         window.setContentSize(NSSize(width: width, height: height))
         window.contentView?.layer?.cornerRadius = height / 2
-        label.frame = minimal ? NSRect(x: 28, y: 6, width: 46, height: 18)
+        label.frame = minimal ? NSRect(x: 28, y: 6, width: 44, height: 18)
                               : NSRect(x: 20, y: 15, width: 165, height: 22)
         label.font = minimal ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
                              : .systemFont(ofSize: 14, weight: .medium)
@@ -190,13 +190,16 @@ final class RecordingOverlay {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let combined = min(1, max(0, self.levels.max() ?? 0))
+        let diameter = 6 + combined * 6
+        dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
+                           width: diameter, height: diameter)
+        dot.cornerRadius = diameter / 2
         for (index, bar) in bars.enumerated() {
-            bar.isHidden = minimal && index != 0
-            let combined = min(1, max(0, self.levels.max() ?? 0))
-            let barHeight = minimal ? 2 + combined * 18 : 4 + self.levels[index] * 24
-            bar.backgroundColor = (minimal && state != .recording ? NSColor.white
-                : NSColor(calibratedRed: 1, green: 0.28, blue: 0.28, alpha: 1)).cgColor
-            bar.frame = NSRect(x: minimal ? 80 : 210 + CGFloat(index) * 7,
+            bar.isHidden = minimal
+            let barHeight = 4 + self.levels[index] * 24
+            bar.backgroundColor = NSColor(calibratedRed: 1, green: 0.28, blue: 0.28, alpha: 1).cgColor
+            bar.frame = NSRect(x: 210 + CGFloat(index) * 7,
                                y: (height - barHeight) / 2,
                                width: 3, height: barHeight)
         }

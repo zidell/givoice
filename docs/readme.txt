@@ -136,12 +136,14 @@ is no longer offered in Settings. Saved service keys and models are retained.
 
 The placement picker has 15 choices: hidden, seven regular positions, and seven
 minimal positions. Minimal positions use the `minimal_` prefix, such as
-`minimal_bottom_center`. The minimal widget is 92 x 30 logical pixels: a
-12-pixel red recording dot (rotating braille spinner during transcription),
-elapsed mm:ss, and one vertical volume bar on the right. The bar is 3 pixels
-wide and 2–20 pixels high, driven by the strongest of the existing five spectrum
-bands. Edge padding is 8 logical pixels instead of 40; desktop scaling applies.
-Processing retains elapsed time and rests the bar. The regular style is 260 x 52.
+`minimal_bottom_center`. The minimal widget is 72 x 30 logical pixels: a red
+recording dot and elapsed mm:ss, without a separate volume bar. The dot diameter
+responds to the strongest existing spectrum band, from 6 pixels when quiet up
+to the original 12 pixels at full level. During transcription the dot becomes
+the rotating braille spinner and the last elapsed time remains visible.
+The removed bar's space and excess right padding are removed. Edge padding is
+8 logical pixels instead of 40; desktop scaling applies. The regular style is
+260 x 52.
 
 ### Shortcuts
 

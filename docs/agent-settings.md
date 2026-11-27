@@ -15,8 +15,9 @@ required. Keep `readme.txt` consistent with all three platform settings loaders.
 `overlay_position` accepts `hidden`, seven regular positions, and the same seven
 positions prefixed with `minimal_` (for example `minimal_bottom_center`). The
 Settings placement list combines widget style and position; there is no separate
-style preference. Minimal widgets show a full-size red recording dot, elapsed
-time, and one vertical volume bar on the right in a 92×30 logical-pixel pill.
+style preference. Minimal widgets show a volume-reactive red recording dot and elapsed time
+in a 72×30 logical-pixel pill. The dot diameter varies from 6 to 12 pixels;
+there is no separate volume bar.
 The recording dot changes to a rotating braille spinner while transcribing.
 
 macOS/Windows support `transcription_engine = "openai" | "elevenlabs" | "groq"`;

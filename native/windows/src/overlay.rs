@@ -60,7 +60,7 @@ impl Position {
         self.0 == HIDDEN_POSITION
     }
     fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
-    fn size(self) -> (i32, i32) { if self.is_minimal() { (92, 30) } else { (WIDTH, HEIGHT) } }
+    fn size(self) -> (i32, i32) { if self.is_minimal() { (72, 30) } else { (WIDTH, HEIGHT) } }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
@@ -345,17 +345,17 @@ unsafe extern "system" fn procedure(
                     if data.indicator == Indicator::Transcribing {
                         draw_spinner(dc, data.phase, 14, 15, 15);
                     }
-                    let brush = CreateSolidBrush(if data.indicator == Indicator::Recording { 0x004747ff } else { 0x00ffffff });
-                    SelectObject(dc, brush as _);
                     if data.indicator == Indicator::Recording {
-                        Ellipse(dc, 8, 9, 20, 21);
+                        let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
+                        let diameter = (6.0 + level * 6.0).round() as i32;
+                        let left = 14 - diameter / 2;
+                        let top = 15 - diameter / 2;
+                        let brush = CreateSolidBrush(0x004747ff);
+                        SelectObject(dc, brush as _);
+                        Ellipse(dc, left, top, left + diameter, top + diameter);
+                        SelectObject(dc, old_brush);
+                        DeleteObject(brush as _);
                     }
-                    let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
-                    let height = (2.0 + level * 18.0) as i32;
-                    let top = (30 - height) / 2;
-                    RoundRect(dc, 80, top, 83, top + height, 3, 3);
-                    SelectObject(dc, old_brush);
-                    DeleteObject(brush as _);
                     let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
                     if !font.is_null() { SelectObject(dc, font as _); }
                     SetTextColor(dc, if data.time_warning { 0x005959ff } else { 0x00ffffff });
@@ -460,8 +460,8 @@ mod tests {
     #[test]
     fn places_widget_at_the_requested_corner() {
         assert_eq!(Position::parse("minimal_top_left").origin(WORK), (8, 8));
-        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 92 - 8, 1080 - 30 - 8));
-        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 92) / 2, (1080 - 30) / 2));
+        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 72 - 8, 1080 - 30 - 8));
+        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 72) / 2, (1080 - 30) / 2));
         assert_eq!(super::POSITIONS.len(), 15);
         assert_eq!(Position::parse("top_left").origin(WORK), (MARGIN, MARGIN));
         assert_eq!(

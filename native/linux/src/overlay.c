@@ -19,7 +19,7 @@ static gboolean minimal;
 static char elapsed[16] = "00:00";
 static const char *spinner_frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
 static void apply_scale(void);
-static int widget_width(void) { return minimal ? 92 : 260; }
+static int widget_width(void) { return minimal ? 72 : 260; }
 static int widget_height(void) { return minimal ? 30 : 52; }
 static int widget_pixels(double logical) {
     return (int)round(logical * widget_scale);
@@ -227,19 +227,15 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     cairo_fill(cr);
     if (minimal) {
         if (recording) {
+            double level = 0;
+            for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
             cairo_set_source_rgb(cr, 1, 0.28, 0.28);
-            cairo_arc(cr, 14, 15, 6, 0, 2 * G_PI);
+            cairo_arc(cr, 14, 15, 3 + CLAMP(level, 0, 1) * 3, 0, 2 * G_PI);
             cairo_fill(cr);
         } else if (title && g_str_has_prefix(title, "변환")) {
             draw_text(cr, spinner_frames[((int)phase) % 8], 7, 15, 0.69, 0.69, 0.69);
         }
         draw_text(cr, elapsed, 28, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
-        double level = 0;
-        for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
-        double height = 2 + level * 18;
-        cairo_set_source_rgb(cr, 1, recording ? 0.28 : 1, recording ? 0.28 : 1);
-        pill(cr, 80, (30 - height) / 2, 3, height);
-        cairo_fill(cr);
         return TRUE;
     }
     if (recording) {
