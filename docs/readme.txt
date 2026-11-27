@@ -95,7 +95,7 @@ template can supply different values; keep those unless the user requests a chan
 | Press Enter after pasting | `auto_send` | Boolean; default `true` |
 | Mute system output while recording | `mute_during_recording` | Boolean; default `true` |
 | Recording start sound volume | `recording_start_sound_volume` | Integer percent, `0`–`200`; `0` disables it; default `100`; Linux sound follows system output mute |
-| Recording widget placement | `overlay_position` | `hidden`, or `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; prefix any of the seven positions with `minimal_` for a compact dot/time widget near the edge; default `bottom_center` |
+| Recording widget placement | `overlay_position` | `hidden`, or `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; prefix any of the seven positions with `minimal_` for a compact dot/waveform widget near the edge; default `bottom_center` |
 | Remove filler words | `no_verbatim` | Boolean; default `true`; sent only to ElevenLabs `scribe_v2` / `scribe_v2_medical` |
 | OpenAI model | `openai_model` | String; code default `gpt-transcribe` on macOS/Windows, `gpt-4o-mini-transcribe` on Linux |
 | ElevenLabs model | `elevenlabs_model` | String; default `scribe_v2` |
@@ -136,10 +136,10 @@ is no longer offered in Settings. Saved service keys and models are retained.
 
 The placement picker has 15 choices: hidden, seven regular positions, and seven
 minimal positions. Minimal positions use the `minimal_` prefix, such as
-`minimal_bottom_center`. The minimal widget is 92 x 30 logical pixels, with only
-a status dot and elapsed mm:ss, and 8 logical pixels of edge padding instead of
-40. Desktop scaling still applies. Its dot is red while recording and amber
-while processing, retaining the last elapsed time. The regular style is 260 x 52.
+`minimal_bottom_center`. The minimal widget is 64 x 24 logical pixels, with only
+a 6-pixel status dot and five short waveform bars (2 to 12 pixels high).
+Edge padding is 8 logical pixels instead of 40. Desktop scaling still applies. Its dot is red while recording and amber
+while processing; the bars rest when not recording. The regular style is 260 x 52.
 
 ### Shortcuts
 

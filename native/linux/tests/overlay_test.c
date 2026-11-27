@@ -75,23 +75,26 @@ int main(int argc, char **argv) {
     title = NULL;
     widget_scale = 1;
     minimal = TRUE;
-    g_strlcpy(elapsed, "00:12", sizeof(elapsed));
+    for (int i = 0; i < 5; i++) levels[i] = i / 4.0;
     surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, widget_width(), widget_height());
     cr = cairo_create(surface);
     draw(NULL, cr, NULL);
     cairo_surface_flush(surface);
     data = cairo_image_surface_get_data(surface);
     stride = cairo_image_surface_get_stride(surface);
-    g_assert_cmpint(widget_width(), ==, 92);
-    g_assert_cmpint(widget_height(), ==, 30);
+    g_assert_cmpint(widget_width(), ==, 64);
+    g_assert_cmpint(widget_height(), ==, 24);
     g_assert_cmpint(data[3], ==, 0);
-    g_assert_cmpint(data[15 * stride + 15 * 4 + 2], >, 200);
-    g_assert_cmpint(data[15 * stride + 82 * 4 + 2], <, 60);
+    g_assert_cmpint(data[12 * stride + 10 * 4 + 2], >, 200);
+    for (int i = 0; i < 5; i++)
+        g_assert_cmpint(data[12 * stride + (23 + i * 7) * 4 + 2], >, 200);
+    g_assert_cmpint(data[8 * stride + 23 * 4 + 2], <, 60);
+    g_assert_cmpint(data[8 * stride + 51 * 4 + 2], >, 200);
     if (argc == 3)
         g_assert_cmpint(cairo_surface_write_to_png(surface, argv[2]), ==, CAIRO_STATUS_SUCCESS);
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_print(
-        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 92x30 dot/time only\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 64x24 dot/spectrum only\n");
     return 0;
 }

@@ -60,7 +60,7 @@ impl Position {
         self.0 == HIDDEN_POSITION
     }
     fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
-    fn size(self) -> (i32, i32) { if self.is_minimal() { (92, 30) } else { (WIDTH, HEIGHT) } }
+    fn size(self) -> (i32, i32) { if self.is_minimal() { (64, 24) } else { (WIDTH, HEIGHT) } }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
@@ -109,7 +109,6 @@ impl State {
 
 struct Data {
     title: String,
-    elapsed: String,
     indicator: Indicator,
     time_warning: bool,
     levels: [f32; 5],
@@ -163,7 +162,6 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
     if !hwnd.is_null() {
         let data = Box::new(Data {
             title: String::new(),
-            elapsed: "00:00".into(),
             indicator: Indicator::None,
             time_warning: false,
             levels: [0.0; 5],
@@ -209,7 +207,6 @@ pub unsafe fn update_recording_time(hwnd: HWND, seconds: u64, warning: bool) {
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
     if data.indicator == Indicator::Recording {
-        data.elapsed = format!("{:02}:{:02}", seconds / 60, seconds % 60);
         data.title = format!("녹음 중 ({:02}:{:02})", seconds / 60, seconds % 60);
         data.time_warning = warning;
         InvalidateRect(hwnd, ptr::null(), 0);
@@ -226,7 +223,6 @@ unsafe fn show_with_message(hwnd: HWND, message: &str, indicator: Indicator) {
     data.time_warning = false;
     data.levels = [0.0; 5];
     data.phase = 0.0;
-    if indicator == Indicator::Recording { data.elapsed = "00:00".into(); }
     // "표시 안 함"이면 상태만 기억하고 창은 띄우지 않는다.
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
@@ -312,16 +308,16 @@ unsafe extern "system" fn procedure(
                 if position.is_minimal() {
                     let brush = CreateSolidBrush(if data.indicator == Indicator::Recording { 0x004747ff } else { 0x0047b0ff });
                     SelectObject(dc, brush as _);
-                    Ellipse(dc, 11, 11, 19, 19);
+                    Ellipse(dc, 7, 9, 13, 15);
+                    for index in 0..5 {
+                        let height = (2.0 + data.levels[index as usize].clamp(0.0, 1.0) * 10.0) as i32;
+                        let x = 22 + index * 7;
+                        let top = (24 - height) / 2;
+                        RoundRect(dc, x, top, x + 3, top + height, 3, 3);
+                    }
                     SelectObject(dc, old_brush);
                     DeleteObject(brush as _);
-                    let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
-                    if !font.is_null() { SelectObject(dc, font as _); }
-                    if data.time_warning { SetTextColor(dc, 0x005959ff); }
-                    let time: Vec<u16> = data.elapsed.encode_utf16().collect();
-                    TextOutW(dc, 28, 7, time.as_ptr(), time.len() as i32);
                     SelectObject(dc, old_font);
-                    if !font.is_null() { DeleteObject(font as _); }
                     SelectObject(dc, old_pen);
                     EndPaint(hwnd, &paint);
                     return 0;
@@ -447,8 +443,8 @@ mod tests {
     #[test]
     fn places_widget_at_the_requested_corner() {
         assert_eq!(Position::parse("minimal_top_left").origin(WORK), (8, 8));
-        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 92 - 8, 1080 - 30 - 8));
-        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 92) / 2, (1080 - 30) / 2));
+        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 64 - 8, 1080 - 24 - 8));
+        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 64) / 2, (1080 - 24) / 2));
         assert_eq!(super::POSITIONS.len(), 15);
         assert_eq!(Position::parse("top_left").origin(WORK), (MARGIN, MARGIN));
         assert_eq!(
