@@ -5,7 +5,7 @@ use windows_sys::Win32::{
         BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, Ellipse, EndPaint, FillRect, GetMonitorInfoW,
         GetStockObject, GetTextExtentPoint32W, InvalidateRect, MonitorFromPoint, RoundRect,
         SelectObject, SetBkMode, SetTextColor, TextOutW, DEFAULT_GUI_FONT, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST, NULL_PEN, PAINTSTRUCT,
+        MONITOR_DEFAULTTONEAREST, NULL_PEN, PAINTSTRUCT, HDC,
     },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW,
@@ -60,7 +60,7 @@ impl Position {
         self.0 == HIDDEN_POSITION
     }
     fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
-    fn size(self) -> (i32, i32) { if self.is_minimal() { (64, 24) } else { (WIDTH, HEIGHT) } }
+    fn size(self) -> (i32, i32) { if self.is_minimal() { (92, 30) } else { (WIDTH, HEIGHT) } }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
@@ -109,6 +109,7 @@ impl State {
 
 struct Data {
     title: String,
+    elapsed: String,
     indicator: Indicator,
     time_warning: bool,
     levels: [f32; 5],
@@ -162,6 +163,7 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
     if !hwnd.is_null() {
         let data = Box::new(Data {
             title: String::new(),
+            elapsed: "00:00".into(),
             indicator: Indicator::None,
             time_warning: false,
             levels: [0.0; 5],
@@ -207,6 +209,7 @@ pub unsafe fn update_recording_time(hwnd: HWND, seconds: u64, warning: bool) {
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
     if data.indicator == Indicator::Recording {
+        data.elapsed = format!("{:02}:{:02}", seconds / 60, seconds % 60);
         data.title = format!("녹음 중 ({:02}:{:02})", seconds / 60, seconds % 60);
         data.time_warning = warning;
         InvalidateRect(hwnd, ptr::null(), 0);
@@ -223,6 +226,7 @@ unsafe fn show_with_message(hwnd: HWND, message: &str, indicator: Indicator) {
     data.time_warning = false;
     data.levels = [0.0; 5];
     data.phase = 0.0;
+    if indicator == Indicator::Recording { data.elapsed = "00:00".into(); }
     // "표시 안 함"이면 상태만 기억하고 창은 띄우지 않는다.
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
@@ -272,6 +276,38 @@ pub unsafe fn destroy(hwnd: HWND) {
     }
 }
 
+unsafe fn draw_spinner(dc: HDC, phase: f32, x: i32, y: i32, size: i32) {
+    let frames = ["\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}"];
+    let frame = frames[(phase as usize) % frames.len()];
+    let glyph: Vec<u16> = frame.encode_utf16().collect();
+    SetTextColor(dc, 0x00b0b0b0);
+    let spinner_font = CreateFontW(
+        -size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
+        wide("Segoe UI Symbol").as_ptr(),
+    );
+    if !spinner_font.is_null() {
+        let previous_font = SelectObject(dc, spinner_font as _);
+        let mut glyph_size = mem::zeroed();
+        GetTextExtentPoint32W(
+            dc,
+            glyph.as_ptr(),
+            glyph.len() as i32,
+            &mut glyph_size,
+        );
+        TextOutW(
+            dc,
+            x - glyph_size.cx / 2,
+            y - glyph_size.cy / 2,
+            glyph.as_ptr(),
+            glyph.len() as i32,
+        );
+        SelectObject(dc, previous_font);
+        DeleteObject(spinner_font as _);
+    } else {
+        TextOutW(dc, x - 7, y - 7, glyph.as_ptr(), glyph.len() as i32);
+    }
+}
+
 unsafe extern "system" fn procedure(
     hwnd: HWND,
     message: u32,
@@ -306,18 +342,27 @@ unsafe extern "system" fn procedure(
             if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
                 let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data);
                 if position.is_minimal() {
-                    let brush = CreateSolidBrush(if data.indicator == Indicator::Recording { 0x004747ff } else { 0x0047b0ff });
-                    SelectObject(dc, brush as _);
-                    Ellipse(dc, 7, 9, 13, 15);
-                    for index in 0..5 {
-                        let height = (2.0 + data.levels[index as usize].clamp(0.0, 1.0) * 10.0) as i32;
-                        let x = 22 + index * 7;
-                        let top = (24 - height) / 2;
-                        RoundRect(dc, x, top, x + 3, top + height, 3, 3);
+                    if data.indicator == Indicator::Transcribing {
+                        draw_spinner(dc, data.phase, 14, 15, 15);
                     }
+                    let brush = CreateSolidBrush(if data.indicator == Indicator::Recording { 0x004747ff } else { 0x00ffffff });
+                    SelectObject(dc, brush as _);
+                    if data.indicator == Indicator::Recording {
+                        Ellipse(dc, 8, 9, 20, 21);
+                    }
+                    let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
+                    let height = (2.0 + level * 18.0) as i32;
+                    let top = (30 - height) / 2;
+                    RoundRect(dc, 80, top, 83, top + height, 3, 3);
                     SelectObject(dc, old_brush);
                     DeleteObject(brush as _);
+                    let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
+                    if !font.is_null() { SelectObject(dc, font as _); }
+                    SetTextColor(dc, if data.time_warning { 0x005959ff } else { 0x00ffffff });
+                    let time: Vec<u16> = data.elapsed.encode_utf16().collect();
+                    TextOutW(dc, 28, 7, time.as_ptr(), time.len() as i32);
                     SelectObject(dc, old_font);
+                    if !font.is_null() { DeleteObject(font as _); }
                     SelectObject(dc, old_pen);
                     EndPaint(hwnd, &paint);
                     return 0;
@@ -367,35 +412,7 @@ unsafe extern "system" fn procedure(
                     SelectObject(dc, old_brush);
                     DeleteObject(brush as _);
                 } else if data.indicator == Indicator::Transcribing {
-                    let frames = ["\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}"];
-                    let frame = frames[(data.phase as usize) % frames.len()];
-                    let glyph: Vec<u16> = frame.encode_utf16().collect();
-                    SetTextColor(dc, 0x00b0b0b0);
-                    let spinner_font = CreateFontW(
-                        -15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
-                        wide("Segoe UI Symbol").as_ptr(),
-                    );
-                    if !spinner_font.is_null() {
-                        let previous_font = SelectObject(dc, spinner_font as _);
-                        let mut glyph_size = mem::zeroed();
-                        GetTextExtentPoint32W(
-                            dc,
-                            glyph.as_ptr(),
-                            glyph.len() as i32,
-                            &mut glyph_size,
-                        );
-                        TextOutW(
-                            dc,
-                            25 - glyph_size.cx / 2,
-                            24 - glyph_size.cy / 2,
-                            glyph.as_ptr(),
-                            glyph.len() as i32,
-                        );
-                        SelectObject(dc, previous_font);
-                        DeleteObject(spinner_font as _);
-                    } else {
-                        TextOutW(dc, 18, 17, glyph.as_ptr(), glyph.len() as i32);
-                    }
+                    draw_spinner(dc, data.phase, 25, 24, 15);
                 }
                 for index in 0..5 {
                     let height = (4.0 + data.levels[index as usize] * 24.0) as i32;
@@ -443,8 +460,8 @@ mod tests {
     #[test]
     fn places_widget_at_the_requested_corner() {
         assert_eq!(Position::parse("minimal_top_left").origin(WORK), (8, 8));
-        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 64 - 8, 1080 - 24 - 8));
-        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 64) / 2, (1080 - 24) / 2));
+        assert_eq!(Position::parse("minimal_bottom_right").origin(WORK), (1920 - 92 - 8, 1080 - 30 - 8));
+        assert_eq!(Position::parse("minimal_center").origin(WORK), ((1920 - 92) / 2, (1080 - 30) / 2));
         assert_eq!(super::POSITIONS.len(), 15);
         assert_eq!(Position::parse("top_left").origin(WORK), (MARGIN, MARGIN));
         assert_eq!(

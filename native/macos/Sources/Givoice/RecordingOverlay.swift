@@ -73,9 +73,13 @@ final class RecordingOverlay {
     }
 
     private var minimal = false
-    private var width: CGFloat { minimal ? 64 : 260 }
-    private var height: CGFloat { minimal ? 24 : 52 }
+    private var width: CGFloat { minimal ? 92 : 260 }
+    private var height: CGFloat { minimal ? 30 : 52 }
     private let dot = CALayer()
+    private var elapsed = "00:00"
+    private let spinner = NSTextField(labelWithString: "")
+    private let spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"]
+    private var phase: Double = 0
     private let window: NSPanel
     private let label: NSTextField
     private var bars: [CALayer] = []
@@ -110,6 +114,12 @@ final class RecordingOverlay {
         dot.cornerRadius = 4
         dot.isHidden = true
         content.layer?.addSublayer(dot)
+        spinner.frame = NSRect(x: 7, y: 6, width: 14, height: 18)
+        spinner.font = .systemFont(ofSize: 13)
+        spinner.textColor = NSColor(calibratedWhite: 0.69, alpha: 1)
+        spinner.alignment = .center
+        spinner.isHidden = true
+        content.addSubview(spinner)
 
         for index in 0..<5 {
             let bar = CALayer()
@@ -123,19 +133,23 @@ final class RecordingOverlay {
 
     func show(_ state: State, position: OverlayPosition = .bottomCenter) {
         levels = Array(repeating: 0, count: 5)
+        if state == .recording { elapsed = "00:00" }
         minimal = position.isMinimal
         self.state = state
         window.setContentSize(NSSize(width: width, height: height))
         window.contentView?.layer?.cornerRadius = height / 2
-        label.frame = NSRect(x: 20, y: 15, width: 165, height: 22)
-        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.frame = minimal ? NSRect(x: 28, y: 6, width: 46, height: 18)
+                              : NSRect(x: 20, y: 15, width: 165, height: 22)
+        label.font = minimal ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+                             : .systemFont(ofSize: 14, weight: .medium)
         label.textColor = .white
-        label.stringValue = state.title
-        label.isHidden = minimal
-        dot.isHidden = !minimal
-        dot.frame = NSRect(x: 7, y: 9, width: 6, height: 6)
-        dot.cornerRadius = 3
-        dot.backgroundColor = (state == .recording ? NSColor.systemRed : NSColor.systemOrange).cgColor
+        label.stringValue = minimal ? elapsed : state.title
+        dot.isHidden = !minimal || state != .recording
+        spinner.isHidden = !minimal || state != .transcribing
+        phase = 0
+        dot.frame = NSRect(x: 8, y: 9, width: 12, height: 12)
+        dot.cornerRadius = 6
+        dot.backgroundColor = NSColor.systemRed.cgColor
         tick(levels: nil)
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
@@ -146,8 +160,13 @@ final class RecordingOverlay {
     }
 
     func updateRecordingTime(_ seconds: Int, warning: Bool) {
-        if minimal { return }
         let elapsed = String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        self.elapsed = elapsed
+        if minimal {
+            label.stringValue = elapsed
+            label.textColor = warning ? .systemRed : .white
+            return
+        }
         let title = "🔴  녹음 중 (\(elapsed))"
         let styled = NSMutableAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: .medium),
@@ -165,14 +184,19 @@ final class RecordingOverlay {
 
     func tick(levels: [CGFloat]?) {
         self.levels = levels ?? Array(repeating: 0, count: 5)
+        if !spinner.isHidden {
+            spinner.stringValue = spinnerFrames[Int(phase) % spinnerFrames.count]
+            phase += 0.4
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, bar) in bars.enumerated() {
-            let barHeight = minimal ? 2 + min(1, max(0, self.levels[index])) * 10
-                                    : 4 + self.levels[index] * 24
-            bar.backgroundColor = (minimal && state != .recording ? NSColor.systemOrange
+            bar.isHidden = minimal && index != 0
+            let combined = min(1, max(0, self.levels.max() ?? 0))
+            let barHeight = minimal ? 2 + combined * 18 : 4 + self.levels[index] * 24
+            bar.backgroundColor = (minimal && state != .recording ? NSColor.white
                 : NSColor(calibratedRed: 1, green: 0.28, blue: 0.28, alpha: 1)).cgColor
-            bar.frame = NSRect(x: (minimal ? 22 : 210) + CGFloat(index) * 7,
+            bar.frame = NSRect(x: minimal ? 80 : 210 + CGFloat(index) * 7,
                                y: (height - barHeight) / 2,
                                width: 3, height: barHeight)
         }

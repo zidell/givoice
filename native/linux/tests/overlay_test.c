@@ -75,26 +75,46 @@ int main(int argc, char **argv) {
     title = NULL;
     widget_scale = 1;
     minimal = TRUE;
-    for (int i = 0; i < 5; i++) levels[i] = i / 4.0;
+    g_strlcpy(elapsed, "00:12", sizeof(elapsed));
+    memset(levels, 0, sizeof(levels));
+    levels[4] = 1;
     surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, widget_width(), widget_height());
     cr = cairo_create(surface);
     draw(NULL, cr, NULL);
     cairo_surface_flush(surface);
     data = cairo_image_surface_get_data(surface);
     stride = cairo_image_surface_get_stride(surface);
-    g_assert_cmpint(widget_width(), ==, 64);
-    g_assert_cmpint(widget_height(), ==, 24);
+    g_assert_cmpint(widget_width(), ==, 92);
+    g_assert_cmpint(widget_height(), ==, 30);
     g_assert_cmpint(data[3], ==, 0);
-    g_assert_cmpint(data[12 * stride + 10 * 4 + 2], >, 200);
-    for (int i = 0; i < 5; i++)
-        g_assert_cmpint(data[12 * stride + (23 + i * 7) * 4 + 2], >, 200);
-    g_assert_cmpint(data[8 * stride + 23 * 4 + 2], <, 60);
-    g_assert_cmpint(data[8 * stride + 51 * 4 + 2], >, 200);
+    g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
+    g_assert_cmpint(data[10 * stride + 14 * 4 + 2], >, 200); // Original 12px dot.
+    g_assert_cmpint(data[7 * stride + 81 * 4 + 2], >, 200); // Last band drives combined bar.
+    g_assert_cmpint(data[15 * stride + 74 * 4 + 2], <, 60); // Gap before the single bar.
     if (argc == 3)
         g_assert_cmpint(cairo_surface_write_to_png(surface, argv[2]), ==, CAIRO_STATUS_SUCCESS);
+    title = g_strdup("변환 중...");
+    recording = FALSE;
+    memset(levels, 0, sizeof(levels));
+    phase = 0;
+    draw(NULL, cr, NULL);
+    cairo_surface_flush(surface);
+    bytes = cairo_image_surface_get_stride(surface) * widget_height();
+    before = g_memdup2(cairo_image_surface_get_data(surface), bytes);
+    phase = 1;
+    draw(NULL, cr, NULL);
+    cairo_surface_flush(surface);
+    g_assert_true(memcmp(before, cairo_image_surface_get_data(surface), bytes) != 0);
+    g_free(before);
+    if (argc == 3) {
+        g_autofree char *processing = g_strconcat(argv[2], ".processing.png", NULL);
+        g_assert_cmpint(cairo_surface_write_to_png(surface, processing), ==, CAIRO_STATUS_SUCCESS);
+    }
+    g_free(title);
+    title = NULL;
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_print(
-        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 64x24 dot/spectrum only\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 92x30 time/combined bar and animated processing spinner\n");
     return 0;
 }

@@ -16,9 +16,11 @@ static gboolean recording, time_warning;
 static char *last_position;
 static double widget_scale = 1.0;
 static gboolean minimal;
+static char elapsed[16] = "00:00";
+static const char *spinner_frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
 static void apply_scale(void);
-static int widget_width(void) { return minimal ? 64 : 260; }
-static int widget_height(void) { return minimal ? 24 : 52; }
+static int widget_width(void) { return minimal ? 92 : 260; }
+static int widget_height(void) { return minimal ? 30 : 52; }
 static int widget_pixels(double logical) {
     return (int)round(logical * widget_scale);
 }
@@ -128,7 +130,14 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     memset(levels, 0, sizeof(levels));
     for (int i = 0; i < 5 && values[i]; i++)
         levels[i] = CLAMP(g_ascii_strtod(values[i], NULL), 0, 1);
+    gboolean was_recording = recording;
     recording = g_str_has_prefix(title, "녹음 중");
+    if ((recording && !was_recording) || g_str_has_prefix(title, "마이크 연결"))
+        g_strlcpy(elapsed, "00:00", sizeof(elapsed));
+    const char *clock = strchr(title, '(');
+    unsigned minutes, seconds;
+    if (recording && clock && sscanf(clock + 1, "%u:%u", &minutes, &seconds) == 2)
+        g_snprintf(elapsed, sizeof(elapsed), "%02u:%02u", minutes, seconds);
     gboolean next_minimal = widget_minimal(parts[0]);
     if (minimal != next_minimal) { minimal = next_minimal; apply_scale(); }
     if (!recording)
@@ -217,14 +226,20 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     pill(cr, 0, 0, widget_width(), widget_height());
     cairo_fill(cr);
     if (minimal) {
-        cairo_set_source_rgb(cr, recording ? 1 : 0.85, recording ? 0.28 : 0.65, recording ? 0.28 : 0.25);
-        cairo_arc(cr, 10, 12, 3, 0, 2 * G_PI);
-        cairo_fill(cr);
-        for (int i = 0; i < 5; i++) {
-            double height = 2 + levels[i] * 10;
-            pill(cr, 22 + i * 7, (24 - height) / 2, 3, height);
+        if (recording) {
+            cairo_set_source_rgb(cr, 1, 0.28, 0.28);
+            cairo_arc(cr, 14, 15, 6, 0, 2 * G_PI);
             cairo_fill(cr);
+        } else if (title && g_str_has_prefix(title, "변환")) {
+            draw_text(cr, spinner_frames[((int)phase) % 8], 7, 15, 0.69, 0.69, 0.69);
         }
+        draw_text(cr, elapsed, 28, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
+        double level = 0;
+        for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
+        double height = 2 + level * 18;
+        cairo_set_source_rgb(cr, 1, recording ? 0.28 : 1, recording ? 0.28 : 1);
+        pill(cr, 80, (30 - height) / 2, 3, height);
+        cairo_fill(cr);
         return TRUE;
     }
     if (recording) {
@@ -232,8 +247,7 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
         cairo_arc(cr, 25, 25, 6, 0, 2 * G_PI);
         cairo_fill(cr);
     } else if (title && g_str_has_prefix(title, "변환")) {
-        const char *frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
-        draw_text(cr, frames[((int)phase) % 8], 18, 26, 0.69, 0.69, 0.69);
+        draw_text(cr, spinner_frames[((int)phase) % 8], 18, 26, 0.69, 0.69, 0.69);
     }
     draw_text(cr, title ? title : "",
               recording || (title && g_str_has_prefix(title, "변환")) ? 40 : 20, 26, 1, 1, 1);

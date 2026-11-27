@@ -310,7 +310,9 @@ time for trimmed, unchanged, no-speech and fallback results.
 
 Widget placement combines normal/minimal style with the seven positions, plus
 one hidden choice (15 choices). `minimal_top_left` through `minimal_bottom_right`
-use a 64×24 logical-pixel pill with just a 6-pixel status dot and five waveform
-bars, 2–12 pixels high; there are no status words or elapsed time. Edge padding
-is 8 logical pixels rather than the normal widget's 40. Both styles follow desktop scaling. The dot is red
-while recording and amber while processing; the bars rest when not recording.
+use a 92×30 logical-pixel pill with a 12-pixel red recording dot, elapsed `mm:ss`,
+and one 3-pixel-wide vertical volume bar on the right (2–20 pixels high, driven
+by the strongest existing spectrum band). During processing the dot becomes the
+same rotating braille spinner, elapsed time remains visible, and the bar rests.
+Edge padding is 8 logical pixels rather than the normal widget's 40. Both styles
+follow desktop scaling.
