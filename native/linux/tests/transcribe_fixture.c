@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
     char *path = NULL;
     int fd = g_file_open_tmp("givoice-http-XXXXXX.wav", &path, NULL);
     FILE *f = fdopen(fd, "w+b");
-    guint32 bytes = g_str_equal(argv[3], "large") ? 25 * 1024 * 1024 : g_str_equal(argv[3], "silent") ? 300 * 32000 : 32000;
+    guint32 bytes = g_str_equal(argv[3], "large") ? 25 * 1024 * 1024 : g_str_equal(argv[3], "silent") ? 300 * 32000 : 16000;
     wav_header(f, 0);
     char zero[32000] = {0};
     g_autofree char *sample = NULL;

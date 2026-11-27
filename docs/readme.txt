@@ -231,9 +231,12 @@ and verify the actual assignment. Conflicts are reported instead of claiming suc
 ## Automatic upload audio preparation
 
 All three platforms use the same bundled WebRTC VAD (libfvad), quality mode 0,
-on 20 ms frames. Non-speech runs lasting at least 2 seconds are shortened in the
-upload copy, retaining 300 ms at each speech boundary. Short pauses and recordings
-shorter than 2 seconds stay intact. Longer recordings with no detected speech
+on 20 ms frames. A background-relative filter rejects only weak, isolated
+VAD detections shorter than 200 ms; sustained/low-contrast speech retains VAD
+decisions. Speech preservation takes priority over maximum reduction. Non-speech
+runs lasting at least 1 second are shortened in the upload copy, retaining 300 ms
+at each speech boundary. Short pauses and recordings
+shorter than 1 second stay intact. Longer recordings with no detected speech
 skip transcription. Originals are kept in the normal recording logs. This does
 not denoise speech or remove background noise overlapping speech. No additional
 setting is needed. Unsupported WAVs and preprocessing failures use the original.

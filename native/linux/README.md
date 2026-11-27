@@ -297,9 +297,12 @@ Hidden overlay animation stops. Audio-restore retries are tracked and removed on
 ## Upload audio preparation
 
 The shared native C pipeline uses bundled WebRTC VAD (quality mode 0) to remove
-only non-speech runs of at least 2 seconds, keeping 300 ms beside speech. There
-is no new setting. Original recordings remain in logs; upload copies are temporary.
-All-silent recordings of at least 2 seconds skip HTTP; short answers pass through.
+only non-speech runs of at least 1 second, keeping 300 ms beside speech. There
+is no new setting. Only weak isolated VAD detections shorter than 200 ms can
+be rejected relative to measured background; sustained/low-contrast speech is
+protected by keeping VAD decisions. Original recordings remain in logs; upload
+copies are temporary.
+All-silent recordings of at least 1 second skip HTTP; short answers pass through.
 Empty text in continuous input sends nothing and keeps the next turn recording.
 See [shared audio defaults, measurements and tests](../shared/audio/README.md).
 `audio_prepare` debug events contain original/upload/saved bytes and processing

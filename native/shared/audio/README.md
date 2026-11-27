@@ -9,12 +9,17 @@ overlapping speech.
 - Detect speech in 20 ms frames with WebRTC VAD through libfvad, mode 0 (quality,
   the least aggressive mode). The upstream API notes that stronger modes increase
   missed speech, so speech preservation takes precedence over maximum savings.
-- Remove only non-speech runs of at least 2 seconds, including leading/trailing
+- Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
-- Recordings shorter than 2 seconds pass through unchanged, protecting short
+- Recordings shorter than 1 second pass through unchanged, protecting short
   and quiet answers. Longer recordings with no detected speech skip transcription.
-- These are conservative project defaults, not a universal dB standard. Low-level
-  white noise can leave a short false positive at startup; VAD is not perfect.
+- Learn background power from VAD-negative runs of at least 300 ms (at least
+  500 ms combined). Discard only isolated VAD-positive runs shorter than 200 ms
+  whose peak frame power is below background +6 dB. Apply this filter only when
+  another voiced frame reaches that contrast; sustained or low-contrast speech
+  retains VAD decisions. Digital-zero frames are always non-speech.
+- These are conservative project defaults, not a universal dB standard. They
+  prioritize preserving speech over trimming every noise-only interval.
 - Unsupported files or preprocessing/write errors use the original audio.
   Prepared files are temporary, and cancellation/completion removes them.
 - Continuous input remains active when the final text is empty, whitespace-only,
@@ -57,9 +62,9 @@ Median frame RMS was -26.9 dBFS inside the word spans and -36.0 dBFS outside
 their padded bounds. Mode 0 classified 20.34 seconds as speech, including 15.32
 seconds outside those padded bounds, and the production trim removed nothing.
 
-| WebRTC mode | Classified speech | Speech outside padded reference | Removed with current 2 s / 300 ms policy |
+| WebRTC mode | Classified speech | Speech outside padded reference | Removed with initial 2 s / 300 ms policy |
 | --- | ---: | ---: | ---: |
-| 0, installed default | 20.34 s | 15.32 s | 0.00 s |
+| 0, initial default | 20.34 s | 15.32 s | 0.00 s |
 | 1 | 12.00 s | 7.74 s | 3.38 s |
 | 2 | 9.64 s | 5.52 s | 5.72 s |
 | 3 | 7.50 s | 3.38 s | 5.84 s |
@@ -75,6 +80,33 @@ segments with high no-speech probability. It was excluded as a reliable referenc
 absence of recognized words alone must not automatically become deletion ground
 truth. Use an original timeline for evaluation: timestamps from a trimmed upload
 shift after each cut and cannot directly label the unmodified original.
+
+### 2026-11-27: one-second gaps, speech preservation first
+
+The gap minimum is now 1 second, with the same 300 ms boundary padding and
+quality mode 0. Background-relative filtering removes only weak isolated VAD
+runs shorter than 200 ms; it does not apply a frame-by-frame amplitude gate.
+The recording itself supplies the noise estimate, so no microphone-specific
+absolute dB threshold or user preference was added.
+
+An experimental mode-2 amplitude gate shortened the 27.60-second reference to
+8.86 seconds and produced the same normalized GPT transcript. It was rejected:
+stronger VAD modes lost the beginning of quiet speech mixed with white noise in
+the public fixture. Quality mode 0 with the limited impulse filter retained all
+annotated words plus 100 ms at gains 0.1 and 0.03 with continuous white noise
+(samples within +/-64 PCM16 units). Exact original samples also remain intact
+for normal/quiet speech with silent waits and the 200 ms utterance test.
+The public fixture's approximate word spans are checked in; no personal audio,
+words or raw API responses are included.
+
+With the final policy, the actual reference became 23.64 seconds:
+883,244 -> 756,524 WAV bytes (14.35% reduction). A separate request using the
+installed `gpt-4o-mini-transcribe` model produced the same normalized sentence.
+This modest saving is intentional: one reference cannot establish safe universal
+thresholds, and avoiding lost speech takes priority over maximum compression.
+The tests also verify that a one-second interior silent gap is shortened, a
+half-second gap stays intact, one-second silence skips transcription, and
+sub-second recordings pass through. Original recordings remain unchanged.
 
 Each readable preparation logs one `audio_prepare` event with `outcome`
 (`trimmed`, `unchanged`, `no_speech`, `fallback`), `original_bytes`, `upload_bytes`,

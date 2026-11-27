@@ -2,6 +2,8 @@
 import array
 import ctypes
 import io
+import json
+import math
 from pathlib import Path
 import random
 import struct
@@ -41,7 +43,8 @@ def trim(data):
 with wave.open(sys.argv[2], 'rb') as source:
     speech = source.readframes(source.getnframes())
 assert trim(wav(speech))[0] == 0
-assert trim(wav(bytes(32000)))[0] == 0  # Don't classify/truncate short utterances.
+assert trim(wav(bytes(16000)))[0] == 0  # Don't classify/truncate sub-second utterances.
+assert trim(wav(bytes(32000)))[0] == 2  # One second of silence is enough to skip input.
 assert trim(wav(bytes(300 * 32000)))[0] == 2
 
 for gain in (1, 0.1):
@@ -63,6 +66,10 @@ for gain in (1, 0.1):
 # Short pauses and short leading/trailing silence must remain untouched.
 assert trim(wav(bytes(16000) + speech + bytes(16000)))[0] == 0
 assert trim(wav(speech + bytes(16000) + speech))[0] == 0
+one_second_gap = wav(speech + bytes(32000) + speech)
+status, result = trim(one_second_gap)
+assert status == 1 and len(result) <= len(one_second_gap) - 9600
+assert result[44:].count(speech) == 2
 status, result = trim(wav(speech + bytes(300 * 32000) + speech))
 assert status == 1 and len(result) < len(speech) * 2 + 32000
 assert result[44:].count(speech) == 2
@@ -72,6 +79,21 @@ randomizer = random.Random(1234)
 noise = b''.join(struct.pack('<h', randomizer.randint(-20, 20)) for _ in range(80000)) * 60
 status, result = trim(wav(noise))
 assert status == 2 or (status == 1 and len(result) < len(noise) / 100)
+
+# Speech remains intact with continuous background noise and lower speech gain.
+reference = json.loads(Path(sys.argv[2]).with_suffix('.word-spans.json').read_text())
+last_word = max(end for start, end in reference['word_spans'])
+protected_end = math.ceil((last_word + .1) * 16000) * 2
+for gain in (.1, .03):
+    samples = array.array('h', speech)
+    if sys.byteorder != 'little': samples.byteswap()
+    mixed = array.array('h', [round(value * gain) + randomizer.randint(-64, 64) for value in samples])
+    if sys.byteorder != 'little': mixed.byteswap()
+    mixed_pcm = mixed.tobytes()
+    waiting_noise = b''.join(struct.pack('<h', randomizer.randint(-64, 64)) for _ in range(16000 * 3))
+    status, result = trim(wav(waiting_noise + mixed_pcm + waiting_noise))
+    assert status == 1 and mixed_pcm[:protected_end] in result[44:]
+# The fixture's remaining tail is unspoken audio; preserving that noise is not a goal.
 
 # RIFF chunk offsets, alignment and final partial frames.
 extra = wav(bytes(96000) + speech + bytes(96000))
