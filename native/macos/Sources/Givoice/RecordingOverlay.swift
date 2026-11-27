@@ -77,8 +77,6 @@ final class RecordingOverlay {
     private var height: CGFloat { minimal ? 30 : 52 }
     private let dot = CALayer()
     private var elapsed = "00:00"
-    private let spinner = NSTextField(labelWithString: "")
-    private let spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"]
     private var phase: Double = 0
     private let window: NSPanel
     private let label: NSTextField
@@ -114,12 +112,6 @@ final class RecordingOverlay {
         dot.cornerRadius = 4
         dot.isHidden = true
         content.layer?.addSublayer(dot)
-        spinner.frame = NSRect(x: 7, y: 6, width: 14, height: 18)
-        spinner.font = .systemFont(ofSize: 13)
-        spinner.textColor = NSColor(calibratedWhite: 0.69, alpha: 1)
-        spinner.alignment = .center
-        spinner.isHidden = true
-        content.addSubview(spinner)
 
         for index in 0..<5 {
             let bar = CALayer()
@@ -144,12 +136,11 @@ final class RecordingOverlay {
                              : .systemFont(ofSize: 14, weight: .medium)
         label.textColor = .white
         label.stringValue = minimal ? elapsed : state.title
-        dot.isHidden = !minimal || state != .recording
-        spinner.isHidden = !minimal || state != .transcribing
+        dot.isHidden = !minimal || (state != .recording && state != .transcribing)
         phase = 0
         dot.frame = NSRect(x: 8, y: 9, width: 12, height: 12)
         dot.cornerRadius = 6
-        dot.backgroundColor = NSColor.systemRed.cgColor
+        dot.backgroundColor = (state == .recording ? NSColor.systemRed : NSColor.white).cgColor
         tick(levels: nil)
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
@@ -184,14 +175,12 @@ final class RecordingOverlay {
 
     func tick(levels: [CGFloat]?) {
         self.levels = levels ?? Array(repeating: 0, count: 5)
-        if !spinner.isHidden {
-            spinner.stringValue = spinnerFrames[Int(phase) % spinnerFrames.count]
-            phase += 0.4
-        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let combined = min(1, max(0, self.levels.max() ?? 0))
-        let diameter = 6 + combined * 12
+        let diameter: CGFloat = state == .transcribing ? 12 : 6 + combined * 10.2
+        dot.opacity = state == .transcribing && Int(phase / 4) % 2 != 0 ? 0 : 1
+        phase += 0.4
         dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
                            width: diameter, height: diameter)
         dot.cornerRadius = diameter / 2

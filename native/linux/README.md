@@ -312,12 +312,12 @@ Widget placement combines normal/minimal style with the seven positions, plus
 one hidden choice (15 choices). `minimal_top_left` through `minimal_bottom_right`
 use a 72×30 logical-pixel pill with a red recording dot and elapsed `mm:ss`.
 The dot diameter follows the strongest existing spectrum band, from 6 pixels
-when quiet to 18 pixels at full level. There is no separate volume
+when quiet to 16.2 pixels at full level. There is no separate volume
 bar; its space and excess right padding are removed. During processing the dot
-becomes the same rotating braille spinner and elapsed time remains visible.
+becomes a 12-pixel white dot blinking every 500ms and elapsed time remains visible.
 Edge padding is 8 logical pixels rather than the normal widget's 40. Both styles
 follow desktop scaling.
 The minimal dot uses the latest FFT window without the regular 30ms power
 average. Linux requests 20ms capture fragments for minimal widgets instead of
 100ms; actual delivery latency depends on the audio server. Only the displayed
-range expands (6–18px); the 72×30 window and quiet-dot size stay the same.
+range expands (6–16.2px); the 72×30 window and quiet-dot size stay the same.

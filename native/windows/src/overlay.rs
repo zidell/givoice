@@ -342,12 +342,16 @@ unsafe extern "system" fn procedure(
             if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
                 let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data);
                 if position.is_minimal() {
-                    if data.indicator == Indicator::Transcribing {
-                        draw_spinner(dc, data.phase, 14, 15, 15);
+                    if data.indicator == Indicator::Transcribing && (data.phase / 4.0) as usize % 2 == 0 {
+                        let brush = CreateSolidBrush(0x00ffffff);
+                        SelectObject(dc, brush as _);
+                        Ellipse(dc, 8, 9, 20, 21);
+                        SelectObject(dc, old_brush);
+                        DeleteObject(brush as _);
                     }
                     if data.indicator == Indicator::Recording {
                         let level = data.levels.iter().copied().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
-                        let diameter = (6.0 + level * 12.0).round() as i32;
+                        let diameter = (6.0 + level * 10.2).round() as i32;
                         let left = 14 - diameter / 2;
                         let top = 15 - diameter / 2;
                         let brush = CreateSolidBrush(0x004747ff);

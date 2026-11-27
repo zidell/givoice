@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
     g_assert_cmpint(widget_height(), ==, 30);
     g_assert_cmpint(data[3], ==, 0);
     g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
-    g_assert_cmpint(data[7 * stride + 14 * 4 + 2], >, 200); // Expanded 18px maximum dot.
+    g_assert_cmpint(data[8 * stride + 14 * 4 + 2], >, 200); // 16.2px maximum dot.
     g_assert_cmpint(data[5 * stride + 14 * 4 + 2], <, 60); // Do not exceed the new maximum.
     memset(levels, 0, sizeof(levels));
     draw(NULL, cr, NULL);
@@ -105,13 +105,18 @@ int main(int argc, char **argv) {
     phase = 0;
     draw(NULL, cr, NULL);
     cairo_surface_flush(surface);
+    g_assert_cmpint(data[15 * stride + 14 * 4], >, 200); // White, not red.
+    g_assert_cmpint(data[15 * stride + 14 * 4 + 2], >, 200);
     bytes = cairo_image_surface_get_stride(surface) * widget_height();
     before = g_memdup2(cairo_image_surface_get_data(surface), bytes);
-    phase = 1;
+    phase = 4; // 500ms later, the white processing dot is off.
     draw(NULL, cr, NULL);
     cairo_surface_flush(surface);
     g_assert_true(memcmp(before, cairo_image_surface_get_data(surface), bytes) != 0);
+    g_assert_cmpint(data[15 * stride + 14 * 4 + 2], <, 60);
     g_free(before);
+    phase = 0;
+    draw(NULL, cr, NULL);
     if (argc == 3) {
         g_autofree char *processing = g_strconcat(argv[2], ".processing.png", NULL);
         g_assert_cmpint(cairo_surface_write_to_png(surface, processing), ==, CAIRO_STATUS_SUCCESS);
@@ -121,6 +126,6 @@ int main(int argc, char **argv) {
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     g_print(
-        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 72x30 time/reactive dot and animated processing spinner\n");
+        "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 72x30 time/reactive dot and blinking white processing dot\n");
     return 0;
 }

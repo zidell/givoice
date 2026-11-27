@@ -139,8 +139,9 @@ minimal positions. Minimal positions use the `minimal_` prefix, such as
 `minimal_bottom_center`. The minimal widget is 72 x 30 logical pixels: a red
 recording dot and elapsed mm:ss, without a separate volume bar. The dot diameter
 responds to the strongest existing spectrum band, from 6 pixels when quiet up
-to 18 pixels at full level. During transcription the dot becomes
-the rotating braille spinner and the last elapsed time remains visible.
+to 16.2 pixels at full level. During transcription the dot becomes
+a fixed 12-pixel white dot that blinks every 500ms; the last elapsed time stays
+visible.
 The dot uses the latest FFT window without the regular 30ms power average.
 The removed bar's space and excess right padding are removed. Edge padding is
 8 logical pixels instead of 40; desktop scaling applies. The regular style is
