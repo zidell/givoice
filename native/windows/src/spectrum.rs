@@ -120,7 +120,10 @@ mod tests {
         let fast = s.instant_levels().into_iter().fold(0.0_f32, f32::max);
         let averaged = s.levels().into_iter().fold(0.0_f32, f32::max);
         assert!(fast > averaged + 0.01);
-        for _ in 0..s.size { s.sample(0.0); }
+        // A transform runs every half-window. Feed enough silence for the
+        // newest transform to contain no samples from the preceding tone,
+        // regardless of the pending-frame alignment at the boundary.
+        for _ in 0..s.size * 2 { s.sample(0.0); }
         assert_eq!(s.instant_levels(), [0.0; 5]);
         assert!(s.levels().into_iter().any(|level| level > 0.1));
     }

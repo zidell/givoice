@@ -310,7 +310,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             guard let event,
                   GetEventParameter(event, EventParamName(kEventParamDirectObject),
                     EventParamType(typeEventHotKeyID), nil,
-                    UInt32(MemoryLayout<EventHotKeyID>.size), nil, &identifier) == noErr else { return noErr }
+                    numericCast(MemoryLayout<EventHotKeyID>.size), nil, &identifier) == noErr else { return noErr }
             DispatchQueue.main.async {
                 if identifier.id >= 100 {
                     app.submitTurn()
