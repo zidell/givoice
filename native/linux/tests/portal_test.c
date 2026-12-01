@@ -9,6 +9,7 @@
 #define SHORT "org.freedesktop.portal.GlobalShortcuts"
 #define REMOTE "org.freedesktop.portal.RemoteDesktop"
 #define CLIP "org.freedesktop.portal.Clipboard"
+#define KDE_BACKEND "org.freedesktop.impl.portal.desktop.kde"
 static const char xml[] =
     "<node>"
     "<interface name='org.freedesktop.host.portal.Registry'><method name='Register'><arg type='s' "
@@ -42,6 +43,7 @@ static GMutex mutex;
 static GCond cond;
 static gboolean ready;
 static GMainLoop *service_loop;
+static GDBusConnection *service_bus;
 static gint key_events, clipboard_done, deny, missing;
 static int read_fd = -1;
 static char *keyboard_session, *shortcut_session;
@@ -189,6 +191,12 @@ static gpointer service(gpointer address) {
         bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
         g_variant_new("(su)", DEST, 0), NULL, 0, 5000, NULL, NULL);
     g_assert_nonnull(reply);
+    g_clear_pointer(&reply, g_variant_unref);
+    reply = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", KDE_BACKEND, 0), NULL, 0, 5000, NULL, NULL);
+    g_assert_nonnull(reply);
+    service_bus = g_object_ref(bus);
     g_autoptr(GDBusNodeInfo) info = g_dbus_node_info_new_for_xml(xml, NULL);
     GDBusInterfaceVTable vtable = {.method_call = method};
     for (int i = 0; i < 4; i++)
@@ -210,6 +218,7 @@ static gpointer service(gpointer address) {
 static gboolean callback_done;
 static gboolean expected_denial, expected_native_unavailable;
 static guint keyboard_closures;
+static guint shortcut_closures;
 static void complete(GVariant *values, const GError *error, void *user);
 static void keyboard_closed(void *user) {
     Portal *p = user;
@@ -218,6 +227,12 @@ static void keyboard_closed(void *user) {
     g_assert_null(p->clipboard_text);
     keyboard_closures++;
     portal_enable_keyboard(p, complete, NULL);
+}
+static void shortcuts_closed(void *user) {
+    Portal *p = user;
+    g_assert_null(p->shortcuts);
+    shortcut_closures++;
+    portal_bind(p, complete, NULL);
 }
 static void complete(GVariant *values, const GError *error, void *user) {
     (void)values;
@@ -253,7 +268,9 @@ static void wait_for(gboolean *done) {
 }
 int main(int argc, char **argv) {
     g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
-    g_setenv("XDG_CURRENT_DESKTOP", "GNOME", TRUE);
+    // Initialize the backend watcher for KDE, then switch the fixture's first
+    // shortcut assertions to GNOME. A real process never changes desktops.
+    g_setenv("XDG_CURRENT_DESKTOP", "KDE", TRUE);
     g_autofree char *config = g_dir_make_tmp("givoice-portal-XXXXXX", NULL);
     g_assert_nonnull(config);
     g_setenv("XDG_CONFIG_HOME", config, TRUE);
@@ -270,6 +287,7 @@ int main(int argc, char **argv) {
     g_autoptr(GError) error = NULL;
     g_assert_true(portal_init(&p, event, NULL, &error));
     g_assert_no_error(error);
+    g_setenv("XDG_CURRENT_DESKTOP", "GNOME", TRUE);
     p.keyboard_token_path = portal_keyboard_token_path(config);
     g_autofree char *gnome_token_path = g_build_filename(config, "keyboard-restore-token", NULL);
     g_assert_cmpstr(p.keyboard_token_path, ==, gnome_token_path);
@@ -364,6 +382,7 @@ int main(int argc, char **argv) {
     g_assert_false(p.clipboard_enabled);
     // A closed authorized session can be restored without restarting the app.
     p.keyboard_closed = keyboard_closed;
+    p.shortcuts_closed = shortcuts_closed;
     p.user = &p;
     callback_done = FALSE;
     portal_enable_keyboard(&p, complete, NULL);
@@ -375,6 +394,37 @@ int main(int argc, char **argv) {
     g_assert_nonnull(p.keyboard);
     g_assert_false(p.keyboard_pending);
     g_assert_true(p.clipboard_enabled);
+    g_assert_true(portal_key(&p, 0x76, TRUE, &error));
+    g_assert_true(portal_key(&p, 0x76, FALSE, &error));
+    // A portal backend crash destroys its sessions without emitting Session.Closed.
+    // Releasing and reacquiring its well-known name reproduces that lifecycle.
+    g_autoptr(GVariant) name_reply = g_dbus_connection_call_sync(
+        service_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "ReleaseName", g_variant_new("(s)", KDE_BACKEND), NULL, 0, 5000, NULL, NULL);
+    g_assert_nonnull(name_reply);
+    gint64 backend_deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    while ((p.keyboard || p.shortcuts) && g_get_monotonic_time() < backend_deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        g_usleep(1000);
+    }
+    g_assert_null(p.keyboard);
+    g_assert_null(p.shortcuts);
+    callback_done = FALSE;
+    g_clear_pointer(&name_reply, g_variant_unref);
+    name_reply = g_dbus_connection_call_sync(
+        service_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", KDE_BACKEND, 0), NULL, 0, 5000, NULL, NULL);
+    g_assert_nonnull(name_reply);
+    backend_deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    while ((!p.keyboard || !p.shortcuts || p.keyboard_pending || p.shortcuts_pending) &&
+           g_get_monotonic_time() < backend_deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(keyboard_closures, ==, 2);
+    g_assert_cmpuint(shortcut_closures, ==, 1);
+    g_assert_nonnull(p.keyboard);
+    g_assert_nonnull(p.shortcuts);
     g_assert_true(portal_key(&p, 0x76, TRUE, &error));
     g_assert_true(portal_key(&p, 0x76, FALSE, &error));
     callback_done = FALSE;
@@ -399,11 +449,13 @@ int main(int argc, char **argv) {
     g_rmdir(config);
     g_main_loop_quit(service_loop);
     g_thread_join(thread);
+    g_clear_object(&service_bus);
     g_free(keyboard_session);
     g_free(shortcut_session);
     g_test_dbus_down(dbus);
     g_object_unref(dbus);
     g_print("PASS: portal registration, early Response race, shortcut signals, keyboard-only "
-            "permission, Korean clipboard FD transfer, session recovery, revocation, denial\n");
+            "permission, Korean clipboard FD transfer, clean close and backend restart recovery, "
+            "revocation, denial\n");
     return 0;
 }

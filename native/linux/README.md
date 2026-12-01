@@ -70,6 +70,10 @@ Each desktop may ask for its own shortcut and keyboard permission on first use;
 permissions granted by GNOME do not authorize KDE. The configured recording key
 is retained across the switch. KDE uses its native system tray. Keyboard permission restore tokens are kept
 separately for GNOME and KDE so switching cannot overwrite the other grant.
+Givoice also watches the active GNOME or KDE portal backend. If that backend crashes
+or restarts without sending the normal session-closed signal, stale keyboard and
+global-shortcut sessions are discarded and recreated after the backend returns.
+Previously granted keyboard access is restored from the desktop-specific token.
 
 ## First use
 

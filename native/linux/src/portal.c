@@ -304,6 +304,62 @@ static void session_closed(GDBusConnection *bus, const char *sender, const char 
     if (!g_strcmp0(path, p->shortcuts))
         g_clear_pointer(&p->shortcuts, g_free);
 }
+static gboolean recover_backend_sessions(void *user) {
+    Portal *p = user;
+    if (p->keyboard_pending || p->shortcuts_pending)
+        return G_SOURCE_CONTINUE;
+    p->backend_recovery_source = 0;
+    gboolean keyboard = p->recover_keyboard;
+    gboolean shortcuts = p->recover_shortcuts;
+    p->recover_keyboard = p->recover_shortcuts = FALSE;
+    trace(p, "portal backend sessions recovering keyboard=%d shortcuts=%d",
+          keyboard, shortcuts);
+    if (keyboard && p->keyboard_closed)
+        p->keyboard_closed(p->user);
+    if (shortcuts && p->shortcuts_closed)
+        p->shortcuts_closed(p->user);
+    return G_SOURCE_REMOVE;
+}
+static void backend_owner_changed(GDBusConnection *bus, const char *sender, const char *path,
+                                  const char *iface, const char *signal, GVariant *args,
+                                  void *user) {
+    (void)bus;
+    (void)sender;
+    (void)path;
+    (void)iface;
+    (void)signal;
+    Portal *p = user;
+    const char *name, *old_owner, *new_owner;
+    g_variant_get(args, "(&s&s&s)", &name, &old_owner, &new_owner);
+    if (g_strcmp0(name, p->backend_name))
+        return;
+    if (*old_owner) {
+        gboolean keyboard = p->keyboard || p->keyboard_pending;
+        gboolean shortcuts = p->shortcuts || p->shortcuts_pending;
+        trace(p, "portal backend owner lost name=%s keyboard=%d shortcuts=%d",
+              name, keyboard, shortcuts);
+        p->backend_lost = TRUE;
+        p->recover_keyboard |= keyboard;
+        p->recover_shortcuts |= shortcuts;
+        g_clear_pointer(&p->keyboard, g_free);
+        g_clear_pointer(&p->shortcuts, g_free);
+        p->clipboard_enabled = FALSE;
+        g_clear_pointer(&p->clipboard_text, g_free);
+        if (p->record_down) {
+            p->record_down = FALSE;
+            if (p->event)
+                p->event("record", FALSE, p->user);
+        }
+    }
+    g_free(p->backend_owner);
+    p->backend_owner = *new_owner ? g_strdup(new_owner) : NULL;
+    if (*new_owner && p->backend_lost) {
+        p->backend_lost = FALSE;
+        trace(p, "portal backend owner restored name=%s owner=%s", name, new_owner);
+        if (!p->backend_recovery_source)
+            p->backend_recovery_source = g_timeout_add(50, recover_backend_sessions, p);
+    }
+}
 #define ESCAPE_PATH "/com/videostew/givoice/Escape"
 #define ESCAPE_IFACE "com.videostew.givoice.Escape"
 static void escape_method(GDBusConnection *bus, const char *sender, const char *path,
@@ -395,6 +451,26 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
     p->closed_subscription =
         g_dbus_connection_signal_subscribe(p->bus, DEST, "org.freedesktop.portal.Session", "Closed",
                                            NULL, NULL, 0, session_closed, p, NULL);
+    const char *backend = desktop && strstr(desktop, "KDE")
+                              ? "org.freedesktop.impl.portal.desktop.kde"
+                              : desktop && strstr(desktop, "GNOME")
+                                    ? "org.freedesktop.impl.portal.desktop.gnome"
+                                    : NULL;
+    if (backend) {
+        p->backend_name = g_strdup(backend);
+        p->backend_subscription = g_dbus_connection_signal_subscribe(
+            p->bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+            "/org/freedesktop/DBus", backend, 0, backend_owner_changed, p, NULL);
+        g_autoptr(GVariant) owner = g_dbus_connection_call_sync(
+            p->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetNameOwner", g_variant_new("(s)", backend), G_VARIANT_TYPE("(s)"), 0, 3000,
+            NULL, NULL);
+        if (owner) {
+            const char *name_owner;
+            g_variant_get(owner, "(&s)", &name_owner);
+            p->backend_owner = g_strdup(name_owner);
+        }
+    }
     return TRUE;
 }
 static void close_session(Portal *p, char **session) {
@@ -406,6 +482,10 @@ static void close_session(Portal *p, char **session) {
     }
 }
 void portal_clear(Portal *p) {
+    if (p->backend_recovery_source) {
+        g_source_remove(p->backend_recovery_source);
+        p->backend_recovery_source = 0;
+    }
     if (p->clipboard_writes) {
         for (guint i = 0; i < p->clipboard_writes->len; ++i)
             g_cancellable_cancel(g_ptr_array_index(p->clipboard_writes, i));
@@ -424,10 +504,14 @@ void portal_clear(Portal *p) {
     g_dbus_connection_signal_unsubscribe(p->bus, p->shortcut_subscription);
     g_dbus_connection_signal_unsubscribe(p->bus, p->closed_subscription);
     g_dbus_connection_signal_unsubscribe(p->bus, p->clipboard_subscription);
+    if (p->backend_subscription)
+        g_dbus_connection_signal_unsubscribe(p->bus, p->backend_subscription);
     g_clear_pointer(&p->clipboard_text, g_free);
     g_clear_pointer(&p->preferred_trigger, g_free);
     g_clear_pointer(&p->keyboard_token_path, g_free);
     g_clear_pointer(&p->keyboard_restore_token, g_free);
+    g_clear_pointer(&p->backend_name, g_free);
+    g_clear_pointer(&p->backend_owner, g_free);
     g_clear_object(&p->bus);
 }
 typedef struct {
@@ -517,7 +601,7 @@ static void finish(GVariant *values, const GError *error, void *user) {
     }
     if (error || local) {
         close_session(s->p, s->keyboard ? &s->p->keyboard : &s->p->shortcuts);
-        if (s->keyboard) {
+        if (s->keyboard && !s->p->recover_keyboard) {
             g_clear_pointer(&s->p->keyboard_restore_token, g_free);
             if (s->p->keyboard_token_path)
                 g_unlink(s->p->keyboard_token_path);

@@ -447,6 +447,13 @@ static void keyboard_closed(void *user) {
         portal_enable_keyboard(&app.portal, keyboard_done, NULL);
     }
 }
+static void shortcuts_closed(void *user) {
+    (void)user;
+    if (app.closing || !app.settings.shortcuts_enabled)
+        return;
+    debug_log("record shortcut session restoring after portal restart");
+    bind_shortcuts(NULL, NULL);
+}
 static void enable_keyboard(GtkWidget *w, void *user) {
     (void)w;
     (void)user;
@@ -1676,6 +1683,7 @@ static void activate(GtkApplication *application, void *user) {
     app.portal.keycode_for_keysym = input_keycode;
     app.portal.trace = debug_log;
     app.portal.keyboard_closed = keyboard_closed;
+    app.portal.shortcuts_closed = shortcuts_closed;
     app.portal.keyboard_token_path = portal_keyboard_token_path(app.config_dir);
     g_file_get_contents(app.portal.keyboard_token_path, &app.portal.keyboard_restore_token,
                         NULL, NULL);
