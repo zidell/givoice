@@ -1603,7 +1603,7 @@ impl PasteStep {
     /// 다음 동작까지 기다릴 시간(ms).
     fn delay(&self) -> u32 {
         match self {
-            Self::Text(_) => 400,
+            Self::Text(_) => 40,
             Self::Wait(milliseconds) => *milliseconds,
             Self::KeyDown(_) => 40,
             Self::KeyUp(_) => 120,
@@ -1624,7 +1624,15 @@ unsafe fn queue_paste(hwnd: HWND, text: &str, auto_send: bool) {
     let steps = &mut app(hwnd).paste_steps;
     for segment in keys::segments(text) {
         match segment {
-            keys::Segment::Text(value) => steps.push_back(PasteStep::Text(value)),
+            keys::Segment::Text(value) => {
+                steps.push_back(PasteStep::Text(value));
+                // Let keyboard hooks and the editor process each transition before
+                // the next one. A batch can release Ctrl before a hook replays V.
+                steps.push_back(PasteStep::KeyDown(vec![VK_CONTROL]));
+                steps.push_back(PasteStep::KeyDown(vec![b'V' as u16]));
+                steps.push_back(PasteStep::KeyUp(vec![b'V' as u16]));
+                steps.push_back(PasteStep::KeyUp(vec![VK_CONTROL]));
+            }
             keys::Segment::Key { down, up } => {
                 steps.push_back(PasteStep::KeyDown(down));
                 steps.push_back(PasteStep::KeyUp(up));
@@ -1643,7 +1651,7 @@ unsafe fn discard_paste(hwnd: HWND) {
     KillTimer(hwnd, PASTE_TIMER);
     app(hwnd).paste_steps.clear();
     let held = mem::take(&mut app(hwnd).paste_held);
-    send_keys(&held.into_iter().map(|key| (key, true)).collect::<Vec<_>>());
+    send_keys(&held.into_iter().rev().map(|key| (key, true)).collect::<Vec<_>>());
     app(hwnd).paste_scheduled = false;
 }
 
@@ -1679,14 +1687,14 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
             PasteStep::Text(value) => paste_text(value)?,
             PasteStep::Wait(_) => {}
             PasteStep::KeyDown(codes) => {
-                app(hwnd).paste_held = codes.clone();
+                app(hwnd).paste_held.extend(codes.iter().copied());
                 let events: Vec<(u16, bool)> = codes.iter().map(|code| (*code, false)).collect();
                 send_keys(&events);
             }
             PasteStep::KeyUp(codes) => {
                 let events: Vec<(u16, bool)> = codes.iter().map(|code| (*code, true)).collect();
                 send_keys(&events);
-                app(hwnd).paste_held.clear();
+                app(hwnd).paste_held.retain(|key| !codes.contains(key));
             }
         }
         step.delay()
@@ -1705,7 +1713,6 @@ unsafe fn paste_text(text: &str) -> Result<(), String> {
     if OpenClipboard(ptr::null_mut()) == 0 {
         return Err("클립보드를 열 수 없습니다".into());
     }
-    let mut owned = false;
     let outcome = (|| {
         if EmptyClipboard() == 0 {
             return Err("클립보드를 비울 수 없습니다".to_string());
@@ -1727,20 +1734,10 @@ unsafe fn paste_text(text: &str) -> Result<(), String> {
             GlobalFree(memory);
             return Err("클립보드에 텍스트를 넣을 수 없습니다".into());
         }
-        owned = true;
         Ok(())
     })();
     CloseClipboard();
-    outcome?;
-    if owned {
-        send_keys(&[
-            (VK_CONTROL, false),
-            (b'V' as u16, false),
-            (b'V' as u16, true),
-            (VK_CONTROL, true),
-        ]);
-    }
-    Ok(())
+    outcome
 }
 
 unsafe fn send_keys(keys: &[(u16, bool)]) {
