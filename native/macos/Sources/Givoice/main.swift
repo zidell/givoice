@@ -269,7 +269,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: mask,
                                           callback: eventTapCallback, userInfo: context) else {
-            DebugLog.shared.record("event tap creation failed")
+            DebugLog.shared.record("event tap creation failed accessibility=\(AXIsProcessTrusted()) post=\(CGPreflightPostEventAccess()) listen=\(CGPreflightListenEventAccess())")
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
             setStatus("손쉬운 사용 권한을 허용한 뒤 앱을 다시 실행해 주세요")
