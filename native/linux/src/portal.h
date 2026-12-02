@@ -5,6 +5,7 @@ typedef void (*ShortcutEvent)(const char *id, gboolean pressed, void *user);
 typedef struct {
     GDBusConnection *bus;
     char *shortcuts, *keyboard, *preferred_trigger;
+    char *preferred_triggers, *record_owner;
     char *keyboard_token_path, *keyboard_restore_token;
     char *backend_name, *backend_owner;
     guint shortcut_subscription, closed_subscription, backend_subscription;

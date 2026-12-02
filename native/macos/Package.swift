@@ -25,5 +25,6 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
             ]
         ),
+        .testTarget(name: "GivoiceTests", dependencies: ["Givoice"]),
     ]
 )

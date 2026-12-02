@@ -103,6 +103,7 @@ template can supply different values; keep those unless the user requests a chan
 | Recognition words | `keyterms` | Array of individual strings, at most 100; default `[]`; commas within a word are literal |
 | Replacement rules | `replacements` | Ordered array of individual rule strings; default `[]` |
 | Recording trigger | `shortcut` | Platform-specific, see below. A tap records until the next press; holding over one second stops on release |
+| Recording triggers | `shortcuts` | String array on every OS. A nonempty array overrides `shortcut`; `[]` keeps the legacy single trigger. Every selected key has the same tap/hold behavior |
 | Linux shortcut authorization state | `shortcuts_enabled` | Linux only; app-managed boolean, default `false`; do not edit to bypass portal authorization |
 
 Start at login is not a preferences key. The Settings checkbox (로그인 시 자동 실행)

@@ -24,6 +24,7 @@ static gint kde_accelerator(const ShortcutPreset *preset) {
 static const char *kde_action[] = {"com.videostew.givoice", "record", "Givoice", "Givoice 녹음", NULL};
 
 static void trace(Portal *p, const char *format, ...) G_GNUC_PRINTF(2, 3);
+static char **record_triggers(Portal *p);
 static void trace(Portal *p, const char *format, ...) {
     if (!p->trace)
         return;
@@ -91,7 +92,8 @@ static void ibus_reserve(Portal *p) {
         return;
     p->ibus_managed = TRUE;
     ibus_restore(p);
-    if (g_strcmp0(p->preferred_trigger, "Hangul"))
+    g_auto(GStrv) configured = record_triggers(p);
+    if (!g_strv_contains((const char *const *)configured, "Hangul"))
         return;
     g_autoptr(GKeyFile) backup = g_key_file_new();
     GSettings *settings[2] = {NULL, NULL};
@@ -260,6 +262,10 @@ static void request(Portal *p, const char *iface, const char *method, const char
 }
 static void clipboard_transfer(GDBusConnection *, const char *, const char *, const char *,
                                const char *, GVariant *, void *);
+static char **record_triggers(Portal *p) {
+    return g_strsplit(p->preferred_triggers && *p->preferred_triggers ? p->preferred_triggers :
+        (p->preferred_trigger ? p->preferred_trigger : "CTRL+ALT+space"), "\n", -1);
+}
 static void shortcut_signal(GDBusConnection *bus, const char *sender, const char *path,
                             const char *iface, const char *signal, GVariant *args, void *user) {
     (void)bus;
@@ -278,10 +284,17 @@ static void shortcut_signal(GDBusConnection *bus, const char *sender, const char
           g_strcmp0(session, p->shortcuts) == 0);
     if (g_strcmp0(session, p->shortcuts) == 0) {
         gboolean pressed = g_str_equal(signal, "Activated");
-        if (!g_str_equal(id, "record") || p->record_down != pressed) {
-            if (g_str_equal(id, "record")) p->record_down = pressed;
-            if (p->event) p->event(id, pressed, p->user);
-        }
+        if (g_str_equal(id, "record") || g_str_has_prefix(id, "record-")) {
+            if (pressed && !p->record_owner) {
+                p->record_owner = g_strdup(id);
+                p->record_down = TRUE;
+                if (p->event) p->event("record", TRUE, p->user);
+            } else if (!pressed && g_strcmp0(id, p->record_owner) == 0) {
+                g_clear_pointer(&p->record_owner, g_free);
+                p->record_down = FALSE;
+                if (p->event) p->event("record", FALSE, p->user);
+            }
+        } else if (p->event) p->event(id, pressed, p->user);
     }
     g_variant_unref(opts);
 }
@@ -378,6 +391,9 @@ static void escape_method(GDBusConnection *bus, const char *sender, const char *
         if (down && p->submit_active && p->event)
             p->event("submit", TRUE, p->user);
         g_dbus_method_invocation_return_value(invocation, NULL);
+    } else if (g_str_equal(method, "GetTriggers")) {
+        g_auto(GStrv) triggers = p->native_shortcut ? record_triggers(p) : g_new0(char *, 1);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(^as)", triggers));
     } else if (g_str_equal(method, "GetTrigger")) {
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(s)", p->native_shortcut ? p->preferred_trigger : ""));
@@ -420,6 +436,8 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
         "<method name='GetSubmitState'><arg type='b' direction='out'/></method>"
         "<method name='Submit'><arg type='b' direction='in'/></method>"
         "<signal name='SubmitStateChanged'><arg type='b'/></signal>"
+        "<method name='GetTriggers'><arg type='as' direction='out'/></method>"
+        "<signal name='TriggersChanged'><arg type='as'/></signal>"
         "<method name='GetTrigger'><arg type='s' direction='out'/></method>"
         "<method name='Record'><arg type='b' direction='in'/></method>"
         "<signal name='TriggerChanged'><arg type='s'/></signal>"
@@ -431,12 +449,12 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
     const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
     if (desktop && strstr(desktop, "KDE")) {
         // Retire the earlier Escape-only / Right-Alt-only effects on upgrades.
-        const char *legacy[] = {"givoice-escape", "givoice-input", "givoice-shortcuts"};
+        const char *legacy[] = {"givoice-escape", "givoice-input", "givoice-shortcuts", "givoice-shortcuts-v3"};
         for (guint i = 0; i < G_N_ELEMENTS(legacy); i++)
             g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
                 "unloadEffect", g_variant_new("(s)", legacy[i]), NULL, 0, 3000, NULL, NULL, NULL);
         g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
-            "loadEffect", g_variant_new("(s)", "givoice-shortcuts-v3"), NULL, 0, 3000,
+            "loadEffect", g_variant_new("(s)", "givoice-shortcuts-v4"), NULL, 0, 3000,
             NULL, NULL, NULL);
     }
     // New portals require an application identity for unsandboxed native applications.
@@ -508,6 +526,8 @@ void portal_clear(Portal *p) {
         g_dbus_connection_signal_unsubscribe(p->bus, p->backend_subscription);
     g_clear_pointer(&p->clipboard_text, g_free);
     g_clear_pointer(&p->preferred_trigger, g_free);
+    g_clear_pointer(&p->preferred_triggers, g_free);
+    g_clear_pointer(&p->record_owner, g_free);
     g_clear_pointer(&p->keyboard_token_path, g_free);
     g_clear_pointer(&p->keyboard_restore_token, g_free);
     g_clear_pointer(&p->backend_name, g_free);
@@ -564,18 +584,19 @@ static void finish(GVariant *values, const GError *error, void *user) {
     if (!error && !s->keyboard) {
         g_autoptr(GVariant) shortcuts =
             g_variant_lookup_value(values, "shortcuts", G_VARIANT_TYPE("a(sa{sv})"));
-        gboolean assigned = FALSE;
+        guint assigned = 0;
         for (gsize i = 0; shortcuts && i < g_variant_n_children(shortcuts); i++) {
             g_autoptr(GVariant) item = g_variant_get_child_value(shortcuts, i);
             const char *id, *description = NULL;
             GVariant *props;
             g_variant_get(item, "(&s@a{sv})", &id, &props);
-            if (g_str_equal(id, "record") &&
+            if ((g_str_equal(id, "record") || g_str_has_prefix(id, "record-")) &&
                 g_variant_lookup(props, "trigger_description", "&s", &description) &&
-                description && *description) assigned = TRUE;
+                description && *description) assigned++;
             g_variant_unref(props);
         }
-        if (!assigned)
+        g_auto(GStrv) requested = record_triggers(s->p);
+        if (assigned != g_strv_length(requested))
             local = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                                         "등록된 전역 녹음 단축키가 없습니다");
         const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
@@ -660,16 +681,15 @@ static void created(GVariant *values, const GError *error, void *user) {
         s->p->shortcuts = g_strdup(session);
         GVariantBuilder list;
         g_variant_builder_init(&list, G_VARIANT_TYPE("a(sa{sv})"));
-        const char *ids[] = {"record"}, *descs[] = {"Givoice 녹음"},
-                   *triggers[] = {s->p->preferred_trigger ? s->p->preferred_trigger
-                                                          : "CTRL+ALT+space"};
-        for (guint i = 0; i < G_N_ELEMENTS(ids); i++) {
+        g_auto(GStrv) triggers = record_triggers(s->p);
+        for (guint i = 0; triggers[i]; i++) {
+            g_autofree char *id = i ? g_strdup_printf("record-%u", i) : g_strdup("record");
             GVariantBuilder b;
             g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
-            g_variant_builder_add(&b, "{sv}", "description", g_variant_new_string(descs[i]));
+            g_variant_builder_add(&b, "{sv}", "description", g_variant_new_string("Givoice 녹음"));
             g_variant_builder_add(&b, "{sv}", "preferred_trigger",
                                   g_variant_new_string(triggers[i]));
-            g_variant_builder_add(&list, "(s@a{sv})", ids[i], g_variant_builder_end(&b));
+            g_variant_builder_add(&list, "(s@a{sv})", id, g_variant_builder_end(&b));
         }
         request(s->p, SHORTCUTS, "BindShortcuts", t,
                 g_variant_new("(o@a(sa{sv})s@a{sv})", session, g_variant_builder_end(&list), "",
@@ -708,7 +728,10 @@ static gboolean kde_bind_native(Portal *p, const ShortcutPreset *preset,
     if (supported) {
         g_auto(GStrv) triggers = NULL;
         g_variant_get(supported, "(^as)", &triggers);
-        ready = g_strv_contains((const char *const *)triggers, preset->trigger);
+        ready = TRUE;
+        g_auto(GStrv) requested = record_triggers(p);
+        for (guint i = 0; requested[i]; i++)
+            ready &= g_strv_contains((const char *const *)triggers, requested[i]);
     }
     if (!ready) {
         g_clear_error(&error);
@@ -721,6 +744,9 @@ static gboolean kde_bind_native(Portal *p, const ShortcutPreset *preset,
         return TRUE;
     }
     p->native_shortcut = TRUE;
+    g_auto(GStrv) requested = record_triggers(p);
+    g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
+        "TriggersChanged", g_variant_new("(^as)", requested), NULL);
     g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
         "TriggerChanged", g_variant_new("(s)", p->preferred_trigger), NULL);
     GVariantBuilder items, props;
@@ -742,9 +768,26 @@ void portal_bind(Portal *p, PortalResult cb, void *user) {
     portal_pause_shortcuts(p);
     const char *current_desktop = g_getenv("XDG_CURRENT_DESKTOP");
     const ShortcutPreset *preset = shortcut_preset(p->preferred_trigger);
-    if (current_desktop && strstr(current_desktop, "KDE") && preset &&
-        (!preset->keysym || preset->keysym == 0xff31) &&
-        kde_bind_native(p, preset, cb, user)) return;
+    if (current_desktop && strstr(current_desktop, "KDE") && preset) {
+        g_auto(GStrv) configured = record_triggers(p);
+        for (guint i = 0; configured[i]; i++) {
+            const ShortcutPreset *candidate = shortcut_preset(configured[i]);
+            if (!candidate || !candidate->modifiers) continue;
+            g_autoptr(GVariant) available = g_dbus_connection_call_sync(p->bus,
+                "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "isGlobalShortcutAvailable",
+                g_variant_new("(is)", kde_accelerator(candidate), "com.videostew.givoice"),
+                G_VARIANT_TYPE("(b)"), 0, 3000, NULL, NULL);
+            gboolean free = TRUE;
+            if (available) g_variant_get(available, "(b)", &free);
+            if (!free) {
+                g_autoptr(GError) error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_EXISTS,
+                    "다른 앱이 사용 중인 단축키입니다. KDE 시스템 설정에서 충돌을 해제하세요.");
+                cb(NULL, error, user);
+                return;
+            }
+        }
+        if (kde_bind_native(p, preset, cb, user)) return;
+    }
     if (current_desktop && strstr(current_desktop, "KDE") && preset && preset->modifiers) {
         // KDE reuses saved bindings and can ignore preferred_trigger on a rebind.
         // Change only our existing action; KGlobalAccel retains conflict handling.
@@ -806,8 +849,25 @@ void portal_bind(Portal *p, PortalResult cb, void *user) {
                 g_autoptr(GVariant) properties = g_variant_get_child_value(item, 1);
                 GVariantDict dict;
                 g_variant_dict_init(&dict, properties);
-                const char *bindings[] = {accel->str, NULL};
-                g_variant_dict_insert_value(&dict, "shortcuts", g_variant_new_strv(bindings, 1));
+                g_auto(GStrv) requested = record_triggers(p);
+                GPtrArray *bindings = g_ptr_array_new_with_free_func(g_free);
+                for (guint k = 0; requested[k]; k++) {
+                    g_auto(GStrv) parts2 = g_strsplit(requested[k], "+", -1);
+                    GString *binding = g_string_new(NULL);
+                    guint n = g_strv_length(parts2);
+                    for (guint m = 0; m + 1 < n; m++) {
+                        const char *mod = g_str_equal(parts2[m], "CTRL") ? "<Control>" :
+                            g_str_equal(parts2[m], "ALT") ? "<Alt>" :
+                            g_str_equal(parts2[m], "SHIFT") ? "<Shift>" :
+                            g_str_equal(parts2[m], "LOGO") ? "<Super>" : "";
+                        g_string_append(binding, mod);
+                    }
+                    if (n) g_string_append(binding, parts2[n - 1]);
+                    g_ptr_array_add(bindings, g_string_free(binding, FALSE));
+                }
+                g_variant_dict_insert_value(&dict, "shortcuts",
+                    g_variant_new_strv((const char *const *)bindings->pdata, bindings->len));
+                g_ptr_array_unref(bindings);
                 g_variant_builder_add(&kept, "(s@a{sv})", "record", g_variant_dict_end(&dict));
                 g_string_free(accel, TRUE);
                 changed = TRUE;
@@ -837,6 +897,10 @@ void portal_pause_shortcuts(Portal *p) {
         if (p->event) p->event("record", FALSE, p->user);
     }
     p->native_shortcut = FALSE;
+    g_clear_pointer(&p->record_owner, g_free);
+    if (p->bus)
+        g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
+            "TriggersChanged", g_variant_new("(@as)", g_variant_new_strv(NULL, 0)), NULL);
     if (p->bus)
         g_dbus_connection_emit_signal(p->bus, NULL, ESCAPE_PATH, ESCAPE_IFACE,
             "TriggerChanged", g_variant_new("(s)", ""), NULL);

@@ -21,7 +21,8 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private let refreshButton = NSButton()
     private let modelHint = NSTextField(labelWithString: "")
     private let language = NSPopUpButton()
-    private let shortcut = NSPopUpButton()
+    private let shortcut = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var selectedShortcuts: [String]
     private let recordingTimeLimit = NSPopUpButton()
     private let overlayPosition = NSPopUpButton()
     private let logRetention = NSPopUpButton()
@@ -39,6 +40,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
 
     init(settings: Settings) {
         original = settings
+        selectedShortcuts = settings.recordingShortcuts
         apiKeys = settings.apiKeys
         if let provider = settings.engine.provider { apiKeys[provider.code] = settings.apiKey }
         selectedModels = [.openAI: settings.openAIModel, .elevenLabs: settings.elevenLabsModel,
@@ -74,7 +76,8 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         updated.elevenLabsModel = selectedModels[.elevenLabs] ?? original.elevenLabsModel
         updated.groqModel = selectedModels[.groq] ?? original.groqModel
         updated.language = language.selectedItem?.representedObject as? String ?? original.language
-        updated.shortcut = shortcut.selectedItem?.representedObject as? String ?? original.shortcut
+        updated.shortcuts = selectedShortcuts
+        updated.shortcut = selectedShortcuts.first ?? original.shortcut
         updated.recordingTimeLimitMinutes = Int(recordingTimeLimit.selectedItem?.representedObject as? String ?? "30") ?? 30
         updated.logRetentionHours = Int(logRetention.selectedItem?.representedObject as? String ?? "")
             ?? original.logRetentionHours
@@ -91,6 +94,25 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         updated.autoSend = autoSend.state == .on
         launchAtLogin = loginStart.state == .on
         return updated
+    }
+
+    @objc private func toggleShortcut(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        if selectedShortcuts.contains(code) {
+            guard selectedShortcuts.count > 1 else { return }
+            selectedShortcuts.removeAll { $0 == code }
+        } else { selectedShortcuts.append(code) }
+        refreshShortcutMenu()
+    }
+
+    private func refreshShortcutMenu() {
+        for item in shortcut.itemArray.dropFirst() {
+            let code = item.representedObject as? String ?? ""
+            item.state = selectedShortcuts.contains(code) ? .on : .off
+        }
+        let names = shortcut.itemArray.dropFirst().filter { $0.state == .on }.map { $0.title }
+        shortcut.item(at: 0)?.title = names.joined(separator: ", ")
+        shortcut.selectItem(at: 0)
     }
 
     private func makeForm() -> NSView {
@@ -167,7 +189,15 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             ("right_ctrl", "오른쪽 Control (⌃)"), ("left_ctrl", "왼쪽 Control (⌃)"),
             ("right_shift", "오른쪽 Shift (⇧)"), ("left_shift", "왼쪽 Shift (⇧)"),
         ]
-        populate(shortcut, options: shortcuts, selected: original.shortcut)
+        shortcut.addItem(withTitle: "")
+        for (code, title) in shortcuts + [("f8", "F8"), ("f9", "F9")] {
+            shortcut.addItem(withTitle: title)
+            let item = shortcut.lastItem!
+            item.representedObject = code
+            item.target = self
+            item.action = #selector(toggleShortcut(_:))
+        }
+        refreshShortcutMenu()
         addPicker(shortcut, y: 306)
 
         addLabel("녹음 시간 제한", y: 268)

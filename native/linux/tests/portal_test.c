@@ -138,17 +138,20 @@ static void method(GDBusConnection *bus, const char *sender, const char *path, c
         g_variant_builder_add(&result, "{sv}", "session_handle", g_variant_new_string(*stored));
     } else if (g_str_equal(name, "BindShortcuts")) {
         g_autoptr(GVariant) requested = g_variant_get_child_value(args, 1);
-        g_assert_cmpuint(g_variant_n_children(requested), ==, 1);
+        g_assert_cmpuint(g_variant_n_children(requested), >=, 1);
         g_autoptr(GVariant) first = g_variant_get_child_value(requested, 0);
         g_autoptr(GVariant) id = g_variant_get_child_value(first, 0);
         g_assert_cmpstr(g_variant_get_string(id, NULL), ==, "record");
         GVariantBuilder shortcuts;
         g_variant_builder_init(&shortcuts, G_VARIANT_TYPE("a(sa{sv})"));
-        GVariantBuilder fields;
-        g_variant_builder_init(&fields, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&fields, "{sv}", "trigger_description",
-                              g_variant_new_string("Ctrl+Alt+Space"));
-        g_variant_builder_add(&shortcuts, "(s@a{sv})", "record", g_variant_builder_end(&fields));
+        for (gsize i = 0; i < g_variant_n_children(requested); i++) {
+            g_autoptr(GVariant) item = g_variant_get_child_value(requested, i);
+            g_autoptr(GVariant) name = g_variant_get_child_value(item, 0);
+            GVariantBuilder fields;
+            g_variant_builder_init(&fields, G_VARIANT_TYPE_VARDICT);
+            g_variant_builder_add(&fields, "{sv}", "trigger_description", g_variant_new_string("Configured trigger"));
+            g_variant_builder_add(&shortcuts, "(s@a{sv})", g_variant_get_string(name, NULL), g_variant_builder_end(&fields));
+        }
         g_variant_builder_add(&result, "{sv}", "shortcuts", g_variant_builder_end(&shortcuts));
         g_dbus_connection_emit_signal(
             bus, sender, PATH, SHORT, "ShortcutsChanged",
@@ -252,7 +255,13 @@ static int keycode(int keysym) {
     (void)keysym;
     return 56;
 }
+static guint record_presses, record_releases;
+static gboolean record_events_done;
 static void event(const char *id, gboolean pressed, void *user) {
+    if (g_str_equal(id, "record")) {
+        if (pressed) record_presses++; else record_releases++;
+        record_events_done = record_presses == 1 && record_releases == 1;
+    }
     (void)id;
     (void)pressed;
     (void)user;
@@ -319,7 +328,24 @@ int main(int argc, char **argv) {
     }
     g_assert_nonnull(p.shortcuts);
     g_assert_false(p.shortcuts_pending);
+    // Register two real portal actions; the second trigger owns its release.
+    p.preferred_triggers = g_strdup("Hangul\nF8");
+    callback_done = FALSE;
+    portal_bind(&p, complete, NULL);
+    wait_for(&callback_done);
+    const char *ids[] = {"record-1", "record", "record", "record-1"};
+    const char *signals[] = {"Activated", "Activated", "Deactivated", "Deactivated"};
+    for (guint i = 0; i < 4; i++)
+        g_dbus_connection_emit_signal(service_bus, g_dbus_connection_get_unique_name(p.bus), PATH, SHORT, signals[i],
+            g_variant_new("(ost@a{sv})", p.shortcuts, ids[i], (guint64)i,
+                g_variant_new_array(G_VARIANT_TYPE("{sv}"), NULL, 0)), NULL);
+    g_dbus_connection_flush_sync(service_bus, NULL, NULL);
+    wait_for(&record_events_done);
+    g_assert_cmpuint(record_presses, ==, 1);
+    g_assert_cmpuint(record_releases, ==, 1);
+    g_assert_null(p.record_owner);
     portal_pause_shortcuts(&p);
+    g_clear_pointer(&p.preferred_triggers, g_free);
     g_assert_null(p.shortcuts);
     // Installed GNOME schemas must not cause KDE launches to rewrite GNOME bindings.
     g_setenv("XDG_CURRENT_DESKTOP", "KDE", TRUE);

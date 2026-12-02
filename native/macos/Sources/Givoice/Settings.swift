@@ -26,6 +26,15 @@ struct Settings {
             ?? TranscriptionEngine(rawValue: TranscriptionProvider(apiKey: apiKey)?.code ?? "openai")!
     }
     var shortcut = "right_command"
+    var shortcuts: [String] = []
+    var recordingShortcuts: [String] {
+        var result: [String] = []
+        for value in shortcuts.isEmpty ? [shortcut] : shortcuts {
+            let normalized = ["right_alt": "right_option", "left_alt": "left_option", "right_cmd": "right_command", "left_command": "left_cmd"][value] ?? value
+            if !result.contains(normalized) { result.append(normalized) }
+        }
+        return result
+    }
     var recordingTimeLimitMinutes = 30
     var logRetentionHours = Settings.defaultLogRetentionHours
     var autoSend = true
@@ -67,7 +76,9 @@ struct Settings {
                 result.transcriptionEngine = engine
             }
             result.shortcut = values["shortcut"] as? String ?? result.shortcut
+            result.shortcuts = values["shortcuts"] as? [String] ?? []
             if result.shortcut == "right_cmd" { result.shortcut = "right_command" }
+            result.shortcut = result.recordingShortcuts.first ?? result.shortcut
             if let limit = values["recording_time_limit_minutes"] as? Int,
                [10, 20, 30, 60].contains(limit) {
                 result.recordingTimeLimitMinutes = limit
@@ -135,6 +146,7 @@ struct Settings {
         let fields = [
             "transcription_engine = \(jsonString(transcriptionEngine))",
             "shortcut = \(jsonString(shortcut))",
+            "shortcuts = [\(recordingShortcuts.map(jsonString).joined(separator: ", "))]",
             "recording_time_limit_minutes = \(recordingTimeLimitMinutes)",
             "log_retention_hours = \(logRetentionHours)",
             "auto_send = \(autoSend)",

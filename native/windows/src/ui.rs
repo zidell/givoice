@@ -15,7 +15,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
+        CloseHandle, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM, RECT,
     },
     Globalization::{GetLocaleInfoEx, LOCALE_SLOCALIZEDLANGUAGENAME},
     Graphics::Gdi::{GetStockObject, UpdateWindow, COLOR_BTNFACE, DEFAULT_GUI_FONT},
@@ -64,25 +64,31 @@ const ID_LOG: usize = 208;
 const ID_REPLACEMENT_HELP: usize = 210;
 const ID_ENGINE: usize = 211;
 const ID_LANGUAGE: usize = 212;
+const ID_SHORTCUTS: usize = 213;
+const GIVOICE_INPUT_MARKER: usize = 0x47495643;
 const SYSTEM_STATUS_MESSAGE: u32 = WM_APP + 6;
 const ENGINES: [(Engine, &str); 3] = [
     (Engine::OpenAi, "OpenAI"),
     (Engine::ElevenLabs, "ElevenLabs"),
     (Engine::Groq, "Groq"),
 ];
-const SHORTCUTS: [(&str, &str, u16); 6] = [
+const SHORTCUTS: [(&str, &str, u16); 8] = [
     ("right_alt", "오른쪽 Alt", VK_RMENU),
     ("left_alt", "왼쪽 Alt", VK_LMENU),
     ("right_ctrl", "오른쪽 Ctrl", VK_RCONTROL),
     ("left_ctrl", "왼쪽 Ctrl", VK_LCONTROL),
     ("right_shift", "오른쪽 Shift", VK_RSHIFT),
     ("left_shift", "왼쪽 Shift", VK_LSHIFT),
+    ("f8", "F8", VK_F8),
+    ("f9", "F9", VK_F9),
 ];
 static ROOT: AtomicIsize = AtomicIsize::new(0);
 /// 사용자가 마지막으로 쓰던 다른 앱의 창. 트레이 아이콘을 누르면 작업 표시줄이
 /// 포커스를 가져가므로, 다시 붙여넣을 곳은 그 전에 앞에 있던 이 창이다.
 static LAST_TARGET: AtomicIsize = AtomicIsize::new(0);
 static TARGET_KEY: AtomicU16 = AtomicU16::new(VK_RMENU);
+static TARGET_KEYS: AtomicU16 = AtomicU16::new(1);
+static HELD_TRIGGER: AtomicU16 = AtomicU16::new(0);
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 // 0 = idle, 1 = waiting for a chord, 2 = recording, 3 = passing a chord through.
@@ -94,6 +100,17 @@ static ESCAPE_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 static SUBMIT_CAPTURE: AtomicBool = AtomicBool::new(false);
 static SUBMIT_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 
+fn accept_trigger_event(owner: &mut Option<u32>, key: u32, down: bool) -> bool {
+    if down {
+        if owner.is_some() && *owner != Some(key) { return false; }
+        *owner = Some(key);
+    } else {
+        if *owner != Some(key) { return false; }
+        *owner = None;
+    }
+    true
+}
+
 fn is_recording_key(physical: u32, target: u32) -> bool {
     physical == target
 }
@@ -101,6 +118,20 @@ fn is_recording_key(physical: u32, target: u32) -> bool {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+    #[test]
+    fn overlapping_trigger_does_not_release_the_owner() {
+        let mut owner = None;
+        assert!(accept_trigger_event(&mut owner, VK_RMENU as u32, true));
+        assert!(!accept_trigger_event(&mut owner, VK_F8 as u32, true));
+        assert!(!accept_trigger_event(&mut owner, VK_F8 as u32, false));
+        assert_eq!(owner, Some(VK_RMENU as u32));
+        assert!(accept_trigger_event(&mut owner, VK_RMENU as u32, false));
+        assert_eq!(owner, None);
+        assert!(!accept_trigger_event(&mut owner, VK_F8 as u32, false));
+        assert!(accept_trigger_event(&mut owner, VK_F8 as u32, true));
+        assert!(accept_trigger_event(&mut owner, VK_F8 as u32, false));
+    }
+
 
     #[test]
     fn right_alt_does_not_accept_other_modifier_keys() {
@@ -254,6 +285,7 @@ struct App {
     /// 붙여넣기 타이머가 걸려 있는지. 마지막 조각 뒤에도 잠시 기다린다.
     paste_scheduled: bool,
     pressed: bool,
+    held_trigger: Option<u32>,
     toggle_recording: bool,
     continue_turn: bool,
     restart_after_paste: bool,
@@ -303,6 +335,7 @@ struct Dialog {
     language: HWND,
     language_codes: Vec<String>,
     shortcut: HWND,
+    shortcut_values: Vec<String>,
     recording_time_limit: HWND,
     log_retention: HWND,
     overlay_position: HWND,
@@ -408,6 +441,7 @@ pub fn run() -> Result<(), String> {
         let settings = Settings::load();
         crate::debug_log::set_retention(settings.log_retention_hours);
         TARGET_KEY.store(shortcut_key(&settings.shortcut), Ordering::SeqCst);
+        TARGET_KEYS.store(shortcut_mask(&settings.recording_shortcuts()), Ordering::SeqCst);
         let mut tray = NOTIFYICONDATAW::default();
         tray.cbSize = mem::size_of::<NOTIFYICONDATAW>() as u32;
         tray.hWnd = hwnd;
@@ -441,6 +475,7 @@ pub fn run() -> Result<(), String> {
             paste_held: Vec::new(),
             paste_scheduled: false,
             pressed: false,
+            held_trigger: None,
             toggle_recording: false,
             continue_turn: false,
             restart_after_paste: false,
@@ -536,22 +571,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     {
         let key = &*(lparam as *const KBDLLHOOKSTRUCT);
         let injected = key.flags & LLKHF_INJECTED != 0;
-        if injected && key.vkCode != VK_ESCAPE as u32 {
-            if key.vkCode == VK_RMENU as u32 || key.vkCode == VK_MENU as u32 {
-                crate::debug_log::log(|| {
-                    format!(
-                        "key injected vk={} scan={} flags=0x{:x} ignored",
-                        key.vkCode, key.scanCode, key.flags
-                    )
-                });
-            }
+        // Accept external remote keyboards; bypass only Givoice replay/paste.
+        if injected && key.dwExtraInfo == GIVOICE_INPUT_MARKER {
             return CallNextHookEx(ptr::null_mut(), code, wparam, lparam);
-        }
-        if injected {
-            // Remappers such as AutoHotkey send Escape as an injected key. Let
-            // it share the physical Escape path so pending right-Alt state is
-            // also resolved instead of starting another recording after cancel.
-            crate::debug_log::log(|| "injected escape accepted".into());
         }
         let physical = match key.vkCode as u16 {
             VK_MENU => {
@@ -579,7 +601,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         } as u32;
         let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
-        let recording_key = is_recording_key(physical, target);
+        let recording_key = recording_key_enabled(physical) || HELD_TRIGGER.load(Ordering::Relaxed) as u32 == physical;
         let root = ROOT.load(Ordering::Relaxed) as HWND;
         if physical == VK_RETURN as u32 && !root.is_null() {
             let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
@@ -599,7 +621,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 format!("key vk={} physical={} scan={} flags=0x{:x} down={} target={} alt_state={} root={}", key.vkCode, physical, key.scanCode, key.flags, down, target, alt_state, !root.is_null())
             });
         }
-        if !root.is_null() && (target == VK_RMENU as u32 || alt_state != 0) {
+        if !root.is_null() && (recording_key_enabled(VK_RMENU as u32) || alt_state != 0) {
             if is_recording_key(physical, VK_RMENU as u32) {
                 if down {
                     if alt_state == 0 {
@@ -634,6 +656,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 AUTO_STOPPED_ALT_HELD.store(false, Ordering::Relaxed);
                 return 1;
             }
+            if recording_key && (alt_state == 1 || alt_state == 2) { return 1; }
             if down && (alt_state == 1 || alt_state == 2) {
                 // AltGr can generate a synthetic left Ctrl alongside right Alt.
                 if physical == VK_LCONTROL as u32
@@ -679,6 +702,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 PostMessageW(root, KEY_MESSAGE, physical as usize, down as isize);
             }
         }
+        if recording_key && (physical == VK_F8 as u32 || physical == VK_F9 as u32) { return 1; }
         if physical == VK_ESCAPE as u32 && capture_escape(down) {
             crate::debug_log::log(|| format!("escape captured down={down}"));
             return 1;
@@ -807,7 +831,7 @@ unsafe extern "system" fn root_proc(
                     .is_some_and(|deadline| Instant::now() >= deadline)
                 {
                     crate::debug_log::log(|| "recording time limit reached".into());
-                    if TARGET_KEY.load(Ordering::Relaxed) == VK_RMENU
+                    if recording_key_enabled(VK_RMENU as u32)
                         && RIGHT_ALT_STATE.load(Ordering::Relaxed) == 2
                     {
                         AUTO_STOPPED_ALT_HELD.store(true, Ordering::Relaxed);
@@ -1126,6 +1150,41 @@ unsafe fn hide_overlay(hwnd: HWND) {
     overlay::hide(app(hwnd).overlay);
 }
 
+fn shortcut_mask(values: &[String]) -> u16 {
+    values.iter().fold(0, |mask, value| {
+        let key = shortcut_key(value);
+        mask | SHORTCUTS.iter().position(|item| item.2 == key).map(|i| 1u16 << i).unwrap_or(0)
+    })
+}
+fn recording_key_enabled(key: u32) -> bool {
+    SHORTCUTS.iter().position(|item| item.2 as u32 == key)
+        .is_some_and(|i| TARGET_KEYS.load(Ordering::Relaxed) & (1 << i) != 0)
+}
+fn shortcut_caption(values: &[String]) -> String {
+    SHORTCUTS.iter().filter(|item| values.iter().any(|value| shortcut_key(value) == item.2))
+        .map(|item| item.1).collect::<Vec<_>>().join(", ")
+}
+unsafe fn choose_shortcuts(hwnd: HWND) {
+    let menu = CreatePopupMenu();
+    let values = dialog_state(hwnd).shortcut_values.clone();
+    for (i, (code, title, _)) in SHORTCUTS.iter().enumerate() {
+        let checked = values.iter().any(|value| shortcut_key(value) == shortcut_key(code));
+        AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, i + 1, wide(title).as_ptr());
+    }
+    let mut rect: RECT = mem::zeroed();
+    GetWindowRect(dialog_state(hwnd).shortcut, &mut rect);
+    let selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rect.left, rect.bottom, 0, hwnd, ptr::null()) as usize;
+    DestroyMenu(menu);
+    if let Some((code, _, vk)) = selected.checked_sub(1).and_then(|i| SHORTCUTS.get(i)) {
+        let state = dialog_state(hwnd);
+        let present = state.shortcut_values.iter().any(|value| shortcut_key(value) == *vk);
+        if present && state.shortcut_values.len() > 1 {
+            state.shortcut_values.retain(|value| shortcut_key(value) != *vk);
+        } else if !present { state.shortcut_values.push((*code).into()); }
+        SetWindowTextW(state.shortcut, wide(&shortcut_caption(&state.shortcut_values)).as_ptr());
+    }
+}
+
 fn shortcut_key(value: &str) -> u16 {
     if value == "right_option" {
         return VK_RMENU;
@@ -1170,14 +1229,17 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
         }
         return;
     }
-    if !is_recording_key(key, TARGET_KEY.load(Ordering::Relaxed) as u32) {
+    if !recording_key_enabled(key) && app(hwnd).held_trigger != Some(key) {
         return;
     }
+    if !accept_trigger_event(&mut app(hwnd).held_trigger, key, down) { return; }
     if down {
         if app(hwnd).pressed {
             return;
         }
         app(hwnd).pressed = true;
+        app(hwnd).held_trigger = Some(key);
+        HELD_TRIGGER.store(key as u16, Ordering::Relaxed);
         app(hwnd).continue_turn = false;
         app(hwnd).restart_after_paste = false;
         // 앞선 녹음을 변환하는 중이어도 새 녹음은 바로 받는다.
@@ -1194,6 +1256,8 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
             return;
         }
         app(hwnd).pressed = false;
+        app(hwnd).held_trigger = None;
+        HELD_TRIGGER.store(0, Ordering::Relaxed);
         // 짧게 눌렀다 떼면 다시 누를 때까지 녹음하고, 오래 누르고 있었으면 떼는 순간 끝낸다.
         let held_since = app(hwnd).press_started_recording_at.take();
         if app(hwnd).recording.is_some()
@@ -1690,7 +1754,7 @@ unsafe fn send_keys(keys: &[(u16, bool)]) {
                     wScan: 0,
                     dwFlags: if *up { KEYEVENTF_KEYUP } else { 0 },
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: GIVOICE_INPUT_MARKER,
                 },
             },
         })
@@ -1934,25 +1998,9 @@ unsafe fn show_settings(root: HWND) {
     SendMessageW(language, CB_SETCURSEL, language_index, 0);
     let language_codes = options.into_iter().map(|(code, _)| code).collect();
     label("녹음 단축키", 184);
-    let shortcut = control(
-        dialog,
-        "COMBOBOX",
-        "",
-        WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
-        165,
-        182,
-        365,
-        190,
-        0,
-    );
-    for (_, title, _) in SHORTCUTS {
-        SendMessageW(shortcut, CB_ADDSTRING, 0, wide(title).as_ptr() as isize);
-    }
-    let selected = SHORTCUTS
-        .iter()
-        .position(|(code, _, _)| shortcut_key(code) == shortcut_key(&settings.shortcut))
-        .unwrap_or(0);
-    SendMessageW(shortcut, CB_SETCURSEL, selected, 0);
+    let shortcut_values = settings.recording_shortcuts();
+    let shortcut = control(dialog, "BUTTON", &shortcut_caption(&shortcut_values),
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32, 165, 182, 365, 27, ID_SHORTCUTS);
     label("녹음 시간 제한", 226);
     let recording_time_limit = control(
         dialog,
@@ -2220,6 +2268,7 @@ unsafe fn show_settings(root: HWND) {
         language,
         language_codes,
         shortcut,
+        shortcut_values,
         recording_time_limit,
         log_retention,
         overlay_position,
@@ -2558,6 +2607,7 @@ unsafe extern "system" fn dialog_proc(
         WM_COMMAND => {
             match loword(wparam) {
                 ID_SAVE => save_dialog(hwnd),
+                ID_SHORTCUTS => choose_shortcuts(hwnd),
                 ID_CANCEL => {
                     DestroyWindow(hwnd);
                 }
@@ -2660,11 +2710,8 @@ unsafe fn save_dialog(hwnd: HWND) {
         .get(SendMessageW(dialog.language, CB_GETCURSEL, 0, 0) as usize)
         .cloned()
         .unwrap_or_else(|| updated.language.clone());
-    updated.shortcut = SHORTCUTS
-        .get(SendMessageW(dialog.shortcut, CB_GETCURSEL, 0, 0) as usize)
-        .map(|entry| entry.0)
-        .unwrap_or("right_alt")
-        .into();
+    updated.shortcuts = dialog.shortcut_values.clone();
+    updated.shortcut = updated.shortcuts.first().cloned().unwrap_or_else(|| updated.shortcut.clone());
     updated.recording_time_limit_minutes = [10, 20, 30, 60]
         .get(SendMessageW(dialog.recording_time_limit, CB_GETCURSEL, 0, 0) as usize)
         .copied()
@@ -2705,6 +2752,7 @@ unsafe fn save_dialog(hwnd: HWND) {
     match updated.save() {
         Ok(()) => {
             TARGET_KEY.store(shortcut_key(&updated.shortcut), Ordering::SeqCst);
+            TARGET_KEYS.store(shortcut_mask(&updated.recording_shortcuts()), Ordering::SeqCst);
             overlay::set_position(app(root).overlay, &updated.overlay_position);
             crate::debug_log::set_retention(updated.log_retention_hours);
             app(root).settings = updated;

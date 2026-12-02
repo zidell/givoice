@@ -21,6 +21,7 @@ void settings_init(Settings *s) {
                     .sound_volume = 100,
                     .overlay_position = g_strdup("bottom_center"),
                     .shortcut = g_strdup("CTRL+ALT+space"),
+                    .shortcuts = g_strdup(""),
                     .limit_minutes = 30,
                     .retention_hours = 168};
 }
@@ -31,6 +32,7 @@ void settings_clear(Settings *s) {
     g_free(s->replacements);
     g_free(s->overlay_position);
     g_free(s->shortcut);
+    g_free(s->shortcuts);
     for (int i = 0; i < 4; i++)
         g_free(s->models[i]);
 }
@@ -42,6 +44,7 @@ void settings_copy(Settings *to, const Settings *s) {
     to->replacements = g_strdup(s->replacements);
     to->overlay_position = g_strdup(s->overlay_position);
     to->shortcut = g_strdup(s->shortcut);
+    to->shortcuts = g_strdup(s->shortcuts);
     for (int i = 0; i < 4; i++)
         to->models[i] = g_strdup(s->models[i]);
 }
@@ -207,7 +210,7 @@ static gboolean valid_settings(const Settings *s, GError **error) {
         return FALSE;
     }
     const char *strings[] = {s->api_key, s->language, s->models[1], s->models[2], s->models[3],
-                            s->shortcut, s->keyterms, s->replacements};
+                            s->shortcut, s->shortcuts, s->keyterms, s->replacements};
     for (guint i = 0; i < G_N_ELEMENTS(strings); i++) {
         if (!g_utf8_validate(strings[i], -1, NULL)) {
             INVALID("Settings strings must be valid UTF-8");
@@ -250,6 +253,7 @@ static gboolean load_toml(Settings *s, const char *path, GError **error) {
     }
     toml_datum_t table = parsed.toptab;
     gboolean ok = read_toml_string(table, "shortcut", &s->shortcut, error) &&
+        read_toml_array(table, "shortcuts", &s->shortcuts, error) &&
         read_toml_string(table, "language", &s->language, error) &&
         read_toml_string(table, "openai_model", &s->models[1], error) &&
         read_toml_string(table, "elevenlabs_model", &s->models[2], error) &&
@@ -267,6 +271,13 @@ static gboolean load_toml(Settings *s, const char *path, GError **error) {
     if (ok && toml_get(table, "api_key").type != TOML_UNKNOWN) {
         INVALID("Store 'api_key' in user_config.json, not config.toml");
         ok = FALSE;
+    }
+    if (ok && s->shortcuts && *s->shortcuts) {
+        g_auto(GStrv) triggers = g_strsplit(s->shortcuts, "\n", -1);
+        for (guint i = 0; triggers[i]; i++) {
+            if (!*triggers[i]) { INVALID("Recording triggers must not be empty"); ok = FALSE; }
+        }
+        if (ok) { g_free(s->shortcut); s->shortcut = g_strdup(triggers[0]); }
     }
     if (ok) ok = valid_settings(s, error);
     toml_free(parsed);
@@ -424,6 +435,8 @@ gboolean settings_save(const Settings *s, const char *dir, GError **error) {
         "# GUI saves rewrite values and regenerate standard comments.\n"
         "# Top-level TOML keys, double-quoted strings, true/false, integers and string arrays.\n"
         "# API key is stored separately in user_config.json; never put it in this file.\n");
+    append_array(out, "shortcuts", s->shortcuts && *s->shortcuts ? s->shortcuts : s->shortcut,
+        "Recording triggers used simultaneously. A nonempty string array overrides legacy shortcut; [] uses shortcut.");
     append_string(out, "shortcut", s->shortcut,
         "Recording shortcut (Linux portal accelerator), default CTRL+ALT+space; portal approval may be required. KDE Alt_R and Control_R require the Givoice KWin helper; Hangul also uses it when available. "
         "Tap it to record until the next press; hold it over a second to stop on release.");

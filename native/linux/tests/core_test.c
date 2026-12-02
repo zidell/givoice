@@ -69,6 +69,8 @@ static void settings(void) {
     a.no_verbatim = FALSE;
     a.mute_during_recording = FALSE;
     a.shortcuts_enabled = TRUE;
+    g_free(a.shortcuts);
+    a.shortcuts = g_strdup("Alt_R\nF8");
     a.sound_volume = 175;
     g_free(a.overlay_position);
     a.overlay_position = g_strdup("top_right");
@@ -85,6 +87,8 @@ static void settings(void) {
     g_assert_false(b.no_verbatim);
     g_assert_false(b.mute_during_recording);
     g_assert_true(b.shortcuts_enabled);
+    g_assert_cmpstr(b.shortcuts, ==, "Alt_R\nF8");
+    g_assert_cmpstr(b.shortcut, ==, "Alt_R");
     g_assert_cmpint(b.sound_volume, ==, 175);
     g_assert_cmpstr(b.overlay_position, ==, "top_right");
     g_autofree char *config = settings_read(dir, "config.toml");
@@ -337,6 +341,8 @@ static void invalid_toml(void) {
         "replacements = \"one => two\"\n",
         "shortcuts_enabled = \"true\"\n",
         "no_verbatim = 1\n",
+        "shortcuts = [42]\n",
+        "shortcuts = [\"Alt_R\", \"\"]\n",
         "keyterms = [\"line\\nterm\"]\n",
         "replacements = [\"line\\rrule\"]\n",
         "language = \"\\u0000\"\n",

@@ -18,6 +18,8 @@ static const ShortcutPreset shortcut_presets[] = {
     {"Hangul", "한/영 키 (Hangul)", 0xff31, 122, 0},
     {"Alt_R", "오른쪽 Alt", 0, 100, 0},
     {"Control_R", "오른쪽 Ctrl", 0, 97, 0},
+    {"F8", "F8", 0xffc5, 66, 0},
+    {"F9", "F9", 0xffc6, 67, 0},
 };
 #define SHORTCUT_PRESET_COUNT (sizeof(shortcut_presets) / sizeof(shortcut_presets[0]))
 static inline const ShortcutPreset *shortcut_preset(const char *trigger) {

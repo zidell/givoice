@@ -48,6 +48,7 @@ typedef struct {
     guint32 bytes;
     gint64 started;
     guint timer;
+    GtkWidget *shortcut_checks[SHORTCUT_PRESET_COUNT];
     gboolean from_shortcut;
     gboolean trigger_down;
     gboolean toggle_recording, continue_turn, restart_after_paste;
@@ -328,6 +329,30 @@ static void binding_done(GVariant *values, const GError *error, void *user) {
     set_status(message->str);
     g_string_free(message, TRUE);
 }
+static char *selected_recording_shortcuts(const char *primary) {
+    GString *list = g_string_new(primary);
+    for (guint i = 0; i < SHORTCUT_PRESET_COUNT; i++) {
+        if (app.shortcut_checks[i] && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.shortcut_checks[i])) &&
+            g_strcmp0(primary, shortcut_presets[i].trigger)) {
+            g_string_append_c(list, '\n');
+            g_string_append(list, shortcut_presets[i].trigger);
+        }
+    }
+    g_auto(GStrv) stored = g_strsplit(app.settings.shortcuts ? app.settings.shortcuts : "", "\n", -1);
+    for (guint i = 0; stored[i]; i++) {
+        if (*stored[i] && g_strcmp0(primary, stored[i]) && !shortcut_preset(stored[i])) {
+            g_string_append_c(list, '\n'); g_string_append(list, stored[i]);
+        }
+    }
+    return g_string_free(list, FALSE);
+}
+static void restore_shortcut_checks(void) {
+    g_auto(GStrv) values = g_strsplit(app.settings.shortcuts ? app.settings.shortcuts : "", "\n", -1);
+    for (guint i = 0; i < SHORTCUT_PRESET_COUNT; i++)
+        if (app.shortcut_checks[i]) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.shortcut_checks[i]),
+            g_strcmp0(app.settings.shortcut, shortcut_presets[i].trigger) &&
+            g_strv_contains((const char *const *)values, shortcut_presets[i].trigger));
+}
 static void bind_shortcuts(GtkWidget *w, void *user) {
     (void)w;
     (void)user;
@@ -336,9 +361,14 @@ static void bind_shortcuts(GtkWidget *w, void *user) {
                                ? gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.shortcut_choice))
                                : NULL;
     app.portal.preferred_trigger = g_strdup(selected ? selected : app.settings.shortcut);
-    if (selected && g_strcmp0(selected, app.settings.shortcut)) {
-        g_free(app.settings.shortcut);
-        app.settings.shortcut = g_strdup(selected);
+    g_free(app.portal.preferred_triggers);
+    app.portal.preferred_triggers = app.shortcut_choice ?
+        selected_recording_shortcuts(selected ? selected : app.settings.shortcut) : g_strdup(app.settings.shortcuts);
+    if ((selected && g_strcmp0(selected, app.settings.shortcut)) ||
+        g_strcmp0(app.portal.preferred_triggers, app.settings.shortcuts)) {
+        if (selected) { g_free(app.settings.shortcut); app.settings.shortcut = g_strdup(selected); }
+        g_free(app.settings.shortcuts);
+        app.settings.shortcuts = g_strdup(app.portal.preferred_triggers);
         settings_save(&app.settings, app.config_dir, NULL);
     }
     set_status("시스템 단축키 창에서 등록을 완료하세요. 완료 전에는 녹음 키가 동작하지 않습니다.");
@@ -382,6 +412,8 @@ static void capture_closed(GtkWidget *dialog, void *user) {
     if (app.settings.shortcuts_enabled && !app.closing) {
         g_free(app.portal.preferred_trigger);
         app.portal.preferred_trigger = g_strdup(app.settings.shortcut);
+        g_free(app.portal.preferred_triggers);
+        app.portal.preferred_triggers = g_strdup(app.settings.shortcuts);
         portal_bind(&app.portal, binding_done, NULL);
     }
 }
@@ -1202,7 +1234,9 @@ static void save_settings(GtkWidget *w, void *user) {
     next.overlay_position = g_strdup(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.position)));
     g_free(next.shortcut);
     next.shortcut = g_strdup(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.shortcut_choice)));
-    gboolean rebind = !app.portal.shortcuts ||
+    g_free(next.shortcuts);
+    next.shortcuts = selected_recording_shortcuts(next.shortcut);
+    gboolean rebind = g_strcmp0(next.shortcuts, app.settings.shortcuts) != 0 || !app.portal.shortcuts ||
                       g_strcmp0(next.shortcut, app.settings.shortcut) != 0;
     next.limit_minutes = atoi(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.limit)));
     next.retention_hours = atoi(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.retention)));
@@ -1267,6 +1301,7 @@ static void discard_settings(GtkWidget *w, void *user) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.login_start), login_start_enabled());
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.position), app.settings.overlay_position);
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.shortcut_choice), app.settings.shortcut);
+    restore_shortcut_checks();
     g_autofree char *limit = g_strdup_printf("%d", app.settings.limit_minutes),
                     *retention = g_strdup_printf("%d", app.settings.retention_hours);
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.limit), limit);
@@ -1589,6 +1624,21 @@ static void activate(GtkApplication *application, void *user) {
     GtkWidget *shortcut_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(shortcut_row), app.shortcut_choice, TRUE, TRUE, 0);
     g_object_unref(app.shortcut_choice);
+    GtkWidget *more = gtk_menu_button_new();
+    gtk_button_set_label(GTK_BUTTON(more), "추가");
+    gtk_widget_set_tooltip_text(more, "여러 녹음 단축키를 동시에 사용합니다");
+    GtkWidget *popover = gtk_popover_new(more);
+    GtkWidget *choices = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(choices), 10);
+    for (guint i = 0; i < SHORTCUT_PRESET_COUNT; i++) {
+        app.shortcut_checks[i] = gtk_check_button_new_with_label(shortcut_presets[i].label);
+        gtk_box_pack_start(GTK_BOX(choices), app.shortcut_checks[i], FALSE, FALSE, 0);
+    }
+    restore_shortcut_checks();
+    gtk_container_add(GTK_CONTAINER(popover), choices);
+    gtk_widget_show_all(choices);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(more), popover);
+    gtk_box_pack_start(GTK_BOX(shortcut_row), more, FALSE, FALSE, 0);
     button(shortcut_row, "키 지정", G_CALLBACK(choose_shortcut));
     g_object_ref_sink(shortcut_row);
     form_row(compact, 0, "녹음 단축키", shortcut_row);

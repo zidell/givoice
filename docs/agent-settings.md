@@ -8,6 +8,17 @@ included in installed apps:
 - Linux .deb: `/usr/share/doc/givoice/readme.txt`
 - Linux local install: `<install prefix>/share/doc/givoice/readme.txt`
 
+All three OSes support `shortcuts`, a TOML string array for simultaneous recording
+triggers. A nonempty array overrides the legacy `shortcut`; missing or empty arrays
+retain the existing single trigger. Examples: macOS
+`shortcuts = ["right_command", "right_option", "f8"]`, Windows
+`shortcuts = ["right_alt", "f8"]`, Linux `shortcuts = ["Alt_R", "F8"]`.
+Settings offers multiple selection without replacing the original trigger.
+The key that begins a held press owns its matching release; another trigger's
+release cannot end it. F8 and F9 are available on all three OSes (lowercase names
+on macOS/Windows). Deskflow must deliver a key event before Givoice can recognize
+it; configuring multiple keys does not repair a missing event in Deskflow itself.
+
 It describes actual per-user settings locations, platform-specific keys, supported
 values, examples, and the quit/edit/relaunch procedure. Repository access is not
 required. Keep `readme.txt` consistent with all three platform settings loaders.

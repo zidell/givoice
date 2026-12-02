@@ -241,7 +241,7 @@ Log in again after the initial helper installation, or load the bootstrap in KWi
 Givoice also requests helper loading at startup. The helper observes Givoice's
 D-Bus recording state, releases its cancellation state when the app exits, and
 keeps a consumed Escape held through key-up without touching the recording shortcut.
-The Enter-capable helper uses a new plugin ID (`givoice-shortcuts-v3`) so KWin
+The multi-trigger helper uses a new plugin ID (`givoice-shortcuts-v4`) so KWin
 does not reuse an older library cached in the current session. Startup unloads
 the earlier helper before loading this one.
 

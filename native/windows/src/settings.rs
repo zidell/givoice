@@ -61,6 +61,7 @@ impl Provider {
 pub struct Settings {
     pub transcription_engine: Engine,
     pub shortcut: String,
+    pub shortcuts: Vec<String>,
     #[serde(
         default = "default_recording_limit",
         deserialize_with = "deserialize_recording_limit"
@@ -95,6 +96,7 @@ impl Default for Settings {
         Self {
             transcription_engine: Engine::Auto,
             shortcut: "right_option".into(),
+            shortcuts: Vec::new(),
             recording_time_limit_minutes: default_recording_limit(),
             log_retention_hours: default_log_retention(),
             auto_send: true,
@@ -123,6 +125,10 @@ pub fn directory() -> PathBuf {
 }
 
 impl Settings {
+    pub fn recording_shortcuts(&self) -> Vec<String> {
+        if self.shortcuts.is_empty() { vec![self.shortcut.clone()] } else { self.shortcuts.clone() }
+    }
+
     pub fn load() -> Self {
         // The portable EXE has no installer to copy the offline guide. Do not
         // overwrite an existing readme or let a read-only directory prevent the
@@ -316,6 +322,7 @@ impl Settings {
         {
             value.overlay_position = crate::overlay::DEFAULT_POSITION.into();
         }
+        if let Some(first) = value.shortcuts.first() { value.shortcut = first.clone(); }
         value.legacy_play_recording_start_sound = None;
         Some(value)
     }
@@ -373,6 +380,18 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_and_multiple_recording_shortcuts_roundtrip() {
+        let legacy = super::Settings::from_config("shortcut = \"right_ctrl\"").unwrap();
+        assert_eq!(legacy.recording_shortcuts(), vec!["right_ctrl"]);
+        let multiple = super::Settings::from_config("shortcut = \"left_alt\"\nshortcuts = [\"right_alt\", \"f8\"]").unwrap();
+        assert_eq!(multiple.recording_shortcuts(), vec!["right_alt", "f8"]);
+        assert_eq!(multiple.shortcut, "right_alt");
+        let restored = super::Settings::from_config(&multiple.config_text().unwrap()).unwrap();
+        assert_eq!(restored.recording_shortcuts(), multiple.recording_shortcuts());
+        assert!(super::Settings::from_config("shortcuts = [42]").is_none());
+    }
+
     use super::{parse_replacement, Settings};
 
     #[test]

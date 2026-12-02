@@ -49,7 +49,7 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
         let flags = event.flags
         // The tap source runs on the main run loop, so the phase behind this
         // decision is the same one the handler below will act on.
-        consumed = app.consumesEscape(type: type, code: code) ||
+        consumed = app.consumesFunctionTrigger(code: code) || app.consumesEscape(type: type, code: code) ||
             app.consumesSubmit(type: type, code: code, flags: flags)
         let repeatedSubmit = type == .keyDown && (code == 36 || code == 76) &&
             event.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -100,6 +100,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     private var recordingLimitMinutes = 30
     private var recordingSecondsShown: Int?
     private var eventTap: CFMachPort?
+    private var triggerState = RecordingTriggerState()
     private var escapeMonitor: Any?
     private var escapeHotKeys: [EventHotKeyRef] = []
     private var escapeHotKeyHandler: EventHandlerRef?
@@ -366,7 +367,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
 
     private var canSubmitTurn: Bool {
         phase == .recording && toggleRecording && overlayPosition.showsWidget &&
-            triggerKeyCode() != 36 && triggerKeyCode() != 76
+            !triggerKeyCodes.contains(36) && !triggerKeyCodes.contains(76)
     }
 
     private func updateSubmitHotKeys() {
@@ -427,14 +428,20 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         DebugLog.shared.record("event tap reenabled")
     }
 
+    private var triggerKeyCodes: Set<CGKeyCode> {
+        Set(settings.recordingShortcuts.compactMap { keyCodes[$0] })
+    }
+    func consumesFunctionTrigger(code: CGKeyCode) -> Bool {
+        (code == 100 || code == 101) && (triggerKeyCodes.contains(code) || triggerState.held == code)
+    }
     func handleKeyEvent(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) {
-        if type == .keyDown && (code == 36 || code == 76) && code != triggerKeyCode() {
+        if type == .keyDown && (code == 36 || code == 76) && !triggerKeyCodes.contains(code) {
             if flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty {
                 submitTurn()
             }
             return
         }
-        if code == triggerKeyCode() || code == 53 || code == 57 || code == 61 {
+        if triggerKeyCodes.contains(code) || code == 53 || code == 57 || code == 61 {
             DebugLog.shared.record("key code=\(code) type=\(type.rawValue) flags=0x\(String(flags.rawValue, radix: 16)) trigger=\(triggerKeyCode()) phase=\(phase) keyDown=\(keyDown)")
         }
         if type == .keyDown && code == 53 {
@@ -442,7 +449,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             if phase != .idle { cancelRecording() }
             return
         }
-        guard code == triggerKeyCode() else { return }
+        guard triggerKeyCodes.contains(code) || triggerState.held == code else { return }
         let pressed: Bool
         if type == .flagsChanged {
             let mask: CGEventFlags
@@ -457,6 +464,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         } else {
             pressed = type == .keyDown
         }
+        // Only the key that began this press owns its release. A second
+        // configured key cannot stop a held recording or leave a stuck state.
+        guard triggerState.accepts(code: code, pressed: pressed) else { return }
         if pressed == keyDown {
             DebugLog.shared.record("trigger duplicate state ignored pressed=\(pressed)")
             return
