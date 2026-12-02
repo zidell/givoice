@@ -452,15 +452,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         guard triggerKeyCodes.contains(code) || triggerState.held == code else { return }
         let pressed: Bool
         if type == .flagsChanged {
-            let mask: CGEventFlags
-            switch code {
-            case 58, 61: mask = .maskAlternate
-            case 59, 62: mask = .maskControl
-            case 55, 54: mask = .maskCommand
-            case 56, 60: mask = .maskShift
-            default: return
-            }
-            pressed = flags.contains(mask)
+            guard let modifierDown = RecordingTriggerState.modifierPressed(code: code, flags: flags.rawValue) else { return }
+            pressed = modifierDown
         } else {
             pressed = type == .keyDown
         }
