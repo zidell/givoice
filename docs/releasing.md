@@ -36,6 +36,21 @@ dispatches the release workflow itself.
 The Windows EXE is not code-signed, so Windows SmartScreen warns on first launch
 (More info → Run anyway); the landing page says so.
 
+## Local macOS rebuilds
+
+For the first signed local build, set `GIVOICE_CODESIGN_IDENTITY` to the existing
+Developer ID Application identity in the login keychain and run
+`bash native/macos/build.sh`. Later builds reuse that installed app's signing
+identity when its valid certificate is available; they fail instead of replacing
+it with an ad-hoc build if the certificate is missing. An explicitly supplied
+identity still takes precedence, including in CI.
+
+Ad-hoc signatures identify a particular binary hash, so rebuilding can leave
+Privacy & Security showing an enabled entry while the new executable is denied.
+After switching from an ad-hoc build to Developer ID signing, reauthorize the
+Givoice entry once and relaunch. Keeping the same signed identity preserves the
+app's designated requirement across subsequent builds.
+
 ## Secrets
 
 Repository secrets (values never go in the repository):

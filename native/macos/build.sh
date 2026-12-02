@@ -6,10 +6,22 @@ mac_root="$project_root/native/macos"
 output_dir="${GIVOICE_BUILD_DIR:-$project_root/dist-native}"
 output="$output_dir/Givoice.app"
 
-if [[ -z "${GIVOICE_CODESIGN_IDENTITY:-}" && -d "$output" ]] &&
-    codesign -dv --verbose=2 "$output" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]+'; then
-    echo '서명된 앱을 서명 없는 빌드로 덮어쓸 수 없습니다. 서명 인증서를 확인해 주세요.' >&2
-    exit 1
+# Keep the established signing identity when rebuilding an installed app.
+# Falling back to linker ad-hoc signing changes its designated requirement on
+# every build and invalidates previously granted macOS privacy permissions.
+if [[ -z "${GIVOICE_CODESIGN_IDENTITY:-}" && -d "$output" ]]; then
+    existing_signature="$(codesign -dv --verbose=2 "$output" 2>&1 || true)"
+    if [[ "$existing_signature" =~ TeamIdentifier=[A-Z0-9]+ ]]; then
+        existing_identity="$(sed -n 's/^Authority=//p' <<< "$existing_signature" | head -n 1)"
+        if [[ -n "$existing_identity" ]] &&
+            security find-identity -v -p codesigning | grep -Fq -- "\"$existing_identity\""; then
+            GIVOICE_CODESIGN_IDENTITY="$existing_identity"
+            printf 'Reusing installed app signing identity: %s\n' "$existing_identity"
+        else
+            echo '서명된 앱의 인증서를 찾을 수 없습니다. GIVOICE_CODESIGN_IDENTITY를 확인해 주세요.' >&2
+            exit 1
+        fi
+    fi
 fi
 
 swift build --package-path "$mac_root" -c release
