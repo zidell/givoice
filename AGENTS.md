@@ -1,5 +1,12 @@
 # Givoice
 
+## Development branch
+
+Work directly on `main` by default. Do not create a feature or fix branch unless
+the user explicitly requests one. Changes are infrequent, and pushing tested
+changes to `main` lets the existing CI and automatic release workflow ship them.
+Commit only the current session's changes; push when the user requests it.
+
 For requests to change an installed app's preferences, read
 [docs/agent-settings.md](docs/agent-settings.md) first. It describes the actual
 per-user files, platform-specific keys, syntax, and how to apply changes.
