@@ -499,6 +499,16 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         preparedRecordingStartSound?.prepareToPlay()
     }
 
+    @discardableResult
+    private func playRecordingStartSound() -> AVAudioPlayer? {
+        let sound = preparedRecordingStartSound
+        preparedRecordingStartSound = nil
+        recordingStartSound = sound
+        sound?.play()
+        DispatchQueue.main.async { [weak self] in self?.prepareRecordingStartSound() }
+        return sound
+    }
+
     private func startRecording(playStartSound: Bool = true) {
         toggleRecording = false
         DebugLog.shared.record("recording start requested")
@@ -556,16 +566,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         session = UUID()
         // Keep file loading and player preparation outside the shortcut path.
         // Each attempt gets its own player so a previous stop cannot cut it off.
-        let sound = playStartSound ? preparedRecordingStartSound : nil
-        if playStartSound { preparedRecordingStartSound = nil }
-        recordingStartSound = sound
-        let chimeEndsAt = sound?.play() == true
-            ? ProcessInfo.processInfo.systemUptime + (sound?.duration ?? 0) : nil
-        defer {
-            if playStartSound {
-                DispatchQueue.main.async { [weak self] in self?.prepareRecordingStartSound() }
-            }
-        }
+        let sound = playStartSound ? playRecordingStartSound() : recordingStartSound
+        let chimeEndsAt = sound?.isPlaying == true
+            ? ProcessInfo.processInfo.systemUptime + max(0, (sound?.duration ?? 0) - (sound?.currentTime ?? 0)) : nil
         let url = DebugLog.shared.newRecordingURL()
         let format: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatLinearPCM), AVSampleRateKey: 16_000,
@@ -648,6 +651,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         recorder?.stop()
         recorder = nil
         restoreSystemAudio()
+        if continueTurn { playRecordingStartSound() }
         DebugLog.shared.record("recording stopped; audio restore attempted; saved=\(url.lastPathComponent)")
         recordingURL = nil
         let job = TranscriptionJob()
@@ -854,7 +858,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             !pasteScheduled && pasteQueue.isEmpty else { return }
         continueTurn = false
         restartAfterPaste = false
-        startRecording()
+        startRecording(playStartSound: false)
         toggleRecording = true
         refreshPhase()
     }

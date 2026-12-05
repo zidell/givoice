@@ -32,7 +32,8 @@ overlapping speech.
   Preserve codec lookahead and final sample padding so word endings survive.
 - Continuous input remains active when the final text is empty, whitespace-only,
   removed by replacement rules, or a recording is too short. It sends no text or
-  Enter and starts the next turn with the normal recording-start sound. Esc and real transcription/input errors
+  Enter and starts the next turn silently. Space is acknowledged with the normal
+  recording-start sound immediately, before transcription; it is not replayed on restart. Esc and real transcription/input errors
   still stop the action. Ordinary stopped recordings do not restart automatically.
 
 ## Measurements and adjustment history

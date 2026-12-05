@@ -154,10 +154,10 @@ The removed bar's space and excess right padding are removed. Edge padding is
 During toggle recording with the widget visible, plain Space
 ends the current turn, transcribes and pastes it, then
 starts the next toggle recording after input finishes. auto_send controls whether
-Enter is sent after pasting: false keeps appending text without sending. The
-first recording and automatic next turns use the same start sound and volume
-setting while retaining mute-during-recording behavior. Hold-to-record, a hidden widget, and
-Enter and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
+Enter is sent after pasting: false keeps appending text without sending. Pressing
+Space immediately plays the same recording-start sound at the configured volume; automatic next turns start silently.
+Output muting waits until the cue ends, even if the next recording starts earlier.
+Hold-to-record, a hidden widget, Enter, and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
 the current action and automatic continuation. Empty or whitespace-only results
 skip input and continue the next turn without
 sending Enter. Transcription/input failures still stop continuation. On Linux this

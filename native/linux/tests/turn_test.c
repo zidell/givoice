@@ -93,6 +93,13 @@ static void drain_paste(void) {
     for (int i = 0; i < 100 && app.paste_steps; i++) paste_tick(NULL);
     g_assert_null(app.paste_steps);
 }
+static void complete_chime(GAsyncReadyCallback callback, gpointer user) {
+    g_assert_nonnull(callback);
+    GTask *chime = g_task_new(NULL, NULL, NULL, NULL);
+    g_task_return_boolean(chime, TRUE);
+    callback(NULL, G_ASYNC_RESULT(chime), user);
+    g_object_unref(chime);
+}
 static void reset(void) {
     cancel_action(NULL, NULL);
     app.toggle_recording = FALSE;
@@ -102,6 +109,8 @@ static void reset(void) {
     start_sounds = mute_requests = last_sound_volume = 0;
     pending_chime = NULL;
     pending_chime_user = NULL;
+    app.chime_pending = FALSE;
+    ++app.chime_generation;
 }
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
@@ -125,6 +134,8 @@ int main(int argc, char **argv) {
 
     start_recording(TRUE);
     g_assert_cmpint(start_sounds, ==, 1); // A user-started session still plays its cue.
+    GAsyncReadyCallback old_chime = pending_chime;
+    gpointer old_chime_user = pending_chime_user;
     reset();
 
     recording(FALSE);
@@ -148,7 +159,18 @@ int main(int argc, char **argv) {
         saw_input_overlay = saw_connecting_overlay = FALSE;
         g_assert_true(app.portal.submit_active);
         shortcut("submit", TRUE, NULL);
-        shortcut("submit", TRUE, NULL); // A repeat cannot create another job.
+        g_assert_cmpint(start_sounds, ==, 1); // Feedback is immediate, before awaiting STT.
+        g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
+        complete_chime(old_chime, old_chime_user); // A stale cue cannot mute this turn.
+        g_assert_true(app.chime_pending);
+        g_assert_cmpint(mute_requests, ==, 0);
+        shortcut("submit", TRUE, NULL); // A repeat cannot create another job or cue.
+        g_assert_cmpint(start_sounds, ==, 1);
+        if (turn % 2 == 0) {
+            complete_chime(pending_chime, pending_chime_user); // Slow STT: cue ends first.
+            g_assert_false(app.chime_pending);
+            g_assert_cmpint(mute_requests, ==, 0); // No recording to mute while awaiting STT.
+        }
         g_assert_cmpuint(g_queue_get_length(&app.jobs), ==, 1);
         g_assert_false(app.portal.submit_active);
         wait_for_result();
@@ -162,13 +184,11 @@ int main(int argc, char **argv) {
         g_assert_cmpint(sent_enters, ==, app.settings.auto_send ? 1 : 0);
         g_assert_cmpint(start_sounds, ==, 1);
         g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
-        g_assert_cmpint(mute_requests, ==, 0); // Keep output audible until the cue ends.
-        g_assert_nonnull(pending_chime);
-        GTask *chime = g_task_new(NULL, NULL, NULL, NULL);
-        g_task_return_boolean(chime, TRUE);
-        pending_chime(NULL, G_ASYNC_RESULT(chime), pending_chime_user);
-        g_object_unref(chime);
-        g_assert_cmpint(mute_requests, ==, 1); // Mute after the same cue completion path.
+        if (turn % 2 != 0) {
+            g_assert_cmpint(mute_requests, ==, 0); // Fast STT: do not mute an unfinished cue.
+            complete_chime(pending_chime, pending_chime_user);
+        }
+        g_assert_cmpint(mute_requests, ==, 1); // The silent restart still mutes after the cue.
         g_assert_cmpint(app.state, ==, CONNECTING); // Restart after input, with or without send.
         g_assert_true(app.toggle_recording);
         g_assert_true(saw_input_overlay);
@@ -267,7 +287,7 @@ int main(int argc, char **argv) {
     reset();
 
     g_print("PASS: toggle/hold/hidden capture, repeated Space, release before paste, "
-            "auto_send on/off, next-turn and initial cues, output mute after cue, "
+            "auto_send on/off, immediate Space cue once, silent next turn, stale cue ignored, mute after cue, "
             "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);

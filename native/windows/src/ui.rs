@@ -259,6 +259,8 @@ fn language_options(selected: &str) -> Vec<(String, String)> {
 
 struct App {
     chime: crate::chime::Chime,
+    chime_generation: u64,
+    chime_pending: bool,
     tray: NOTIFYICONDATAW,
     icons: TrayIcons,
     hook: HHOOK,
@@ -459,6 +461,8 @@ pub fn run() -> Result<(), String> {
             overlay,
             overlay_expires: None,
             chime: crate::chime::Chime::new(settings.recording_start_sound_volume),
+            chime_generation: 0,
+            chime_pending: false,
             settings,
             model_cache: HashMap::new(),
             dialog: ptr::null_mut(),
@@ -738,9 +742,11 @@ unsafe extern "system" fn root_proc(
             0
         }
         CHIME_FINISHED_MESSAGE => {
-            if wparam as u64 == app(hwnd).generation
-                && app(hwnd).recording.is_some()
+            if wparam as u64 != app(hwnd).chime_generation { return 0; }
+            app(hwnd).chime_pending = false;
+            if app(hwnd).recording.is_some()
                 && app(hwnd).settings.mute_during_recording
+                && app(hwnd).mute_before.is_none()
             {
                 app(hwnd).mute_before = mute::mute();
                 crate::debug_log::log(|| {
@@ -1296,11 +1302,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     // should delay the cue, and playback must not block microphone capture.
     app(hwnd).generation += 1;
     let volume = if play_start_sound { app(hwnd).settings.recording_start_sound_volume } else { 0 };
-    if volume > 0 {
-        app(hwnd)
-            .chime
-            .play(volume, hwnd, CHIME_FINISHED_MESSAGE, app(hwnd).generation);
-    }
+    if volume > 0 { play_recording_start_sound(hwnd); }
     match Recording::start() {
         Ok(recording) => {
             app(hwnd).recording = Some(recording);
@@ -1314,7 +1316,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
             app(hwnd).recording_seconds_shown = None;
             active_overlay(hwnd, overlay::State::Recording);
             update_recording_elapsed(hwnd);
-            if volume == 0 && app(hwnd).settings.mute_during_recording {
+            if !app(hwnd).chime_pending && app(hwnd).settings.mute_during_recording {
                 app(hwnd).mute_before = mute::mute();
                 crate::debug_log::log(|| {
                     format!("recording mute result={:?}", app(hwnd).mute_before)
@@ -1357,6 +1359,14 @@ pub(crate) fn recording_start_sound(volume: u16) -> Vec<u8> {
     sound
 }
 
+unsafe fn play_recording_start_sound(hwnd: HWND) {
+    let volume = app(hwnd).settings.recording_start_sound_volume;
+    if volume == 0 { return; }
+    app(hwnd).chime_generation += 1;
+    app(hwnd).chime_pending = true;
+    app(hwnd).chime.play(volume, hwnd, CHIME_FINISHED_MESSAGE, app(hwnd).chime_generation);
+}
+
 unsafe fn play_recording_limit_sound(hwnd: HWND) {
     let playing = app(hwnd).limit_sound_playing.clone();
     playing.store(true, Ordering::SeqCst);
@@ -1381,8 +1391,9 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     app(hwnd).recording_started_at = None;
     app(hwnd).recording_deadline = None;
     app(hwnd).recording_seconds_shown = None;
-    let stopped = recording.stop();
     mute::restore(app(hwnd).mute_before.take());
+    if app(hwnd).continue_turn { play_recording_start_sound(hwnd); }
+    let stopped = recording.stop();
     if limit_reached {
         play_recording_limit_sound(hwnd);
     }
@@ -1662,7 +1673,7 @@ unsafe fn maybe_start_next_turn(hwnd: HWND) -> bool {
     }
     app(hwnd).continue_turn = false;
     app(hwnd).restart_after_paste = false;
-    start(hwnd);
+    start_with_sound(hwnd, false);
     app(hwnd).toggle_recording = true;
     refresh_escape_capture(hwnd);
     true

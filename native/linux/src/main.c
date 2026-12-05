@@ -53,6 +53,8 @@ typedef struct {
     gboolean trigger_down;
     gboolean toggle_recording, continue_turn, restart_after_paste;
     guint turn_generation;
+    guint chime_generation;
+    gboolean chime_pending;
     // 지금 누르고 있는 단축키가 녹음을 시작했다면 그 시각. 오래 누른 뒤 떼면 녹음을 끝낸다.
     gint64 press_started_recording_at;
     GCancellable *cancel, *models_cancel;
@@ -535,7 +537,7 @@ static gboolean maybe_start_next_turn(void) {
         !g_queue_is_empty(&app.jobs) || app.state == RECORDING || app.state == CONNECTING)
         return FALSE;
     app.continue_turn = app.restart_after_paste = FALSE;
-    start_recording(TRUE);
+    start_recording_with_sound(TRUE, FALSE);
     app.toggle_recording = TRUE;
     update_submit_capture();
     if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);
@@ -753,9 +755,16 @@ static void transcribed(GObject *obj, GAsyncResult *result, void *user) {
 static void chime_done(GObject *obj, GAsyncResult *result, void *user) {
     (void)obj;
     g_task_propagate_boolean(G_TASK(result), NULL);
-    if ((gint64)(gintptr)user == app.started &&
-        (app.state == RECORDING || app.state == CONNECTING) && app.settings.mute_during_recording)
+    if (GPOINTER_TO_UINT(user) != app.chime_generation) return;
+    app.chime_pending = FALSE;
+    if ((app.state == RECORDING || app.state == CONNECTING) && app.settings.mute_during_recording)
         output_mute(&app.output);
+}
+static void play_recording_start_sound(void) {
+    if (app.settings.sound_volume <= 0) return;
+    app.chime_pending = TRUE;
+    sound_play(FALSE, app.settings.sound_volume, chime_done,
+               GUINT_TO_POINTER(++app.chime_generation));
 }
 static void audio_clear(void) {
     if (app.stream) {
@@ -917,8 +926,8 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     app.started = g_get_monotonic_time();
     debug_log("recording started");
     if (play_start_sound && app.settings.sound_volume > 0)
-        sound_play(FALSE, app.settings.sound_volume, chime_done, (gpointer)(gintptr)app.started);
-    else if (app.settings.mute_during_recording)
+        play_recording_start_sound();
+    else if (!app.chime_pending && app.settings.mute_during_recording)
         output_mute(&app.output);
     app.from_shortcut = from_shortcut;
     set_state(CONNECTING);
@@ -942,6 +951,9 @@ static void stop_recording(gboolean cancel) {
     app.press_started_recording_at = 0;
     audio_clear();
     output_restore(&app.output);
+    // Acknowledge Space before file finalization or transcription. Automatic
+    // next turns stay silent and wait for this cue before muting output again.
+    if (!cancel && app.continue_turn) play_recording_start_sound();
     app.input_level = 0;
     memset(app.bands, 0, sizeof(app.bands));
     debug_log(cancel ? "recording cancelled" : "recording stopped");
