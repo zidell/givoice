@@ -449,12 +449,12 @@ gboolean portal_init(Portal *p, ShortcutEvent event, void *user, GError **error)
     const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
     if (desktop && strstr(desktop, "KDE")) {
         // Retire the earlier Escape-only / Right-Alt-only effects on upgrades.
-        const char *legacy[] = {"givoice-escape", "givoice-input", "givoice-shortcuts", "givoice-shortcuts-v3"};
+        const char *legacy[] = {"givoice-escape", "givoice-input", "givoice-shortcuts", "givoice-shortcuts-v3", "givoice-shortcuts-v4"};
         for (guint i = 0; i < G_N_ELEMENTS(legacy); i++)
             g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
                 "unloadEffect", g_variant_new("(s)", legacy[i]), NULL, 0, 3000, NULL, NULL, NULL);
         g_dbus_connection_call(p->bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects",
-            "loadEffect", g_variant_new("(s)", "givoice-shortcuts-v4"), NULL, 0, 3000,
+            "loadEffect", g_variant_new("(s)", "givoice-shortcuts-v5"), NULL, 0, 3000,
             NULL, NULL, NULL);
     }
     // New portals require an application identity for unsandboxed native applications.

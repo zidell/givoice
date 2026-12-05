@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
         g_assert_true(app.restart_after_paste);
         app.portal.submit_down = TRUE;
         paste_tick(NULL);
-        g_assert_cmpint(sent_texts, ==, 0); // Wait until physical Enter is released.
+        g_assert_cmpint(sent_texts, ==, 0); // Wait until physical Space is released.
         app.portal.submit_down = FALSE;
         drain_paste();
         g_assert_cmpint(sent_texts, ==, 1);
@@ -247,7 +247,7 @@ int main(int argc, char **argv) {
     g_assert_cmpint(app.state, ==, IDLE);
     reset();
 
-    g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "
+    g_print("PASS: toggle/hold/hidden capture, repeated Space, release before paste, "
             "auto_send on/off, silent next turns, initial cue, output mute, "
             "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);

@@ -7,8 +7,8 @@ static Portal p;
 static int record_presses, record_releases;
 static int alt_presses, alt_releases;
 static int stage, cancels, presses, releases, result=1;
-static int submits, enter_presses, enter_releases;
-static int bypass_enters;
+static int submits, space_presses, space_releases;
+static int bypass_spaces, enter_presses, enter_releases;
 static GtkWidget *window;
 static void event(const char *id, gboolean down, void *user) {
     (void)user;
@@ -28,6 +28,9 @@ static gboolean received(GtkWidget *w, GdkEventKey *e, void *user) {
     (void)w;(void)user;
     if (e->keyval==GDK_KEY_Escape) {
         if(e->type==GDK_KEY_PRESS) presses++; else releases++;
+    }
+    if (e->keyval==GDK_KEY_space) {
+        if(e->type==GDK_KEY_PRESS) space_presses++; else space_releases++;
     }
     if (e->keyval==GDK_KEY_Return || e->keyval==GDK_KEY_KP_Enter) {
         if(e->type==GDK_KEY_PRESS) enter_presses++; else enter_releases++;
@@ -52,7 +55,7 @@ static gboolean key(guint symbol,gboolean down) {
     g_variant_unref(reply);return TRUE;
 #endif
 }
-#define CHECK(x) do {if(!(x)){g_printerr("FAIL stage=%d cancels=%d escape=%d/%d submits=%d enter=%d/%d: %s\n",stage,cancels,presses,releases,submits,enter_presses,enter_releases,#x);gtk_main_quit();return G_SOURCE_REMOVE;}}while(0)
+#define CHECK(x) do {if(!(x)){g_printerr("FAIL stage=%d cancels=%d escape=%d/%d submits=%d space=%d/%d: %s\n",stage,cancels,presses,releases,submits,space_presses,space_releases,#x);gtk_main_quit();return G_SOURCE_REMOVE;}}while(0)
 static gboolean tick(void *user) {
     (void)user;
     switch(stage) {
@@ -81,21 +84,25 @@ static gboolean tick(void *user) {
     case 13: stage=18;break;
 #endif
     case 19: portal_capture_submit(&p,TRUE);break;
-    case 20: CHECK(key(GDK_KEY_Return,TRUE));break;
-    case 21: CHECK(submits==1 && p.submit_down);CHECK(enter_presses==0);CHECK(key(GDK_KEY_Return,TRUE));break;
-    case 22: CHECK(submits==1);CHECK(key(GDK_KEY_Return,FALSE));break;
-    case 23: CHECK(!p.submit_down);CHECK(enter_presses==0 && enter_releases==0);break;
-    case 24: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
-    case 25: CHECK(enter_presses==1 && enter_releases==1);portal_capture_submit(&p,TRUE);break;
-    case 26: CHECK(key(GDK_KEY_Shift_L,TRUE));CHECK(key(GDK_KEY_Return,TRUE));break;
-    case 27: CHECK(submits==1 && enter_presses>=2);CHECK(key(GDK_KEY_Return,FALSE));CHECK(key(GDK_KEY_Shift_L,FALSE));break;
-    case 28: CHECK(enter_presses==enter_releases);bypass_enters=enter_presses;break;
-    case 29: CHECK(key(GDK_KEY_KP_Enter,TRUE));break;
-    case 30: CHECK(submits==2 && p.submit_down);CHECK(key(GDK_KEY_KP_Enter,FALSE));break;
-    case 31: CHECK(!p.submit_down);CHECK(enter_presses==bypass_enters && enter_releases==bypass_enters);break;
-    case 32: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
-    case 33: CHECK(enter_presses==bypass_enters+1 && enter_releases==bypass_enters+1);break;
-    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Enter/KP_Enter submit, repeats/releases swallowed, Shift+Enter/idle/send Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
+    case 20: CHECK(key(GDK_KEY_space,TRUE));break;
+    case 21: CHECK(submits==1 && p.submit_down);CHECK(space_presses==0);CHECK(key(GDK_KEY_space,TRUE));break;
+    case 22: CHECK(submits==1);CHECK(key(GDK_KEY_space,FALSE));break;
+    case 23: CHECK(!p.submit_down);CHECK(space_presses==0 && space_releases==0);break;
+    case 24: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 25: CHECK(space_presses==1 && space_releases==1);portal_capture_submit(&p,TRUE);break;
+    case 26: CHECK(key(GDK_KEY_Shift_L,TRUE));CHECK(key(GDK_KEY_space,TRUE));break;
+    case 27: CHECK(submits==1 && space_presses>=2);CHECK(key(GDK_KEY_space,FALSE));CHECK(key(GDK_KEY_Shift_L,FALSE));break;
+    case 28: CHECK(space_presses==space_releases);bypass_spaces=space_presses;break;
+    case 29: CHECK(key(GDK_KEY_space,TRUE));break;
+    case 30: CHECK(submits==2 && p.submit_down);CHECK(key(GDK_KEY_space,FALSE));break;
+    case 31: CHECK(!p.submit_down);CHECK(space_presses==bypass_spaces && space_releases==bypass_spaces);break;
+    case 32: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 33: CHECK(space_presses==bypass_spaces+1 && space_releases==bypass_spaces+1);break;
+    case 34: portal_capture_submit(&p,TRUE);break;
+    case 35: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
+    case 36: CHECK(key(GDK_KEY_KP_Enter,TRUE));CHECK(key(GDK_KEY_KP_Enter,FALSE));break;
+    case 37: CHECK(submits==2 && enter_presses==2 && enter_releases==2);portal_capture_submit(&p,FALSE);break;
+    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Space submit, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
     }
     stage++;return G_SOURCE_CONTINUE;
 }

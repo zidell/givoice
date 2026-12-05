@@ -51,7 +51,7 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
         // decision is the same one the handler below will act on.
         consumed = app.consumesFunctionTrigger(code: code) || app.consumesEscape(type: type, code: code) ||
             app.consumesSubmit(type: type, code: code, flags: flags)
-        let repeatedSubmit = type == .keyDown && (code == 36 || code == 76) &&
+        let repeatedSubmit = type == .keyDown && code == 49 &&
             event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if !repeatedSubmit {
             DispatchQueue.main.async { app.handleKeyEvent(type: type, code: code, flags: flags) }
@@ -367,7 +367,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
 
     private var canSubmitTurn: Bool {
         phase == .recording && toggleRecording && overlayPosition.showsWidget &&
-            !triggerKeyCodes.contains(36) && !triggerKeyCodes.contains(76)
+            !triggerKeyCodes.contains(49)
     }
 
     private func updateSubmitHotKeys() {
@@ -375,7 +375,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             submitHotKeys.forEach { _ = UnregisterEventHotKey($0) }
             submitHotKeys = []
         } else if submitHotKeys.isEmpty, escapeHotKeyHandler != nil {
-            for (index, code) in [kVK_Return, kVK_ANSI_KeypadEnter].enumerated() {
+            for (index, code) in [kVK_Space].enumerated() {
                 var hotKey: EventHotKeyRef?
                 let identifier = EventHotKeyID(signature: OSType(0x4B534553), id: UInt32(100 + index))
                 if RegisterEventHotKey(UInt32(code), 0, identifier,
@@ -387,7 +387,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     func consumesSubmit(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) -> Bool {
-        guard code == 36 || code == 76 else { return false }
+        guard code == 49 else { return false }
         if type == .keyUp, submitKeysDown.remove(code) != nil { return true }
         guard type == .keyDown else { return false }
         if submitKeysDown.contains(code) { return true }
@@ -435,7 +435,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         (code == 100 || code == 101) && (triggerKeyCodes.contains(code) || triggerState.held == code)
     }
     func handleKeyEvent(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) {
-        if type == .keyDown && (code == 36 || code == 76) && !triggerKeyCodes.contains(code) {
+        if type == .keyDown && code == 49 && !triggerKeyCodes.contains(code) {
             if flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty {
                 submitTurn()
             }
@@ -866,8 +866,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             return
         }
         // 녹음 단축키를 누르고 있는 동안 키를 보내면 그 수식키가 섞여 들어간다.
-        guard !keyDown && !CGEventSource.keyState(.combinedSessionState, key: 36) &&
-            !CGEventSource.keyState(.combinedSessionState, key: 76) else {
+        guard !keyDown && !CGEventSource.keyState(.combinedSessionState, key: 49) else {
             schedulePaste(after: 0.05)
             return
         }
@@ -908,8 +907,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         down.setIntegerValueField(.eventSourceUserData, value: pasteEventMarker)
         up.setIntegerValueField(.eventSourceUserData, value: pasteEventMarker)
         // A previous transcription can finish during a newer toggle recording.
-        // Its generated Enter must reach the target app through both input paths.
-        if code == 36 || code == 76 {
+        // Its generated Space must reach the target app through both input paths.
+        if code == 49 {
             submitHotKeysSuspended = true
             updateSubmitHotKeys()
             DispatchQueue.main.asyncAfter(deadline: .now() + hold + 0.02) { [weak self] in

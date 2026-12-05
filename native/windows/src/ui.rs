@@ -603,14 +603,14 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
         let recording_key = recording_key_enabled(physical) || HELD_TRIGGER.load(Ordering::Relaxed) as u32 == physical;
         let root = ROOT.load(Ordering::Relaxed) as HWND;
-        if physical == VK_RETURN as u32 && !root.is_null() {
+        if physical == VK_SPACE as u32 && !root.is_null() {
             let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
             let modified = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .iter().any(|key| GetAsyncKeyState(*key as i32) < 0);
             if held || (down && !modified && SUBMIT_CAPTURE.load(Ordering::Relaxed)) {
                 SUBMIT_DOWN_CAPTURED.store(down, Ordering::Relaxed);
                 if !down || !held {
-                    PostMessageW(root, KEY_MESSAGE, VK_RETURN as usize, down as isize);
+                    PostMessageW(root, KEY_MESSAGE, VK_SPACE as usize, down as isize);
                 }
                 return 1;
             }
@@ -1222,7 +1222,7 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
         }
         return;
     }
-    if key == VK_RETURN as u32 {
+    if key == VK_SPACE as u32 {
         if down && app(hwnd).recording.is_some() && app(hwnd).toggle_recording {
             app(hwnd).continue_turn = true;
             stop(hwnd, false);

@@ -93,7 +93,7 @@ public:
             return true;
         }
         const bool submit = m_submitActive &&
-            (event->key == Qt::Key_Return || event->key == Qt::Key_Enter) &&
+            event->key == Qt::Key_Space &&
             !(event->modifiersRelevantForGlobalShortcuts &
               (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier));
         if (effects->isScreenLocked() || (!submit && (!m_active || event->key != Qt::Key_Escape)) ||
