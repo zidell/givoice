@@ -13,7 +13,9 @@
 #undef main
 
 static int sent_enters, sent_texts;
-static int start_sounds, mute_requests;
+static int start_sounds, mute_requests, last_sound_volume;
+static GAsyncReadyCallback pending_chime;
+static gpointer pending_chime_user;
 static gboolean watch_continuous_overlay;
 static gboolean saw_input_overlay, saw_connecting_overlay;
 void fixture_overlay_update(Overlay *overlay, const char *position, const char *text,
@@ -27,8 +29,12 @@ void fixture_overlay_update(Overlay *overlay, const char *position, const char *
 }
 static gboolean fail_transcription, empty_transcription, whitespace_transcription;
 void fixture_sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
-    (void)volume; (void)done; (void)user;
-    if (!limit) start_sounds++;
+    if (!limit) {
+        start_sounds++;
+        last_sound_volume = volume;
+        pending_chime = done;
+        pending_chime_user = user;
+    }
 }
 void fixture_output_mute(Output *output) {
     (void)output;
@@ -93,7 +99,9 @@ static void reset(void) {
     app.portal.submit_down = FALSE;
     fail_transcription = empty_transcription = whitespace_transcription = FALSE;
     sent_enters = sent_texts = 0;
-    start_sounds = mute_requests = 0;
+    start_sounds = mute_requests = last_sound_volume = 0;
+    pending_chime = NULL;
+    pending_chime_user = NULL;
 }
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
@@ -152,8 +160,15 @@ int main(int argc, char **argv) {
         drain_paste();
         g_assert_cmpint(sent_texts, ==, 1);
         g_assert_cmpint(sent_enters, ==, app.settings.auto_send ? 1 : 0);
-        g_assert_cmpint(start_sounds, ==, 0); // Automatic turns stay silent at 100% volume.
-        g_assert_cmpint(mute_requests, ==, 1); // Skipping the cue must not skip output mute.
+        g_assert_cmpint(start_sounds, ==, 1);
+        g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
+        g_assert_cmpint(mute_requests, ==, 0); // Keep output audible until the cue ends.
+        g_assert_nonnull(pending_chime);
+        GTask *chime = g_task_new(NULL, NULL, NULL, NULL);
+        g_task_return_boolean(chime, TRUE);
+        pending_chime(NULL, G_ASYNC_RESULT(chime), pending_chime_user);
+        g_object_unref(chime);
+        g_assert_cmpint(mute_requests, ==, 1); // Mute after the same cue completion path.
         g_assert_cmpint(app.state, ==, CONNECTING); // Restart after input, with or without send.
         g_assert_true(app.toggle_recording);
         g_assert_true(saw_input_overlay);
@@ -228,17 +243,21 @@ int main(int argc, char **argv) {
         g_assert_null(app.paste_steps);
         g_assert_cmpint(sent_texts, ==, 0);
         g_assert_cmpint(sent_enters, ==, 0);
-        g_assert_cmpint(start_sounds, ==, 0);
+        g_assert_cmpint(start_sounds, ==, 1);
         reset();
     }
     g_free(app.settings.replacements);
     app.settings.replacements = g_strdup("");
     recording(TRUE);
     app.bytes = 0;
+    app.settings.sound_volume = 0;
     shortcut("submit", TRUE, NULL);
     g_assert_cmpint(app.state, ==, CONNECTING);
     g_assert_true(g_queue_is_empty(&app.jobs));
     g_assert_cmpint(sent_enters, ==, 0);
+    g_assert_cmpint(start_sounds, ==, 0);
+    g_assert_cmpint(mute_requests, ==, 1);
+    app.settings.sound_volume = 100;
     reset();
     empty_transcription = TRUE;
     recording(TRUE);
@@ -248,7 +267,7 @@ int main(int argc, char **argv) {
     reset();
 
     g_print("PASS: toggle/hold/hidden capture, repeated Space, release before paste, "
-            "auto_send on/off, silent next turns, initial cue, output mute, "
+            "auto_send on/off, next-turn and initial cues, output mute after cue, "
             "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);

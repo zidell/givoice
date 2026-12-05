@@ -854,7 +854,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
             !pasteScheduled && pasteQueue.isEmpty else { return }
         continueTurn = false
         restartAfterPaste = false
-        startRecording(playStartSound: false)
+        startRecording()
         toggleRecording = true
         refreshPhase()
     }

@@ -155,8 +155,8 @@ During toggle recording with the widget visible, plain Space
 ends the current turn, transcribes and pastes it, then
 starts the next toggle recording after input finishes. auto_send controls whether
 Enter is sent after pasting: false keeps appending text without sending. The
-first recording follows the start-sound volume setting; automatic next turns
-start silently while retaining mute-during-recording behavior. Hold-to-record, a hidden widget, and
+first recording and automatic next turns use the same start sound and volume
+setting while retaining mute-during-recording behavior. Hold-to-record, a hidden widget, and
 Enter and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
 the current action and automatic continuation. Empty or whitespace-only results
 skip input and continue the next turn without

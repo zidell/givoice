@@ -535,7 +535,7 @@ static gboolean maybe_start_next_turn(void) {
         !g_queue_is_empty(&app.jobs) || app.state == RECORDING || app.state == CONNECTING)
         return FALSE;
     app.continue_turn = app.restart_after_paste = FALSE;
-    start_recording_with_sound(TRUE, FALSE);
+    start_recording(TRUE);
     app.toggle_recording = TRUE;
     update_submit_capture();
     if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);

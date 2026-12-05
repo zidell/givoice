@@ -1662,7 +1662,7 @@ unsafe fn maybe_start_next_turn(hwnd: HWND) -> bool {
     }
     app(hwnd).continue_turn = false;
     app(hwnd).restart_after_paste = false;
-    start_with_sound(hwnd, false);
+    start(hwnd);
     app(hwnd).toggle_recording = true;
     refresh_escape_capture(hwnd);
     true

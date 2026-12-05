@@ -106,8 +106,8 @@ Previously granted keyboard access is restored from the desktop-specific token.
 During toggle recording with a visible widget, plain Space
 finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
-`auto_send=false` keeps appending without sending. Automatic next turns skip the
-start sound while preserving output muting; the initial recording keeps its cue. Enter, modified Space, and hold-to-record are unaffected. Escape cancels
+`auto_send=false` keeps appending without sending. Automatic next turns use the same
+start sound and volume setting as the initial recording, preserving output muting. Enter, modified Space, and hold-to-record are unaffected. Escape cancels
 continuation. Empty/whitespace-only results skip input and start the next turn;
 actual transcription/input errors stop continuation. The existing
 GNOME Shell/KWin input integration captures Space before it reaches the target
