@@ -24,6 +24,18 @@ int gv_prepare_upload(const uint8_t *input, size_t input_size,
 int gv_encode_webm(const uint8_t *input, size_t input_size,
                    uint8_t **output, size_t *output_size);
 
+/* Streamed upload preparation: push 16 kHz mono PCM16LE while recording; each
+ * 20 ms frame is analyzed and Opus-encoded immediately. Finishing applies the
+ * same trim decisions as gv_trim_wav() and assembles WebM from kept packets.
+ * Finish returns 3 (WebM), 2 (no speech) or -1: then use gv_prepare_upload()
+ * on the recorded WAV. Push may be called from one thread at a time. */
+typedef struct GvUploadStream GvUploadStream;
+GvUploadStream *gv_stream_new(void);
+int gv_stream_push(GvUploadStream *stream, const uint8_t *pcm16le, size_t bytes);
+size_t gv_stream_samples(const GvUploadStream *stream);
+int gv_stream_finish(GvUploadStream *stream, uint8_t **output, size_t *output_size);
+void gv_stream_free(GvUploadStream *stream);
+
 #ifdef __cplusplus
 }
 #endif

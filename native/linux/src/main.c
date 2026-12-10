@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "spectrum.h"
 #include "core.h"
+#include "../../shared/audio/include/givoice_audio.h"
 #include "portal.h"
 #include "input.h"
 #include "shortcut_presets.h"
@@ -45,6 +46,7 @@ typedef struct {
     State state;
     char *config_dir, *logs_dir, *wav;
     FILE *file;
+    GvUploadStream *upload; // Encodes while recording; NULL falls back to the WAV.
     guint32 bytes;
     gint64 started;
     guint timer;
@@ -510,6 +512,7 @@ static gboolean send_key(int symbol, gboolean pressed) {
 typedef struct {
     Settings settings;
     char *path, *text;
+    GvUploadStream *upload;
     GError *error;
     GCancellable *cancel;
     gboolean paste, ready, submit;
@@ -522,6 +525,7 @@ static void job_free(void *data) {
         return;
     settings_clear(&j->settings);
     g_free(j->path);
+    gv_stream_free(j->upload);
     g_free(j->text);
     g_clear_error(&j->error);
     g_clear_object(&j->cancel);
@@ -736,7 +740,7 @@ static void transcribe_worker(GTask *task, void *source, void *data, GCancellabl
     (void)source;
     Job *j = data;
     GError *error = NULL;
-    char *text = transcribe(j->path, &j->settings, cancel, &error);
+    char *text = transcribe_upload(j->path, j->upload, &j->settings, cancel, &error);
     if (text)
         g_task_return_pointer(task, text, g_free);
     else
@@ -818,6 +822,10 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
         ok = fwrite(data, 1, size, app.file) == size;
         if (ok)
             app.bytes += size;
+        if (ok && app.upload && gv_stream_push(app.upload, data, size) < 0) {
+            debug_log("upload stream failed; WAV preparation will be used");
+            g_clear_pointer(&app.upload, gv_stream_free);
+        }
         double sum = 0;
         const unsigned char *pcm = data;
         for (size_t i = 0; i + 1 < size; i += 2) {
@@ -923,6 +931,8 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         return;
     }
     app.bytes = 0;
+    gv_stream_free(app.upload);
+    app.upload = gv_stream_new();
     app.started = g_get_monotonic_time();
     debug_log("recording started");
     if (play_start_sound && app.settings.sound_volume > 0)
@@ -967,6 +977,10 @@ static void stop_recording(gboolean cancel) {
             ok = FALSE;
         app.file = NULL;
     }
+    // Only a completed, non-cancelled recording hands its stream to a job.
+    GvUploadStream *upload = g_steal_pointer(&app.upload);
+    if (!ok || cancel || app.bytes < 9600)
+        g_clear_pointer(&upload, gv_stream_free);
     set_state(IDLE);
     if (!ok) {
         app.continue_turn = FALSE;
@@ -987,6 +1001,7 @@ static void stop_recording(gboolean cancel) {
     Job *j = g_new0(Job, 1);
     settings_copy(&j->settings, &app.settings);
     j->path = g_strdup(app.wav);
+    j->upload = upload;
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;
@@ -1860,6 +1875,7 @@ int main(int argc, char **argv) {
     settings_clear(&app.settings);
     g_free(app.config_dir);
     g_free(app.logs_dir);
+    g_clear_pointer(&app.upload, gv_stream_free);
     g_free(app.wav);
     g_free(app.last_result);
     g_free(app.update_version);

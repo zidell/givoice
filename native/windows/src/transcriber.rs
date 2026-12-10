@@ -240,28 +240,73 @@ impl Drop for TemporaryChunk {
 }
 
 extern "C" {
+    fn gv_stream_new() -> *mut c_void;
+    fn gv_stream_push(stream: *mut c_void, pcm: *const u8, bytes: usize) -> i32;
+    fn gv_stream_samples(stream: *const c_void) -> usize;
+    fn gv_stream_finish(stream: *mut c_void, output: *mut *mut u8, output_size: *mut usize) -> i32;
+    fn gv_stream_free(stream: *mut c_void);
     fn gv_trim_wav(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_prepare_upload(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_audio_free(memory: *mut c_void);
 }
 
+/// Shared C upload stream fed by the recorder's writer thread: each 20 ms
+/// frame is analyzed and Opus-encoded while recording, so stopping only
+/// assembles the upload. Used by one thread at a time.
+pub struct UploadStream(*mut c_void);
+unsafe impl Send for UploadStream {}
+
+impl UploadStream {
+    pub fn new() -> Option<Self> {
+        let stream = unsafe { gv_stream_new() };
+        (!stream.is_null()).then_some(Self(stream))
+    }
+    pub fn push(&mut self, samples: &[i16]) -> bool {
+        let bytes: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        unsafe { gv_stream_push(self.0, bytes.as_ptr(), bytes.len()) == 0 }
+    }
+    pub(crate) fn samples(&self) -> usize { unsafe { gv_stream_samples(self.0) } }
+}
+
+impl Drop for UploadStream {
+    fn drop(&mut self) { unsafe { gv_stream_free(self.0) } }
+}
+
 enum PreparedAudio { Original, Trimmed(TemporaryChunk), NoSpeech }
 
-fn prepare_audio(path: &Path, compress: bool) -> PreparedAudio {
+fn prepare_audio(path: &Path, compress: bool, upload: Option<UploadStream>) -> PreparedAudio {
     let started = Instant::now();
-    let Ok(original) = std::fs::read(path) else { return PreparedAudio::Original; };
     let mut output = ptr::null_mut();
     let mut size = 0;
-    let status = unsafe {
-        if compress { gv_prepare_upload(original.as_ptr(), original.len(), &mut output, &mut size) }
-        else { gv_trim_wav(original.as_ptr(), original.len(), &mut output, &mut size) }
-    };
+    let mut status = -1;
+    let mut original_len = 0;
+    let mut streamed = false;
+    // Use the stream only if it saw every sample of the saved WAV.
+    if let (true, Some(upload)) = (compress, upload.as_ref()) {
+        if let Ok(reader) = hound::WavReader::open(path) {
+            if reader.len() as usize == upload.samples() {
+                original_len = std::fs::metadata(path).map(|meta| meta.len() as usize).unwrap_or(0);
+                status = unsafe { gv_stream_finish(upload.0, &mut output, &mut size) };
+                streamed = status == 2 || status == 3;
+            }
+        }
+    }
+    drop(upload);
+    if !streamed {
+        let Ok(original) = std::fs::read(path) else { return PreparedAudio::Original; };
+        original_len = original.len();
+        status = unsafe {
+            if compress { gv_prepare_upload(original.as_ptr(), original.len(), &mut output, &mut size) }
+            else { gv_trim_wav(original.as_ptr(), original.len(), &mut output, &mut size) }
+        };
+    }
     if status == 2 {
-        log_audio_preparation("no_speech", original.len(), 0, started);
+        log_audio_preparation("no_speech", original_len, 0, started, streamed);
         return PreparedAudio::NoSpeech;
     }
     if status != 1 && status != 3 {
-        log_audio_preparation(if status == 0 { "unchanged" } else { "fallback" }, original.len(), original.len(), started);
+        unsafe { gv_audio_free(output.cast()); }
+        log_audio_preparation(if status == 0 { "unchanged" } else { "fallback" }, original_len, original_len, started, streamed);
         return PreparedAudio::Original;
     }
     let prepared = (|| -> std::io::Result<TemporaryChunk> {
@@ -276,24 +321,25 @@ fn prepare_audio(path: &Path, compress: bool) -> PreparedAudio {
         Ok(temporary)
     })();
     unsafe { gv_audio_free(output.cast()); }
-    log_audio_preparation(if prepared.is_ok() { if status == 3 { "compressed" } else { "trimmed" } } else { "fallback" }, original.len(),
-        if prepared.is_ok() { size } else { original.len() }, started);
+    log_audio_preparation(if prepared.is_ok() { if status == 3 { "compressed" } else { "trimmed" } } else { "fallback" }, original_len,
+        if prepared.is_ok() { size } else { original_len }, started, streamed);
     prepared.map_or(PreparedAudio::Original, PreparedAudio::Trimmed)
 }
 
-fn log_audio_preparation(outcome: &str, original: usize, upload: usize, started: Instant) {
+fn log_audio_preparation(outcome: &str, original: usize, upload: usize, started: Instant, streamed: bool) {
     crate::debug_log::log(|| format!(
-        "audio_prepare outcome={outcome} original_bytes={original} upload_bytes={upload} saved_bytes={} processing_ms={:.3}",
-        original.saturating_sub(upload), started.elapsed().as_secs_f64() * 1000.0));
+        "audio_prepare outcome={outcome} original_bytes={original} upload_bytes={upload} saved_bytes={} processing_ms={:.3} streamed={}",
+        original.saturating_sub(upload), started.elapsed().as_secs_f64() * 1000.0, u8::from(streamed)));
 }
 
 pub fn transcribe(
     wav: &Path,
+    upload: Option<UploadStream>,
     settings: &Settings,
     cancelled: &AtomicBool,
 ) -> Result<String, String> {
     if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
-    let prepared = prepare_audio(wav, settings.transcription_engine != crate::settings::Engine::System);
+    let prepared = prepare_audio(wav, settings.transcription_engine != crate::settings::Engine::System, upload);
     if cancelled.load(Ordering::Relaxed) { return Ok(String::new()); }
     let wav = match &prepared {
         PreparedAudio::NoSpeech => return Ok(String::new()),
@@ -571,6 +617,7 @@ mod tests {
         settings.language = "not-a-language".into();
         let error = transcribe(
             Path::new("missing-fixture.wav"),
+            None,
             &settings,
             &AtomicBool::new(false),
         )
@@ -586,6 +633,7 @@ mod tests {
         settings.api_key = "gsk_fixture".into();
         let error = transcribe(
             Path::new("missing-fixture.wav"),
+            None,
             &settings,
             &AtomicBool::new(false),
         )

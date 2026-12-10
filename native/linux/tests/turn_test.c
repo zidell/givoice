@@ -1,6 +1,8 @@
 // Exercise production turn handling without microphone access, network requests,
 // clipboard changes or injected desktop keys. Only invisible GTK objects exist.
 #define transcribe fixture_transcribe
+#define transcribe_upload(path, upload, settings, cancel, error) \
+    fixture_transcribe(path, settings, cancel, error)
 #define portal_key fixture_key
 #define portal_set_text fixture_text
 #define pa_context_connect fixture_connect

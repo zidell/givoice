@@ -96,6 +96,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     private var recordingLimitSound: AVAudioPlayer?
     private var recordingLimitTimer: Timer?
     private var recordingURL: URL?
+    private var uploadStream: RecordingUploadStream?
     private var recordingStartedAt: TimeInterval?
     private var recordingLimitMinutes = 30
     private var recordingSecondsShown: Int?
@@ -587,6 +588,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
                 DebugLog.shared.record("spectrum meter unavailable: \(error.localizedDescription)")
             }
             recordingURL = url
+            // Encode while recording so stopping does not wait for the whole file.
+            uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url)
             refreshPhase()
             recordingStartedAt = ProcessInfo.processInfo.systemUptime
             recordingLimitMinutes = settings.recordingTimeLimitMinutes
@@ -650,6 +653,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         spectrumMeter = nil
         recorder?.stop()
         recorder = nil
+        let upload = uploadStream
+        uploadStream = nil
         restoreSystemAudio()
         if continueTurn { playRecordingStartSound() }
         DebugLog.shared.record("recording stopped; audio restore attempted; saved=\(url.lastPathComponent)")
@@ -661,7 +666,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         refreshPhase()
         setStatus(limitReached ? "시간 제한 도달 · 변환 중" : transcribingStatus())
         showActiveOverlay(.transcribing)
-        job.transcriber.transcribe(audioURL: url, settings: settings) { [weak self, weak job] result in
+        job.transcriber.transcribe(audioURL: url, upload: upload, settings: settings) { [weak self, weak job] result in
             DispatchQueue.main.async {
                 guard let self, let job else { return }
                 self.complete(job, with: result)
@@ -770,6 +775,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         spectrumMeter = nil
         recorder?.stop()
         recorder = nil
+        uploadStream = nil
         // 녹음 중 취소는 버리지만, 녹음을 끝낸 원본은 전사를 취소해도 남긴다.
         if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
         recordingURL = nil

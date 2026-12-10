@@ -120,7 +120,15 @@ try:
     run('gsk_fixture', 'mock-trimmed', 'trimmed')
     sizes = [n for model, n in requests if model == 'mock-trimmed']
     assert len(sizes) == 1 and 1000 < sizes[0] < 21000, sizes
+    # Audio encoded while recording must produce the same upload without WAV preparation.
+    run('gsk_fixture', 'mock-streamed', 'streamed')
+    run('gsk_fixture', 'mock-streamed-partial', 'streamed-partial')
+    streamed_sizes = [n for model, n in requests if model == 'mock-streamed']
+    assert streamed_sizes == sizes, (streamed_sizes, sizes)
+    assert len([n for model, n in requests if model == 'mock-streamed-partial']) == 1
     logs = (pathlib.Path(log_dir.name) / 'debug.log').read_text()
+    streamed_flags = re.findall(r'audio_prepare outcome=compressed .* streamed=(\d)', logs)
+    assert streamed_flags[-2:] == ['1', '0'], streamed_flags
     events = re.findall(r'audio_prepare outcome=(\w+) original_bytes=(\d+) upload_bytes=(\d+) saved_bytes=(\d+) processing_ms=([\d.]+)', logs)
     assert {'compressed', 'no_speech'} <= {event[0] for event in events}, events
     for outcome, original, upload, saved, elapsed in events:
@@ -130,7 +138,7 @@ try:
         if outcome == 'no_speech': assert int(upload) == 0
     assert all(key not in logs for key in ('gsk_fixture', 'sk-fixture', 'sk_fixture'))
     assert not failures, failures
-    print('PASS: all three providers, Korean multipart fields, compressed Opus/WebM uploads, large WAV fits one request, HTTP errors, malformed responses, secret redaction, provider model lists/filtering, trimmed/compressed upload, no-speech request skipped')
+    print('PASS: all three providers, Korean multipart fields, compressed Opus/WebM uploads, large WAV fits one request, HTTP errors, malformed responses, secret redaction, provider model lists/filtering, trimmed/compressed upload, streamed upload and incomplete-stream fallback, no-speech request skipped')
 finally:
     server.shutdown()
     server.server_close()

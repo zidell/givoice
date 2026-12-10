@@ -1,5 +1,6 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
+use crate::transcriber::UploadStream;
 use std::{
     fs,
     path::PathBuf,
@@ -13,7 +14,7 @@ use std::{
 pub struct Recording {
     stream: Option<Stream>,
     sender: Option<SyncSender<Vec<i16>>>,
-    writer: Option<JoinHandle<Result<PathBuf, String>>>,
+    writer: Option<JoinHandle<Result<(PathBuf, Option<UploadStream>), String>>>,
     level: Arc<Mutex<crate::spectrum::Spectrum>>,
 }
 
@@ -104,7 +105,7 @@ impl Recording {
         if let Err(error) = stream.play() {
             drop(stream);
             drop(sender);
-            if let Ok(Ok(path)) = writer.join() {
+            if let Ok(Ok((path, _))) = writer.join() {
                 let _ = fs::remove_file(path);
             }
             return Err(error.to_string());
@@ -122,7 +123,8 @@ impl Recording {
         if immediate { meter.instant_levels() } else { meter.levels() }
     }
 
-    pub fn stop(mut self) -> Result<PathBuf, String> {
+    /// The saved WAV and, unless it failed, the upload encoded while recording.
+    pub fn stop(mut self) -> Result<(PathBuf, Option<UploadStream>), String> {
         self.stream.take();
         self.sender.take();
         self.writer
@@ -138,7 +140,7 @@ impl Drop for Recording {
         self.stream.take();
         self.sender.take();
         if let Some(writer) = self.writer.take() {
-            if let Ok(Ok(path)) = writer.join() {
+            if let Ok(Ok((path, _))) = writer.join() {
                 let _ = fs::remove_file(path);
             }
         }
@@ -149,7 +151,7 @@ fn write_wav(
     receiver: mpsc::Receiver<Vec<i16>>,
     input_rate: u32,
     path: PathBuf,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<UploadStream>), String> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 16_000,
@@ -160,7 +162,10 @@ fn write_wav(
     let mut phase = 0u64;
     let mut sum = 0i64;
     let mut count = 0i64;
+    let mut upload = UploadStream::new();
+    let mut converted = Vec::new();
     for chunk in receiver {
+        converted.clear();
         for sample in chunk {
             sum += sample as i64;
             count += 1;
@@ -173,13 +178,20 @@ fn write_wav(
                     (sum / count) as i16
                 };
                 writer.write_sample(output).map_err(|e| e.to_string())?;
+                converted.push(output);
                 sum = 0;
                 count = 0;
             }
         }
+        // Encode on this writer thread, never in the audio callback. A failed
+        // stream is dropped; the saved WAV is then prepared after stopping.
+        if upload.as_mut().is_some_and(|stream| !stream.push(&converted)) {
+            crate::debug_log::log(|| "upload stream failed; WAV preparation will be used".into());
+            upload = None;
+        }
     }
     writer.finalize().map_err(|e| e.to_string())?;
-    Ok(path)
+    Ok((path, upload))
 }
 
 #[cfg(test)]
@@ -195,7 +207,9 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.send(vec![100, 100, 200, 200]).unwrap();
         drop(sender);
-        let path = write_wav(receiver, 32_000, test_path("speech-rate")).unwrap();
+        let (path, upload) = write_wav(receiver, 32_000, test_path("speech-rate")).unwrap();
+        // The upload stream receives exactly the samples written to the WAV.
+        assert_eq!(upload.unwrap().samples(), 2);
         let reader = hound::WavReader::open(&path).unwrap();
         assert_eq!(reader.spec().sample_rate, 16_000);
         assert_eq!(reader.duration(), 2);
@@ -207,7 +221,8 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.send(vec![100, 200]).unwrap();
         drop(sender);
-        let path = write_wav(receiver, 8_000, test_path("low-rate")).unwrap();
+        let (path, upload) = write_wav(receiver, 8_000, test_path("low-rate")).unwrap();
+        drop(upload);
         let reader = hound::WavReader::open(&path).unwrap();
         assert_eq!(reader.duration(), 4);
         fs::remove_file(path).unwrap();

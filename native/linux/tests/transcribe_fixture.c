@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "core.h"
+#include "../../shared/audio/include/givoice_audio.h"
 #include <curl/curl.h>
 #include <glib/gstdio.h>
 #include <unistd.h>
@@ -40,11 +41,14 @@ int main(int argc, char **argv) {
     char zero[32000] = {0};
     g_autofree char *sample = NULL;
     gsize sample_size = 0;
-    if (g_str_equal(argv[3], "large") || g_str_equal(argv[3], "trimmed")) {
+    // streamed: feed the recorder's stream as well; partial: it missed audio.
+    gboolean streamed = g_str_has_prefix(argv[3], "streamed");
+    gboolean trimmed = streamed || g_str_equal(argv[3], "trimmed");
+    if (g_str_equal(argv[3], "large") || trimmed) {
         if (!g_file_get_contents(g_getenv("GIVOICE_SPEECH_FIXTURE"), &sample, &sample_size, NULL) || sample_size <= 44)
             return 2;
     }
-    if (g_str_equal(argv[3], "trimmed")) {
+    if (trimmed) {
         for (int n = 0; n < 150; n++) fwrite(zero, 1, sizeof(zero), f);
         fwrite(sample + 44, 1, sample_size - 44, f);
         for (int n = 0; n < 150; n++) fwrite(zero, 1, sizeof(zero), f);
@@ -59,7 +63,19 @@ int main(int argc, char **argv) {
     fclose(f);
     g_autoptr(GCancellable) cancel = g_cancellable_new();
     g_autoptr(GError) error = NULL;
-    g_autofree char *text = transcribe(path, &s, cancel, &error);
+    GvUploadStream *upload = NULL;
+    if (streamed) {
+        g_autofree char *pcm = NULL;
+        gsize size = 0;
+        if (!g_file_get_contents(path, &pcm, &size, NULL) || !(upload = gv_stream_new()))
+            return 2;
+        gsize end = g_str_equal(argv[3], "streamed-partial") ? size - 640 : size;
+        for (gsize at = 44; at < end; at += 3201) // Odd chunks split samples.
+            if (gv_stream_push(upload, (const guint8 *)pcm + at, MIN(3201, end - at)) < 0)
+                return 2;
+    }
+    g_autofree char *text = transcribe_upload(path, upload, &s, cancel, &error);
+    gv_stream_free(upload);
     if (error)
         g_printerr("%s\n", error->message);
     else

@@ -25,8 +25,20 @@ overlapping speech.
   prioritize preserving speech over trimming every noise-only interval.
 - Unsupported files or preprocessing/write errors use the original audio.
   Prepared files are temporary, and cancellation/completion removes them.
-- After the existing trim decisions, encode the remaining audio as Opus/WebM.
-  Encoder failure retains the trimmed
+- Encode every 20 ms frame as Opus while recording (`gv_stream_*`): the
+  recorder pushes PCM16 as it arrives, and each frame's VAD/power and Opus
+  packet are kept. Stopping applies the same trim decisions and assembles WebM
+  from the kept frames' packets, so the wait no longer grows with recording
+  length. Packet k follows source frame k's decision; flush packets follow the
+  final frame. Cuts lie inside padded non-speech, so the decoder's state jump
+  at a join is not near speech. Linux feeds it from the PulseAudio callback,
+  Windows from the WAV writer thread, and macOS by reading the WAV
+  AVAudioRecorder appends to (JUNK/fmt/FLLR, then data at 4096 whose size is
+  0 until stopped). The stream is used only when it saw exactly the saved WAV's
+  samples; otherwise, or when it fails, the WAV is prepared as before.
+  `gv_prepare_upload()` runs the same stream over the file, so both paths
+  produce identical bytes.
+- Encoder failure retains the trimmed
   WAV, or the original if trimming was not needed. Captures shorter than one
   20 ms codec frame retain WAV. Legacy local system STT retains its WAV path.
   Preserve codec lookahead and final sample padding so word endings survive.
@@ -144,7 +156,8 @@ and HTTP 200. These payload sizes exclude multipart/transport overhead.
 
 Each readable preparation logs one `audio_prepare` event with `outcome`
 (`compressed`, `trimmed`, `unchanged`, `no_speech`, `fallback`), `original_bytes`, `upload_bytes`,
-`saved_bytes`, and `processing_ms`. `upload_bytes` is the final WebM/WAV payload,
+`saved_bytes`, `processing_ms` and `streamed` (1 when the upload came from the
+stream encoded while recording). `upload_bytes` is the final WebM/WAV payload,
 not measured network traffic or a confirmation of successful upload. Use the
 existing transcription HTTP completion logs to distinguish completed requests.
 The combined byte fields include unchanged recordings in the savings denominator.
@@ -172,6 +185,29 @@ The 27.60-second quiet reference added 0.081 ms, kept its prior 23.64-second
 result and preserved the reference word span plus 100 ms. The 13.40-second loud
 white-noise fixture added 3.694 ms (3.298 -> 6.992 ms), while shortening to 6.80 s.
 These are local CPU measurements, excluding Opus, network and STT latency.
+
+### 2026-12-10: encode while recording
+
+Most of the wait after stopping was Opus encoding, not trimming. On the local
+Linux machine a 419.2-second recording spent 102 ms deciding the trim and
+8,067 ms encoding the 312.9 seconds that remained; installed-app logs showed
+`processing_ms` growing with length (3,578 ms for 183.6 s, 8,136 ms for 419.2 s).
+Lower Opus complexity only scaled this (complexity 5: 3,983 ms, 0: 1,488 ms).
+
+The stream moves that work into recording: the same 419.2-second file pushed in
+3,201-byte chunks took 11.6 s of CPU spread across recording (about 2.7% of
+one core) and 5.2 ms to finish. Decoded lengths matched the trimmed WAV within
+the 6.5 ms encoder lookahead when the tail is removed. STT with the configured
+`gpt-4o-mini-transcribe` on five recordings: three identical, one with
+STT-variant wording, and the 419.2-second one returned only its last phrase;
+the previous re-encoding path returned the same text twice, and the original
+WAV itself varied between requests. No personal audio or text is stored here.
+
+The trim policy is unchanged. That recording was mostly background around
+-33 dBFS fluctuating by about 2 dB: mode 0 VAD marked every frame as speech and
+36% of 200 ms blocks exceeded the ×1.5 background, scattered so no one-second
+gap remained. A level hysteresis candidate (seed +6 dB) shortened it to 10.8 s
+but lost quiet speech in three of nine recordings and was rejected.
 
 ## Dependency and checks
 

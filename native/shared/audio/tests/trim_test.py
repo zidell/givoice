@@ -15,6 +15,14 @@ library = ctypes.CDLL(sys.argv[1])
 library.gv_trim_wav.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
 library.gv_audio_free.argtypes = [ctypes.c_void_p]
+for name in ('gv_prepare_upload', 'gv_encode_webm'):
+    getattr(library, name).argtypes = library.gv_trim_wav.argtypes
+library.gv_stream_new.restype = ctypes.c_void_p
+library.gv_stream_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+library.gv_stream_samples.argtypes = [ctypes.c_void_p]
+library.gv_stream_samples.restype = ctypes.c_size_t
+library.gv_stream_finish.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+library.gv_stream_free.argtypes = [ctypes.c_void_p]
 
 def wav(pcm, rate=16000):
     output = io.BytesIO()
@@ -152,4 +160,37 @@ assert status == 1 and word in result[44:]
 assert trim(wav(speech, 48000))[0] == -1
 for malformed in (b'', b'RIFF', wav(speech)[:-1], b'garbage' * 100):
     assert trim(malformed)[0] == -1
+# Streaming while recording must equal preparing the saved WAV, for any chunking.
+def call(function, data):
+    output, size = ctypes.c_void_p(), ctypes.c_size_t()
+    status = function(data, len(data), ctypes.byref(output), ctypes.byref(size))
+    result = ctypes.string_at(output, size.value) if output.value else None
+    library.gv_audio_free(output)
+    return status, result
+
+def streamed(pcm, step):
+    stream = library.gv_stream_new()
+    for at in range(0, len(pcm), step):
+        assert library.gv_stream_push(stream, pcm[at:at + step], len(pcm[at:at + step])) == 0
+    assert library.gv_stream_samples(stream) == len(pcm) // 2
+    output, size = ctypes.c_void_p(), ctypes.c_size_t()
+    status = library.gv_stream_finish(stream, ctypes.byref(output), ctypes.byref(size))
+    result = ctypes.string_at(output, size.value) if output.value else None
+    library.gv_audio_free(output)
+    assert library.gv_stream_push(stream, b'\0\0', 2) == -1  # Finished streams reject audio.
+    library.gv_stream_free(stream)
+    return status, result
+
+cases = {'trimmed': speech + bytes(20 * 32000) + speech, 'untrimmed': speech,
+         'partial frame': speech + bytes(96002), 'silence': bytes(20 * 32000)}
+for label, pcm in cases.items():
+    expected = call(library.gv_prepare_upload, wav(pcm))
+    assert expected[0] in (2, 3), (label, expected[0])
+    for step in ((1,) if len(pcm) < 400000 else ()) + (641, 3201, len(pcm)):
+        assert streamed(pcm, step) == expected, (label, step)
+assert call(library.gv_encode_webm, wav(speech)) == (1, call(library.gv_prepare_upload, wav(speech))[1])
+started = time.perf_counter()
+assert streamed(bytes(16000 * 2 * 60) + speech, 3200)[0] == 3
+print(f'PASS: streamed uploads equal WAV preparation for 1-byte/odd/whole chunks, partial frames, silence; 60 s stream {time.perf_counter() - started:.2f}s CPU while recording')
+assert streamed(b'\1' * 638, 638) == (-1, None)  # Sub-frame captures keep the WAV path.
 print('PASS: silence, real/quiet speech preservation, average-volume background at two gains, long/short gaps, metadata, malformed WAV, immutable originals')

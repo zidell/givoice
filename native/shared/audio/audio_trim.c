@@ -1,9 +1,10 @@
 #include "givoice_audio.h"
 #include "fvad.h"
+#include "audio_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
-enum { FRAME_SAMPLES = 320, LONG_GAP_FRAMES = 50, PAD_FRAMES = 15 };
+enum { FRAME_SAMPLES = GV_FRAME_SAMPLES, LONG_GAP_FRAMES = 50, PAD_FRAMES = 15 };
 static int compare_power(const void *left, const void *right) {
     double a = *(const double *)left, b = *(const double *)right;
     return (a > b) - (a < b);
@@ -45,6 +46,54 @@ static void write16(uint8_t *p, uint16_t n) { p[0] = (uint8_t)n; p[1] = (uint8_t
 static void write32(uint8_t *p, uint32_t n) {
     for (int i = 0; i < 4; i++) p[i] = (uint8_t)(n >> (i * 8));
 }
+Fvad *gv_vad_new(void) {
+    Fvad *vad = fvad_new();
+    if (!vad) return NULL;
+    fvad_set_mode(vad, 0); // Quality mode protects quiet speech, including speech mixed with noise.
+    fvad_set_sample_rate(vad, 16000);
+    return vad;
+}
+int gv_analyze_frame(Fvad *vad, const int16_t *frame, double *power, uint8_t *decision) {
+    double energy = 0;
+    for (size_t i = 0; i < FRAME_SAMPLES; i++) energy += (double)frame[i] * frame[i];
+    *power = energy / FRAME_SAMPLES;
+    int speech = fvad_process(vad, frame, FRAME_SAMPLES);
+    if (speech < 0) return -1;
+    *decision = *power != 0 && speech; // VAD hangover cannot make digital zero into speech.
+    return 0;
+}
+
+/* Shared by WAV trimming and streamed uploads: decisions holds per-frame VAD
+ * results (digital zero already non-speech). Marks removed frames with 2.
+ * 2: no speech; 0: nothing removed; 1: *removed samples marked. */
+int gv_trim_decide(uint8_t *decisions, const double *power, double *scratch,
+                   size_t frames, size_t samples, size_t *removed) {
+    *removed = 0;
+    // Short utterances never need this optimization; preserve even a whispered "yes".
+    if (samples < FRAME_SAMPLES * LONG_GAP_FRAMES) return 0;
+    size_t voiced = 0;
+    for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
+    if (voiced) {
+        adaptive_noise(frames, power, decisions, scratch);
+        voiced = 0;
+        for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
+    }
+    if (!voiced) return 2;
+    for (size_t f = 0; f < frames;) {
+        if (decisions[f]) { f++; continue; }
+        size_t start = f;
+        while (f < frames && !decisions[f]) f++;
+        if (f - start < LONG_GAP_FRAMES) continue;
+        size_t from = start ? start + PAD_FRAMES : start;
+        size_t to = f < frames ? f - PAD_FRAMES : f;
+        for (size_t j = from; j < to; j++) {
+            decisions[j] = 2; // Remove only the interior of a long non-speech run.
+            size_t available = samples - j * FRAME_SAMPLES;
+            *removed += available < FRAME_SAMPLES ? available : FRAME_SAMPLES;
+        }
+    }
+    return *removed ? 1 : 0;
+}
 void gv_audio_free(void *memory) { free(memory); }
 
 int gv_trim_wav(const uint8_t *input, size_t size, uint8_t **output, size_t *output_size) {
@@ -85,56 +134,28 @@ int gv_trim_wav(const uint8_t *input, size_t size, uint8_t **output, size_t *out
     uint8_t *decisions = calloc(frames, 1);
     double *power = malloc(frames * sizeof(*power));
     double *background = malloc(frames * sizeof(*background));
-    Fvad *vad = fvad_new();
+    Fvad *vad = gv_vad_new();
     if (!decisions || !power || !background || !vad) {
         free(decisions); free(power); free(background);
         if (vad) fvad_free(vad);
         return -1;
     }
-    fvad_set_mode(vad, 0); // Quality mode protects quiet speech, including speech mixed with noise.
-    fvad_set_sample_rate(vad, 16000);
-    size_t voiced = 0;
     int16_t frame[FRAME_SAMPLES];
     for (size_t f = 0; f < frames; f++) {
-        double energy = 0;
         for (size_t i = 0; i < FRAME_SAMPLES; i++) {
             size_t sample = f * FRAME_SAMPLES + i;
             frame[i] = sample < samples ? (int16_t)read16(pcm + sample * 2) : 0;
-            energy += (double)frame[i] * frame[i];
         }
-        power[f] = energy / FRAME_SAMPLES;
-        int speech = fvad_process(vad, frame, FRAME_SAMPLES);
-        if (speech < 0) {
+        if (gv_analyze_frame(vad, frame, &power[f], &decisions[f]) < 0) {
             free(decisions); free(power); free(background); fvad_free(vad); return -1;
         }
-        if (power[f] == 0) speech = 0; // VAD hangover cannot make digital zero into speech.
-        decisions[f] = (uint8_t)speech;
-        voiced += speech != 0;
     }
     fvad_free(vad);
-    if (voiced) {
-        adaptive_noise(frames, power, decisions, background);
-        voiced = 0;
-        for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
-    }
+    size_t removed = 0;
+    int decided = gv_trim_decide(decisions, power, background, frames, samples, &removed);
     free(power);
     free(background);
-    if (!voiced) { free(decisions); return 2; }
-    size_t removed = 0;
-    for (size_t f = 0; f < frames;) {
-        if (decisions[f]) { f++; continue; }
-        size_t start = f;
-        while (f < frames && !decisions[f]) f++;
-        if (f - start < LONG_GAP_FRAMES) continue;
-        size_t from = start ? start + PAD_FRAMES : start;
-        size_t to = f < frames ? f - PAD_FRAMES : f;
-        for (size_t j = from; j < to; j++) {
-            decisions[j] = 2; // Remove only the interior of a long non-speech run.
-            size_t available = samples - j * FRAME_SAMPLES;
-            removed += available < FRAME_SAMPLES ? available : FRAME_SAMPLES;
-        }
-    }
-    if (!removed) { free(decisions); return 0; }
+    if (decided != 1) { free(decisions); return decided; }
     size_t bytes = (samples - removed) * 2;
     uint8_t *result = malloc(44 + bytes);
     if (!result) { free(decisions); return -1; }

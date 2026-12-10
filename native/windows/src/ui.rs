@@ -1403,8 +1403,8 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
             stopped.is_ok()
         )
     });
-    let wav = match stopped {
-        Ok(path) => path,
+    let (wav, upload) = match stopped {
+        Ok(recorded) => recorded,
         Err(error) => {
             app(hwnd).continue_turn = false;
             set_status(hwnd, &format!("녹음 오류: {error}"));
@@ -1448,7 +1448,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let root = hwnd as isize;
     std::thread::spawn(move || {
         // 녹음 원본은 전사 결과와 관계없이 로그 폴더에 남겨 둔다.
-        let result = transcriber::transcribe(&wav, &settings, &cancelled);
+        let result = transcriber::transcribe(&wav, upload, &settings, &cancelled);
         let message = Box::into_raw(Box::new(ResultMessage { job, result }));
         unsafe {
             if PostMessageW(root as HWND, RESULT_MESSAGE, 0, message as isize) == 0 {

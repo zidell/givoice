@@ -37,7 +37,7 @@ final class Transcriber {
         preparedURL = nil
     }
 
-    func transcribe(audioURL: URL, settings: Settings,
+    func transcribe(audioURL: URL, upload: RecordingUploadStream? = nil, settings: Settings,
                     completion: @escaping (Result<String, Error>) -> Void) {
         cancel()
         guard settings.engine == .system || !settings.apiKey.isEmpty else {
@@ -51,7 +51,9 @@ final class Transcriber {
         }
         let currentGeneration = generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let prepared = prepareRecording(audioURL, compress: settings.engine != .system)
+            // Local system speech uses trimmed WAV only; it never needs the stream.
+            let stream = settings.engine != .system ? upload?.finish() : nil
+            let prepared = prepareRecording(audioURL, compress: settings.engine != .system, stream: stream)
             DispatchQueue.main.async {
                 guard let self, self.generation == currentGeneration else {
                     if let url = prepared.url { try? FileManager.default.removeItem(at: url) }
@@ -308,25 +310,41 @@ private func makeMultipartBody(audioURL: URL, boundary: String,
     return output
 }
 
-private func prepareRecording(_ url: URL, compress: Bool) -> (url: URL?, noSpeech: Bool) {
+/// stream: encoded while recording and already checked against the finished
+/// WAV; consumed and freed here. Without it the saved WAV is prepared.
+private func prepareRecording(_ url: URL, compress: Bool, stream: OpaquePointer?) -> (url: URL?, noSpeech: Bool) {
     let started = ProcessInfo.processInfo.systemUptime
-    guard let original = try? Data(contentsOf: url, options: .mappedIfSafe) else { return (nil, false) }
     var output: UnsafeMutablePointer<UInt8>?
     var size = 0
-    let status = original.withUnsafeBytes { bytes in
-        if compress {
-            return gv_prepare_upload(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, &size)
+    var status: Int32 = -1
+    var streamed = false
+    var originalCount = 0
+    if let stream {
+        originalCount = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        status = gv_stream_finish(stream, &output, &size)
+        gv_stream_free(stream)
+        streamed = status == 2 || status == 3
+    }
+    if !streamed {
+        guard let original = try? Data(contentsOf: url, options: .mappedIfSafe) else { return (nil, false) }
+        originalCount = original.count
+        status = original.withUnsafeBytes { bytes in
+            if compress {
+                return gv_prepare_upload(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, &size)
+            }
+            return gv_trim_wav(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, &size)
         }
-        return gv_trim_wav(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, &size)
     }
     defer { gv_audio_free(output) }
+    func log(_ outcome: String, upload: Int) {
+        logAudioPreparation(outcome, original: originalCount, upload: upload, started: started, streamed: streamed)
+    }
     if status == 2 {
-        logAudioPreparation("no_speech", original: original.count, upload: 0, started: started)
+        log("no_speech", upload: 0)
         return (nil, true)
     }
     guard status == 1 || status == 3, let output else {
-        logAudioPreparation(status == 0 ? "unchanged" : "fallback",
-                            original: original.count, upload: original.count, started: started)
+        log(status == 0 ? "unchanged" : "fallback", upload: originalCount)
         return (nil, false)
     }
     let format = status == 3 ? "webm" : "wav"
@@ -335,24 +353,25 @@ private func prepareRecording(_ url: URL, compress: Bool) -> (url: URL?, noSpeec
     do {
         guard FileManager.default.createFile(atPath: temporary.path, contents: nil,
                                              attributes: [.posixPermissions: 0o600]) else {
-            logAudioPreparation("fallback", original: original.count, upload: original.count, started: started)
+            log("fallback", upload: originalCount)
             return (nil, false)
         }
         let file = try FileHandle(forWritingTo: temporary)
         defer { try? file.close() }
         try file.write(contentsOf: Data(bytes: output, count: size))
-        logAudioPreparation(status == 3 ? "compressed" : "trimmed", original: original.count, upload: size, started: started)
+        log(status == 3 ? "compressed" : "trimmed", upload: size)
         return (temporary, false)
     } catch {
         try? FileManager.default.removeItem(at: temporary)
-        logAudioPreparation("fallback", original: original.count, upload: original.count, started: started)
+        log("fallback", upload: originalCount)
         return (nil, false)
     }
 }
 
-private func logAudioPreparation(_ outcome: String, original: Int, upload: Int, started: TimeInterval) {
+private func logAudioPreparation(_ outcome: String, original: Int, upload: Int, started: TimeInterval,
+                                 streamed: Bool) {
     let elapsed = String(format: "%.3f", (ProcessInfo.processInfo.systemUptime - started) * 1000)
-    DebugLog.shared.record("audio_prepare outcome=\(outcome) original_bytes=\(original) upload_bytes=\(upload) saved_bytes=\(max(0, original - upload)) processing_ms=\(elapsed)")
+    DebugLog.shared.record("audio_prepare outcome=\(outcome) original_bytes=\(original) upload_bytes=\(upload) saved_bytes=\(max(0, original - upload)) processing_ms=\(elapsed) streamed=\(streamed ? 1 : 0)")
 }
 
 private func cleanText(_ text: String) -> String {

@@ -303,35 +303,53 @@ static char *transcribe_prepared(const char *path, const Settings *s, GCancellab
     }
     return g_string_free(all, FALSE);
 }
-static void log_audio_preparation(const char *outcome, size_t original, size_t upload, gint64 started) {
+static void log_audio_preparation(const char *outcome, size_t original, size_t upload, gint64 started,
+                                  gboolean streamed) {
     g_autofree char *event = g_strdup_printf(
-        "audio_prepare outcome=%s original_bytes=%zu upload_bytes=%zu saved_bytes=%zu processing_ms=%.3f",
+        "audio_prepare outcome=%s original_bytes=%zu upload_bytes=%zu saved_bytes=%zu processing_ms=%.3f streamed=%d",
         outcome, original, upload, original > upload ? original - upload : 0,
-        (g_get_monotonic_time() - started) / 1000.0);
+        (g_get_monotonic_time() - started) / 1000.0, streamed ? 1 : 0);
     debug_log(event);
 }
 char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error) {
+    return transcribe_upload(path, NULL, s, cancel, error);
+}
+char *transcribe_upload(const char *path, GvUploadStream *upload, const Settings *s,
+                        GCancellable *cancel, GError **error) {
     gint64 started = g_get_monotonic_time();
     if (g_cancellable_set_error_if_cancelled(cancel, error)) return NULL;
-    g_autofree char *original = NULL;
-    gsize original_size = 0;
-    if (!g_file_get_contents(path, &original, &original_size, NULL))
-        return transcribe_prepared(path, s, cancel, error);
     guint8 *trimmed = NULL;
-    size_t trimmed_size = 0;
-    int result = gv_prepare_upload((const guint8 *)original, original_size, &trimmed, &trimmed_size);
-    g_clear_pointer(&original, g_free);
+    size_t trimmed_size = 0, original_size = 0;
+    int result = -1;
+    gboolean streamed = FALSE;
+    GStatBuf file_stat;
+    // The recorder writes a 44-byte header; use the stream only if it saw every sample.
+    if (upload && g_stat(path, &file_stat) == 0 && file_stat.st_size >= 44 &&
+        (guint64)(file_stat.st_size - 44) == (guint64)gv_stream_samples(upload) * 2) {
+        original_size = (size_t)file_stat.st_size;
+        result = gv_stream_finish(upload, &trimmed, &trimmed_size);
+        streamed = result == 2 || result == 3;
+    }
+    if (!streamed) {
+        g_autofree char *original = NULL;
+        gsize size = 0;
+        if (!g_file_get_contents(path, &original, &size, NULL))
+            return transcribe_prepared(path, s, cancel, error);
+        original_size = size;
+        result = gv_prepare_upload((const guint8 *)original, original_size, &trimmed, &trimmed_size);
+    }
     if (g_cancellable_set_error_if_cancelled(cancel, error)) {
         gv_audio_free(trimmed);
         return NULL;
     }
     if (result == 2) {
-        log_audio_preparation("no_speech", original_size, 0, started);
+        log_audio_preparation("no_speech", original_size, 0, started, streamed);
         return g_strdup("");
     }
     if (result != 1 && result != 3) {
         gv_audio_free(trimmed);
-        log_audio_preparation(result == 0 ? "unchanged" : "fallback", original_size, original_size, started);
+        log_audio_preparation(result == 0 ? "unchanged" : "fallback", original_size, original_size, started,
+                              streamed);
         return transcribe_prepared(path, s, cancel, error);
     }
     g_autofree char *temporary = NULL;
@@ -347,10 +365,11 @@ char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GErr
     gv_audio_free(trimmed);
     if (!saved) {
         if (temporary) g_unlink(temporary);
-        log_audio_preparation("fallback", original_size, original_size, started);
+        log_audio_preparation("fallback", original_size, original_size, started, streamed);
         return transcribe_prepared(path, s, cancel, error);
     }
-    log_audio_preparation(result == 3 ? "compressed" : "trimmed", original_size, trimmed_size, started);
+    log_audio_preparation(result == 3 ? "compressed" : "trimmed", original_size, trimmed_size, started,
+                          streamed);
     char *text = transcribe_prepared(temporary, s, cancel, error);
     g_unlink(temporary);
     return text;

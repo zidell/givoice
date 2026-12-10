@@ -20,6 +20,11 @@ char *clean_text(const char *text);
 char *apply_replacements(const char *text, const char *rules);
 gboolean wav_header(FILE *file, guint32 bytes);
 char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error);
+/* upload: optional stream fed while recording; finished here, freed by the caller.
+ * Falls back to preparing the WAV file when it is missing or incomplete. */
+typedef struct GvUploadStream GvUploadStream;
+char *transcribe_upload(const char *path, GvUploadStream *upload, const Settings *s,
+                        GCancellable *cancel, GError **error);
 void prune_recordings(const char *dir, int hours);
 char **fetch_models(const char *api_key, GCancellable *cancel, GError **error);
 int version_compare(const char *a, const char *b);

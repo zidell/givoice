@@ -1,5 +1,7 @@
 #include "givoice_audio.h"
 #include "opus.h"
+#include "fvad.h"
+#include "audio_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,21 +81,110 @@ static int pcm16(const uint8_t *wav, size_t size, const uint8_t **pcm, size_t *s
     return pos == size && format && *pcm && *samples;
 }
 
-int gv_encode_webm(const uint8_t *input, size_t size, uint8_t **output, size_t *output_size) {
-    if (!output || !output_size) return -1;
-    *output = NULL; *output_size = 0;
-    const uint8_t *pcm; size_t samples = 0;
-    // Keep sub-frame captures as WAV. Some decoders cannot apply pre-skip and
-    // end padding to the same packet reliably; meaningful speech is longer.
-    if (!pcm16(input, size, &pcm, &samples) || samples < 320) return -1;
-    int error, delay = 0;
-    OpusEncoder *encoder = opus_encoder_create(16000, 1, OPUS_APPLICATION_VOIP, &error);
-    if (!encoder) return -1;
-    if (opus_encoder_ctl(encoder, OPUS_SET_BITRATE(16000)) != OPUS_OK ||
-        opus_encoder_ctl(encoder, OPUS_SET_VBR(1)) != OPUS_OK ||
-        opus_encoder_ctl(encoder, OPUS_GET_LOOKAHEAD(&delay)) != OPUS_OK) {
-        opus_encoder_destroy(encoder); return -1;
+/* Upload stream: every 20 ms frame is analyzed and Opus-encoded as it arrives,
+ * so stopping only needs the trim decision and WebM assembly. Packets of
+ * removed frames are omitted; cuts sit inside padded non-speech runs. */
+struct GvUploadStream {
+    OpusEncoder *encoder;
+    struct Fvad *vad;
+    int delay, failed, trim;
+    size_t samples, frames, capacity;
+    int16_t frame[GV_FRAME_SAMPLES];
+    size_t pending;
+    uint8_t carry, has_carry;
+    double *power;
+    uint8_t *decisions;
+    size_t *offsets; // Packet k is packets.data[offsets[k] .. offsets[k + 1]).
+    size_t packet_count, packet_capacity;
+    Buffer packets;
+};
+
+GvUploadStream *gv_stream_new(void) {
+    GvUploadStream *s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    int error;
+    s->encoder = opus_encoder_create(16000, 1, OPUS_APPLICATION_VOIP, &error);
+    s->vad = gv_vad_new();
+    s->trim = 1;
+    if (!s->encoder || !s->vad ||
+        opus_encoder_ctl(s->encoder, OPUS_SET_BITRATE(16000)) != OPUS_OK ||
+        opus_encoder_ctl(s->encoder, OPUS_SET_VBR(1)) != OPUS_OK ||
+        opus_encoder_ctl(s->encoder, OPUS_GET_LOOKAHEAD(&s->delay)) != OPUS_OK) {
+        gv_stream_free(s);
+        return NULL;
     }
+    return s;
+}
+void gv_stream_free(GvUploadStream *s) {
+    if (!s) return;
+    if (s->encoder) opus_encoder_destroy(s->encoder);
+    if (s->vad) fvad_free((Fvad *)s->vad);
+    free(s->power); free(s->decisions); free(s->offsets); free(s->packets.data);
+    free(s);
+}
+static int encode_packet(GvUploadStream *s, const int16_t *frame) {
+    uint8_t packet[1276];
+    int bytes = opus_encode(s->encoder, frame, GV_FRAME_SAMPLES, packet, sizeof(packet));
+    if (bytes < 0) return -1;
+    if (s->packet_count + 2 > s->packet_capacity) {
+        size_t capacity = s->packet_capacity ? s->packet_capacity * 2 : 1024;
+        size_t *next = realloc(s->offsets, capacity * sizeof(*next));
+        if (!next) return -1;
+        s->offsets = next; s->packet_capacity = capacity;
+    }
+    if (!s->packet_count) s->offsets[0] = 0;
+    append(&s->packets, packet, (size_t)bytes);
+    if (s->packets.failed) return -1;
+    s->offsets[++s->packet_count] = s->packets.size;
+    return 0;
+}
+static int finish_frame(GvUploadStream *s, size_t filled) {
+    for (size_t i = filled; i < GV_FRAME_SAMPLES; i++) s->frame[i] = 0;
+    if (s->frames == s->capacity) {
+        size_t capacity = s->capacity ? s->capacity * 2 : 1024;
+        double *power = realloc(s->power, capacity * sizeof(*power));
+        if (power) s->power = power;
+        uint8_t *decisions = realloc(s->decisions, capacity);
+        if (decisions) s->decisions = decisions;
+        if (!power || !decisions) return -1;
+        s->capacity = capacity;
+    }
+    if (gv_analyze_frame(s->vad, s->frame, &s->power[s->frames], &s->decisions[s->frames]) < 0 ||
+        encode_packet(s, s->frame) < 0) return -1;
+    s->frames++;
+    return 0;
+}
+int gv_stream_push(GvUploadStream *s, const uint8_t *pcm, size_t bytes) {
+    if (!s || s->failed) return -1;
+    size_t i = 0;
+    if (s->has_carry && bytes) { // PCM16LE may arrive split inside a sample.
+        s->frame[s->pending++] = (int16_t)(uint16_t)(s->carry | (unsigned)pcm[0] << 8);
+        s->samples++; s->has_carry = 0; i = 1;
+        if (s->pending == GV_FRAME_SAMPLES) {
+            if (finish_frame(s, GV_FRAME_SAMPLES) < 0) { s->failed = 1; return -1; }
+            s->pending = 0;
+        }
+    }
+    for (; i + 1 < bytes; i += 2) {
+        s->frame[s->pending++] = (int16_t)le16(pcm + i);
+        s->samples++;
+        if (s->pending == GV_FRAME_SAMPLES) {
+            if (finish_frame(s, GV_FRAME_SAMPLES) < 0) { s->failed = 1; return -1; }
+            s->pending = 0;
+        }
+    }
+    if (i < bytes) { s->carry = pcm[i]; s->has_carry = 1; }
+    return 0;
+}
+
+static int write_webm(GvUploadStream *s, size_t kept_samples, uint8_t **output, size_t *output_size) {
+    size_t total = s->packet_count, kept_packets = 0;
+    // Packet k mostly carries source frame k (shifted by the encoder lookahead);
+    // flush packets after the source follow the final frame's decision.
+    #define KEPT(k) (s->decisions[(k) < s->frames ? (k) : s->frames - 1] != 2)
+    for (size_t k = 0; k < total; k++) kept_packets += KEPT(k);
+    uint64_t decoded = (uint64_t)kept_packets * GV_FRAME_SAMPLES - (uint64_t)s->delay;
+    if (kept_samples > decoded) kept_samples = (size_t)decoded; // Tail removed: no flush packets.
     Buffer result = {0}, header = {0}, info = {0}, tracks = {0}, track = {0}, audio = {0}, cluster = {0};
     number(&header, 0x4286, 1); number(&header, 0x42f7, 1);
     number(&header, 0x42f2, 4); number(&header, 0x42f3, 8);
@@ -101,37 +192,31 @@ int gv_encode_webm(const uint8_t *input, size_t size, uint8_t **output, size_t *
     master(&result, 0x1a45dfa3, &header);
     id(&result, 0x18538067); integer(&result, UINT64_C(0x01ffffffffffffff), 8); // Unknown segment length.
     number(&info, 0x2ad7b1, 1000000); text(&info, 0x4d80, "Givoice"); text(&info, 0x5741, "Givoice");
-    real(&info, 0x4489, samples / 16.0); master(&result, 0x1549a966, &info);
+    real(&info, 0x4489, kept_samples / 16.0); master(&result, 0x1549a966, &info);
     number(&track, 0xd7, 1); number(&track, 0x73c5, 1); number(&track, 0x83, 2);
     text(&track, 0x86, "A_OPUS");
     uint8_t opus_head[19] = {'O','p','u','s','H','e','a','d',1,1,0,0,0x80,0x3e,0,0,0,0,0};
-    unsigned skip = (unsigned)delay * 3; // OpusHead always counts at 48 kHz.
+    unsigned skip = (unsigned)s->delay * 3; // OpusHead always counts at 48 kHz.
     opus_head[10] = (uint8_t)skip; opus_head[11] = (uint8_t)(skip >> 8);
     element(&track, 0x63a2, opus_head, sizeof(opus_head));
-    number(&track, 0x56aa, (uint64_t)delay * 1000000000 / 16000);
+    number(&track, 0x56aa, (uint64_t)s->delay * 1000000000 / 16000);
     number(&track, 0x56bb, 80000000);
     real(&audio, 0xb5, 48000); number(&audio, 0x9f, 1);
     master(&track, 0xe1, &audio); master(&tracks, 0xae, &track); master(&result, 0x1654ae6b, &tracks);
-    size_t frames = (samples + (size_t)delay + 319) / 320;
-    for (size_t f = 0; f < frames && !result.failed; f++) {
+    size_t f = 0;
+    for (size_t k = 0; k < total && !result.failed; k++) {
+        if (!KEPT(k)) continue;
         if (f % 1500 == 0) {
             if (f) master(&result, 0x1f43b675, &cluster);
             number(&cluster, 0xe7, f * 20);
         }
-        int16_t frame[320]; uint8_t packet[1276];
-        for (size_t i = 0; i < 320; i++) {
-            size_t sample = f * 320 + i;
-            frame[i] = sample < samples ? (int16_t)le16(pcm + sample * 2) : 0;
-        }
-        int bytes = opus_encode(encoder, frame, 320, packet, sizeof(packet));
-        if (bytes < 0) { result.failed = 1; break; }
         Buffer block = {0};
         integer(&block, 0x81, 1); integer(&block, (f % 1500) * 20, 2); integer(&block, 0, 1);
-        append(&block, packet, (size_t)bytes);
-        if (f + 1 == frames) {
+        append(&block, s->packets.data + s->offsets[k], s->offsets[k + 1] - s->offsets[k]);
+        if (++f == kept_packets) {
             Buffer group = {0}; master(&group, 0xa1, &block);
-            // Flush encoder lookahead, then discard only the padded final samples.
-            uint64_t padding = (frames * 320 - samples - (size_t)delay) * UINT64_C(1000000000) / 16000;
+            // Discard only the padded final samples after the encoder lookahead.
+            uint64_t padding = (decoded - kept_samples) * UINT64_C(1000000000) / 16000;
             // DiscardPadding is a signed EBML integer; use eight bytes so a
             // positive duration never acquires a negative sign bit.
             id(&group, 0x75a2); length(&group, 8); integer(&group, padding, 8);
@@ -139,26 +224,71 @@ int gv_encode_webm(const uint8_t *input, size_t size, uint8_t **output, size_t *
         } else master(&cluster, 0xa3, &block);
         if (cluster.failed) result.failed = 1;
     }
+    #undef KEPT
     master(&result, 0x1f43b675, &cluster);
-    opus_encoder_destroy(encoder);
     if (result.failed) { free(result.data); return -1; }
     *output = result.data; *output_size = result.size;
-    return 1;
+    return 3;
+}
+
+int gv_stream_finish(GvUploadStream *s, uint8_t **output, size_t *output_size) {
+    if (!output || !output_size) return -1;
+    *output = NULL; *output_size = 0;
+    if (!s) return -1;
+    // Keep sub-frame captures as WAV. Some decoders cannot apply pre-skip and
+    // end padding to the same packet reliably; meaningful speech is longer.
+    int usable = !s->failed && !s->has_carry && s->samples >= GV_FRAME_SAMPLES;
+    s->failed = 1; // A finished stream cannot accept more audio.
+    if (!usable) return -1;
+    size_t source_frames = s->frames;
+    if (s->pending) {
+        if (finish_frame(s, s->pending) < 0) return -1;
+        source_frames = s->frames; s->pending = 0;
+    }
+    // Flush the encoder lookahead with silent packets.
+    static const int16_t silence[GV_FRAME_SAMPLES];
+    size_t needed = (s->samples + (size_t)s->delay + GV_FRAME_SAMPLES - 1) / GV_FRAME_SAMPLES;
+    while (s->packet_count < needed)
+        if (encode_packet(s, silence) < 0) return -1;
+    size_t removed = 0;
+    if (s->trim) {
+        double *scratch = malloc(source_frames * sizeof(*scratch));
+        if (!scratch) return -1;
+        int decided = gv_trim_decide(s->decisions, s->power, scratch, source_frames, s->samples, &removed);
+        free(scratch);
+        if (decided == 2) return 2;
+    } else memset(s->decisions, 0, source_frames);
+    int result = write_webm(s, s->samples - removed, output, output_size);
+    // Platform splitters accept PCM WAV only. If an unusually long input
+    // exceeds the API upload budget even after encoding, callers fall back to
+    // the WAV path so its existing chunking/fallback behavior remains valid.
+    if (result == 3 && *output_size > 24u * 1024u * 1024u) {
+        gv_audio_free(*output); *output = NULL; *output_size = 0; return -1;
+    }
+    return result;
+}
+size_t gv_stream_samples(const GvUploadStream *s) { return s ? s->samples : 0; }
+
+static int encode_wav(const uint8_t *input, size_t size, int trim, uint8_t **output, size_t *output_size) {
+    const uint8_t *pcm; size_t samples = 0;
+    if (!pcm16(input, size, &pcm, &samples)) return -1;
+    GvUploadStream *s = gv_stream_new();
+    if (!s) return -1;
+    s->trim = trim;
+    int result = gv_stream_push(s, pcm, samples * 2) < 0 ? -1 : gv_stream_finish(s, output, output_size);
+    gv_stream_free(s);
+    return result;
+}
+int gv_encode_webm(const uint8_t *input, size_t size, uint8_t **output, size_t *output_size) {
+    if (!output || !output_size) return -1;
+    int result = encode_wav(input, size, 0, output, output_size);
+    return result == 3 ? 1 : -1;
 }
 
 int gv_prepare_upload(const uint8_t *input, size_t size, uint8_t **output, size_t *output_size) {
     if (!output || !output_size) return -1;
-    int trimmed = gv_trim_wav(input, size, output, output_size);
-    if (trimmed == 2) return 2;
-    uint8_t *webm = NULL; size_t bytes = 0;
-    if (gv_encode_webm(trimmed == 1 ? *output : input, trimmed == 1 ? *output_size : size,
-                       &webm, &bytes) == 1) {
-        // Platform splitters accept PCM WAV only. If an unusually long input
-        // exceeds the API upload budget even after encoding, retain that WAV
-        // path so its existing chunking/fallback behavior remains valid.
-        if (bytes > 24u * 1024u * 1024u) { gv_audio_free(webm); return trimmed; }
-        gv_audio_free(*output); *output = webm; *output_size = bytes;
-        return 3;
-    }
-    return trimmed;
+    int result = encode_wav(input, size, 1, output, output_size);
+    if (result == 2 || result == 3) return result;
+    // Encoding unavailable: retain the trimmed WAV or the original.
+    return gv_trim_wav(input, size, output, output_size);
 }
