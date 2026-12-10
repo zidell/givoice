@@ -1,4 +1,4 @@
-"""Real WebRTC VAD + shared trimming; no user microphone or network."""
+"""Bundled Silero VAD + shared trimming; no user microphone or network."""
 import array
 import ctypes
 import io
@@ -109,8 +109,8 @@ for gain in (.1, .03):
     assert status == 1 and mixed_pcm[:protected_end] in result[44:]
 # The fixture's remaining tail is unspoken audio; preserving that noise is not a goal.
 
-# A loud stationary background can keep mode-0 VAD positive. Adapt to its level
-# without cutting annotated speech, even when microphone gain changes together.
+# Loud stationary background is not speech: trim it without cutting annotated
+# speech, even when microphone gain changes together.
 rng = random.Random(129)
 loud_wait = array.array('h', [rng.randint(-2048, 2048) for _ in range(16000 * 4)])
 speech_samples = array.array('h', speech)
@@ -127,8 +127,8 @@ for gain in (1, .1):
     assert status == 1 and len(result) < len(original) * .7
     assert mixed_pcm[:protected_end] in result[44:], 'Adaptive trim cut annotated speech'
 
-# Brief amplitude spikes must not disable the recording's average-volume gate.
-# Every 200 ms includes a 20 ms noise burst: no stationary one-second run exists.
+# Brief amplitude spikes are not speech either: every 200 ms includes a 20 ms
+# noise burst, so no stationary one-second run exists.
 varying_wait = array.array('h', [value * (2 if i % 3200 < 320 else 1)
                                 for i, value in enumerate(loud_wait)])
 if sys.byteorder != 'little': varying_wait.byteswap()
@@ -193,4 +193,4 @@ started = time.perf_counter()
 assert streamed(bytes(16000 * 2 * 60) + speech, 3200)[0] == 3
 print(f'PASS: streamed uploads equal WAV preparation for 1-byte/odd/whole chunks, partial frames, silence; 60 s stream {time.perf_counter() - started:.2f}s CPU while recording')
 assert streamed(b'\1' * 638, 638) == (-1, None)  # Sub-frame captures keep the WAV path.
-print('PASS: silence, real/quiet speech preservation, average-volume background at two gains, long/short gaps, metadata, malformed WAV, immutable originals')
+print('PASS: silence, real/quiet speech preservation, loud/bursty background at two gains, long/short gaps, metadata, malformed WAV, immutable originals')

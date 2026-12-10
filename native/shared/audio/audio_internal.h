@@ -5,12 +5,14 @@
 
 /* Shared by WAV trimming and streamed uploads so both make identical decisions. */
 enum { GV_FRAME_SAMPLES = 320 };
-struct Fvad;
-struct Fvad *gv_vad_new(void);
-/* VAD and mean power for one zero-padded 20 ms frame. -1 on VAD failure. */
-int gv_analyze_frame(struct Fvad *vad, const int16_t *frame, double *power, uint8_t *decision);
-/* decisions: per-frame VAD results. Marks removed frames with 2.
- * 2: no speech; 0: nothing removed; 1: *removed samples marked. */
-int gv_trim_decide(uint8_t *decisions, const double *power, double *scratch,
-                   size_t frames, size_t samples, size_t *removed);
+typedef struct GvVad GvVad;
+GvVad *gv_vad_new(void);
+void gv_vad_free(GvVad *vad);
+/* Feed one zero-padded 20 ms frame in order; *nonzero: not digital zero. -1 on failure. */
+int gv_analyze_frame(GvVad *vad, const int16_t *frame, uint8_t *nonzero);
+/* After the last frame: keep decisions[f] only where Silero detected speech. */
+int gv_vad_speech(GvVad *vad, uint8_t *decisions, size_t frames);
+/* decisions: per-frame nonzero flags from gv_analyze_frame. Marks removed frames with 2.
+ * 2: no speech; 0: nothing removed; 1: *removed samples marked; -1: failure. */
+int gv_trim_decide(GvVad *vad, uint8_t *decisions, size_t frames, size_t samples, size_t *removed);
 #endif

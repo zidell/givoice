@@ -1,6 +1,5 @@
 #include "givoice_audio.h"
 #include "opus.h"
-#include "fvad.h"
 #include "audio_internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -86,14 +85,13 @@ static int pcm16(const uint8_t *wav, size_t size, const uint8_t **pcm, size_t *s
  * removed frames are omitted; cuts sit inside padded non-speech runs. */
 struct GvUploadStream {
     OpusEncoder *encoder;
-    struct Fvad *vad;
+    GvVad *vad;
     int delay, failed, trim;
     size_t samples, frames, capacity;
     int16_t frame[GV_FRAME_SAMPLES];
     size_t pending;
     uint8_t carry, has_carry;
-    double *power;
-    uint8_t *decisions;
+    uint8_t *decisions; // Nonzero flags while recording, trim decisions at the end.
     size_t *offsets; // Packet k is packets.data[offsets[k] .. offsets[k + 1]).
     size_t packet_count, packet_capacity;
     Buffer packets;
@@ -118,8 +116,8 @@ GvUploadStream *gv_stream_new(void) {
 void gv_stream_free(GvUploadStream *s) {
     if (!s) return;
     if (s->encoder) opus_encoder_destroy(s->encoder);
-    if (s->vad) fvad_free((Fvad *)s->vad);
-    free(s->power); free(s->decisions); free(s->offsets); free(s->packets.data);
+    gv_vad_free(s->vad);
+    free(s->decisions); free(s->offsets); free(s->packets.data);
     free(s);
 }
 static int encode_packet(GvUploadStream *s, const int16_t *frame) {
@@ -142,14 +140,13 @@ static int finish_frame(GvUploadStream *s, size_t filled) {
     for (size_t i = filled; i < GV_FRAME_SAMPLES; i++) s->frame[i] = 0;
     if (s->frames == s->capacity) {
         size_t capacity = s->capacity ? s->capacity * 2 : 1024;
-        double *power = realloc(s->power, capacity * sizeof(*power));
-        if (power) s->power = power;
         uint8_t *decisions = realloc(s->decisions, capacity);
-        if (decisions) s->decisions = decisions;
-        if (!power || !decisions) return -1;
+        if (!decisions) return -1;
+        s->decisions = decisions;
         s->capacity = capacity;
     }
-    if (gv_analyze_frame(s->vad, s->frame, &s->power[s->frames], &s->decisions[s->frames]) < 0 ||
+    s->decisions[s->frames] = 1;
+    if ((s->trim && gv_analyze_frame(s->vad, s->frame, &s->decisions[s->frames]) < 0) ||
         encode_packet(s, s->frame) < 0) return -1;
     s->frames++;
     return 0;
@@ -252,10 +249,8 @@ int gv_stream_finish(GvUploadStream *s, uint8_t **output, size_t *output_size) {
         if (encode_packet(s, silence) < 0) return -1;
     size_t removed = 0;
     if (s->trim) {
-        double *scratch = malloc(source_frames * sizeof(*scratch));
-        if (!scratch) return -1;
-        int decided = gv_trim_decide(s->decisions, s->power, scratch, source_frames, s->samples, &removed);
-        free(scratch);
+        int decided = gv_trim_decide(s->vad, s->decisions, source_frames, s->samples, &removed);
+        if (decided < 0) return -1;
         if (decided == 2) return 2;
     } else memset(s->decisions, 0, source_frames);
     int result = write_webm(s, s->samples - removed, output, output_size);

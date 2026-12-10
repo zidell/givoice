@@ -6,9 +6,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", shared.display());
     let mut audio = cc::Build::new();
     audio.include(shared.join("include"))
-        .include(shared.join("vendor/libfvad/include"))
         .file(shared.join("audio_trim.c"))
         .file(shared.join("audio_upload.c"))
+        .file(shared.join("silero_vad.c"))
+        .file(shared.join("vendor/silero_vad/weights.c"))
         .define("HAVE_CONFIG_H", None);
     for directory in ["", "include", "celt", "silk", "silk/float"] {
         audio.include(shared.join("vendor/opus").join(directory));
@@ -16,12 +17,6 @@ fn main() {
     for source in std::fs::read_to_string(shared.join("vendor/opus/sources.txt"))
         .expect("read portable Opus source list").lines() {
         audio.file(shared.join("vendor/opus").join(source));
-    }
-    for directory in ["vendor/libfvad/src", "vendor/libfvad/src/vad", "vendor/libfvad/src/signal_processing"] {
-        for entry in std::fs::read_dir(shared.join(directory)).expect("read shared VAD sources") {
-            let source = entry.expect("VAD source entry").path();
-            if source.extension().is_some_and(|extension| extension == "c") { audio.file(source); }
-        }
     }
     audio.std("c11").compile("givoice_audio");
     println!("cargo:rerun-if-changed=givoice.rc");

@@ -9,8 +9,8 @@ extern "C" {
 /* Optimization only: unsupported/invalid WAV or allocation failures return -1.
  * 0: unchanged; 1: trimmed WAV in *output; 2: no detected speech.
  * Input is never modified. Free output with gv_audio_free().
- * Background is the quieter blocks' mean RMS power in each recording;
- * compare 200 ms averages without periodicity/spectral/impulse prediction.
+ * Speech: bundled Silero VAD v6.3, probability >= 0.3 in any 32 ms chunk a
+ * 20 ms frame overlaps; non-speech runs of 1 s or more lose all but 300 ms edges.
  * All platforms use this identical 16 kHz mono PCM16 implementation. */
 int gv_trim_wav(const uint8_t *input, size_t input_size,
                 uint8_t **output, size_t *output_size);
