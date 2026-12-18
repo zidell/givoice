@@ -157,6 +157,7 @@ starts the next toggle recording after input finishes. auto_send controls whethe
 Enter is sent after pasting: false keeps appending text without sending. Pressing
 Space immediately plays the same recording-start sound at the configured volume; automatic next turns start silently.
 Output muting waits until the cue ends, even if the next recording starts earlier.
+Within one second of typing a character, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
 Hold-to-record, a hidden widget, Enter, and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
 the current action and automatic continuation. Empty or whitespace-only results
 skip input and continue the next turn without

@@ -11,6 +11,7 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QSet>
+#include <QElapsedTimer>
 #include <QVector>
 #include "../src/shortcut_presets.h"
 #include <linux/input-event-codes.h>
@@ -92,10 +93,17 @@ public:
             }
             return true;
         }
-        const bool submit = m_submitActive &&
-            event->key == Qt::Key_Space &&
-            !(event->modifiersRelevantForGlobalShortcuts &
-              (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier));
+        const auto mods = event->modifiersRelevantForGlobalShortcuts;
+        const bool shortcut = mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        const bool plainSpace = event->key == Qt::Key_Space && !shortcut && !(mods & Qt::ShiftModifier);
+        // Only retain a timestamp. A space passed to the editor extends the typing burst.
+        const bool typing = m_typing.isValid() && m_typing.elapsed() < 1000;
+        if (m_submitActive && !effects->isScreenLocked() && !shortcut &&
+            event->state != KeyboardKeyState::Released &&
+            (plainSpace ? typing : event->key == Qt::Key_Backspace || event->key == Qt::Key_Delete ||
+             (event->key != Qt::Key_Space && !event->text.isEmpty() && event->text.front().isPrint())))
+            m_typing.start();
+        const bool submit = m_submitActive && plainSpace && !typing;
         if (effects->isScreenLocked() || (!submit && (!m_active || event->key != Qt::Key_Escape)) ||
             event->state != KeyboardKeyState::Pressed)
             return false;
@@ -146,6 +154,7 @@ private Q_SLOTS:
     void submitStateChanged(bool active) {
         ++m_submitGeneration;
         m_submitActive = active;
+        if (!active) m_typing.invalidate();
     }
 private:
     void submitKey(bool down) {
@@ -225,6 +234,7 @@ private:
     bool m_recordNotified = false;
     unsigned m_triggerGeneration = 0;
     bool m_active = false;
+    QElapsedTimer m_typing;
     bool m_submitActive = false;
     unsigned m_submitGeneration = 0;
     unsigned m_generation = 0;

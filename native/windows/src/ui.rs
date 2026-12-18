@@ -97,6 +97,7 @@ static AUTO_STOPPED_ALT_HELD: AtomicBool = AtomicBool::new(false);
 static RIGHT_ALT_DOWN_TIME: AtomicU32 = AtomicU32::new(0);
 static ESCAPE_CAPTURE: AtomicBool = AtomicBool::new(false);
 static ESCAPE_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
+static LAST_TYPING_MS: AtomicU32 = AtomicU32::new(0);
 static SUBMIT_CAPTURE: AtomicBool = AtomicBool::new(false);
 static SUBMIT_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 
@@ -555,11 +556,10 @@ unsafe fn refresh_escape_capture(hwnd: HWND) {
         app(hwnd).recording.is_some() || app(hwnd).transcribing() || app(hwnd).continue_turn,
         Ordering::Relaxed,
     );
-    SUBMIT_CAPTURE.store(
-        app(hwnd).recording.is_some() && app(hwnd).toggle_recording &&
-            app(hwnd).settings.overlay_position != overlay::HIDDEN_POSITION,
-        Ordering::Relaxed,
-    );
+    let capture = app(hwnd).recording.is_some() && app(hwnd).toggle_recording &&
+        app(hwnd).settings.overlay_position != overlay::HIDDEN_POSITION;
+    SUBMIT_CAPTURE.store(capture, Ordering::Relaxed);
+    if !capture { LAST_TYPING_MS.store(0, Ordering::Relaxed); }
 }
 
 unsafe fn app(hwnd: HWND) -> &'static mut App {
@@ -607,11 +607,25 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
         let recording_key = recording_key_enabled(physical) || HELD_TRIGGER.load(Ordering::Relaxed) as u32 == physical;
         let root = ROOT.load(Ordering::Relaxed) as HWND;
+        // Only remember time, never text. Shift also produces ordinary characters.
+        let capture = SUBMIT_CAPTURE.load(Ordering::Relaxed);
+        if capture && down && !recording_key && matches!(physical as u16,
+            VK_BACK | VK_DELETE | 0x30..=0x39 | 0x41..=0x5A | VK_NUMPAD0..=VK_DIVIDE |
+            VK_OEM_1..=VK_OEM_3 | VK_OEM_4..=VK_OEM_7 | VK_OEM_102)
+            && ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter()
+                .any(|key| GetAsyncKeyState(*key as i32) < 0) {
+            LAST_TYPING_MS.store(key.time, Ordering::Relaxed);
+        }
         if physical == VK_SPACE as u32 && !root.is_null() {
             let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
             let modified = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .iter().any(|key| GetAsyncKeyState(*key as i32) < 0);
-            if held || (down && !modified && SUBMIT_CAPTURE.load(Ordering::Relaxed)) {
+            let last = LAST_TYPING_MS.load(Ordering::Relaxed);
+            let typing = last != 0 && key.time.wrapping_sub(last) < 1000;
+            if !held && down && !modified && capture && typing {
+                LAST_TYPING_MS.store(key.time, Ordering::Relaxed);
+            }
+            if held || (down && !modified && capture && !typing) {
                 SUBMIT_DOWN_CAPTURED.store(down, Ordering::Relaxed);
                 if !down || !held {
                     PostMessageW(root, KEY_MESSAGE, VK_SPACE as usize, down as isize);

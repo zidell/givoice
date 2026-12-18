@@ -53,7 +53,7 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
             app.consumesSubmit(type: type, code: code, flags: flags)
         let repeatedSubmit = type == .keyDown && code == 49 &&
             event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        if !repeatedSubmit {
+        if !repeatedSubmit && (code != 49 || consumed || type != .keyDown) {
             DispatchQueue.main.async { app.handleKeyEvent(type: type, code: code, flags: flags) }
         }
     }
@@ -76,6 +76,18 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
     private var submitHotKeys: [EventHotKeyRef] = []
     private var submitHotKeysSuspended = false
+    private var typingUntil: TimeInterval = 0
+    private var typing: Bool { ProcessInfo.processInfo.systemUptime < typingUntil }
+
+    private func extendTyping() {
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        typingUntil = deadline
+        updateSubmitHotKeys()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.typingUntil == deadline else { return }
+            self.updateSubmitHotKeys()
+        }
+    }
     private var submitKeysDown: Set<CGKeyCode> = []
     private var phase: Phase = .idle {
         didSet {
@@ -372,7 +384,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     private func updateSubmitHotKeys() {
-        if !canSubmitTurn || submitHotKeysSuspended {
+        if !canSubmitTurn { typingUntil = 0 }
+        if !canSubmitTurn || submitHotKeysSuspended || typing {
             submitHotKeys.forEach { _ = UnregisterEventHotKey($0) }
             submitHotKeys = []
         } else if submitHotKeys.isEmpty, escapeHotKeyHandler != nil {
@@ -388,6 +401,18 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     func consumesSubmit(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) -> Bool {
+        if type == .keyDown && canSubmitTurn && !submitKeysDown.contains(code) &&
+            flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
+            // Printable key positions, backspace, forward delete and numeric keypad.
+            switch Int(code) {
+            case 0...35, 37...47, 50, 51, 65, 67, 69, 75, 78, 81...89, 91...95, 117:
+                extendTyping()
+            case 49 where typing && !flags.contains(.maskShift):
+                extendTyping()
+                return false
+            default: break
+            }
+        }
         guard code == 49 else { return false }
         if type == .keyUp, submitKeysDown.remove(code) != nil { return true }
         guard type == .keyDown else { return false }
@@ -400,7 +425,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     }
 
     private func submitTurn() {
-        guard canSubmitTurn else { return }
+        guard canSubmitTurn && !typing else { return }
         continueTurn = true
         stopRecording()
     }

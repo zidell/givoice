@@ -19,6 +19,8 @@ export default class GivoiceEscape extends Extension {
         this._grabs = [];
         this._submitActive = false;
         this._submitDown = new Set();
+        this._typingTimer = 0;
+        this._typingUntil = 0;
         this._submitGrabs = new Map();
         this._submitGeneration = 0;
         this._overrides = [];
@@ -111,7 +113,19 @@ export default class GivoiceEscape extends Extension {
             const modified = event.get_state() & (Clutter.ModifierType.SHIFT_MASK |
                 Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK |
                 Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD5_MASK);
-            if (submitKey && (this._submitDown.has(submitKey) || (this._submitActive && !modified))) {
+            if (this._submitActive && type === Clutter.EventType.KEY_PRESS &&
+                !this._submitDown.has('space') && !(modified & ~Clutter.ModifierType.SHIFT_MASK)) {
+                const unicode = event.get_key_unicode();
+                const typing = GLib.get_monotonic_time() < this._typingUntil;
+                if (submitKey ? !modified && typing :
+                    symbol === Clutter.KEY_BackSpace || symbol === Clutter.KEY_Delete ||
+                    (unicode >= 32 && unicode !== 127)) {
+                    this._typingUntil = GLib.get_monotonic_time() + 1000000;
+                    this._syncSubmitGrabs();
+                    return Clutter.EVENT_PROPAGATE;
+                }
+            }
+            if (submitKey && (this._submitDown.has(submitKey) || (this._submitActive && !modified && GLib.get_monotonic_time() >= this._typingUntil))) {
                 if (type === Clutter.EventType.KEY_PRESS && !this._submitDown.has(submitKey)) {
                     this._submitDown.add(submitKey);
                     this._submit(true);
@@ -155,9 +169,21 @@ export default class GivoiceEscape extends Extension {
     }
 
     _syncSubmitGrabs() {
+        // Release the global accelerator too, so clients receive normal spaces.
+        if (this._typingTimer) GLib.Source.remove(this._typingTimer);
+        this._typingTimer = 0;
+        if (!this._submitActive) this._typingUntil = 0;
+        const remaining = this._typingUntil - GLib.get_monotonic_time();
+        if (remaining > 0) {
+            this._typingTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.ceil(remaining / 1000), () => {
+                this._typingTimer = 0;
+                this._syncSubmitGrabs();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         for (const key of ['space']) {
             const existing = [...this._submitGrabs].find(([, name]) => name === key);
-            if (this._submitActive || this._submitDown.has(key)) {
+            if ((this._submitActive && remaining <= 0) || this._submitDown.has(key)) {
                 if (existing) continue;
                 const action = global.display.grab_accelerator(key,
                     Meta.KeyBindingFlags.TRIGGER_RELEASE | Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);

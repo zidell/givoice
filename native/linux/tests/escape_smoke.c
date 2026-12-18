@@ -101,8 +101,21 @@ static gboolean tick(void *user) {
     case 34: portal_capture_submit(&p,TRUE);break;
     case 35: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
     case 36: CHECK(key(GDK_KEY_KP_Enter,TRUE));CHECK(key(GDK_KEY_KP_Enter,FALSE));break;
-    case 37: CHECK(submits==2 && enter_presses==2 && enter_releases==2);portal_capture_submit(&p,FALSE);break;
-    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Space submit, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
+    case 37: CHECK(submits==2 && enter_presses==2 && enter_releases==2);
+        bypass_spaces=space_presses;
+        CHECK(key(GDK_KEY_a,TRUE));CHECK(key(GDK_KEY_a,FALSE));break;
+    // 150 ms ticks: the second space is >1s after the letter, <1s after the first space.
+    case 41: case 45: case 47:
+        CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 46: CHECK(submits==2 && space_presses==bypass_spaces+2 && space_releases==space_presses);
+        CHECK(key(GDK_KEY_BackSpace,TRUE));CHECK(key(GDK_KEY_BackSpace,FALSE));break;
+    case 48: CHECK(submits==2 && space_presses==bypass_spaces+3 && space_releases==space_presses);break;
+    case 55: CHECK(key(GDK_KEY_space,TRUE));break;
+    case 56: CHECK(submits==3 && p.submit_down);CHECK(key(GDK_KEY_space,FALSE));break;
+    case 57: CHECK(!p.submit_down && space_presses==bypass_spaces+3 && space_releases==space_presses);break;
+    case 38: case 39: case 40: case 42: case 43: case 44:
+    case 49: case 50: case 51: case 52: case 53: case 54: break;
+    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Space submit after typing pause, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
     }
     stage++;return G_SOURCE_CONTINUE;
 }
