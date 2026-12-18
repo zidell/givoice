@@ -9,10 +9,10 @@ release on purpose.
 | Platform | Release when these change |
 | --- | --- |
 | macOS | `native/macos`, `packaging/macos-entitlements.plist` |
-| Ubuntu | `native/linux`, `packaging/build-deb.sh` |
-| Windows | `native/windows` |
+| Ubuntu | `native/linux`, `native/shared/updater`, `packaging/build-deb.sh` |
+| Windows | `native/windows`, `native/shared/updater` |
 
-`assets`, `docs/readme.txt` and `config.toml.example` count for every platform. To ship
+`native/shared/audio`, `assets`, `docs/readme.txt` and `config.toml.example` count for every platform. To ship
 a minor or major version, push the tag by hand (for example `macos-v0.2.0`); automatic
 releases continue from the highest tag.
 
@@ -20,9 +20,9 @@ Each platform ships from its own tag series:
 
 | Platform | Tag | Workflow | Release files | How installed apps update |
 | --- | --- | --- | --- | --- |
-| macOS | `macos-vX.Y.Z` | `native-macos-release.yml` | `Givoice-macos-arm64.dmg`, `Givoice-macos-x64.dmg` (signed, notarized) | Sparkle reads `appcast-<arch>.xml` from the landing page and offers the update |
-| Ubuntu | `linux-vX.Y.Z` | `native-linux-release.yml` | `Givoice-ubuntu-amd64.deb`, `SHA256SUMS` | The tray menu shows a download item when `linux-version.txt` is newer |
-| Windows | `windows-vX.Y.Z` | `native-windows-release.yml` | `Givoice-windows-x64.exe` (portable, unsigned), `SHA256SUMS` | No in-app check; users download the new EXE from the landing page |
+| macOS | `macos-vX.Y.Z` | `native-macos-release.yml` | `Givoice-macos-arm64.dmg`, `Givoice-macos-x64.dmg` (signed, notarized) | Sparkle reads `appcast-<arch>.xml` from the landing page and installs the downloaded update on quit |
+| Ubuntu | `linux-vX.Y.Z` | `native-linux-release.yml` | `Givoice-ubuntu-amd64.deb`, `Givoice-ubuntu-amd64`, `SHA256SUMS` | The installed binary launches the verified per-user executable |
+| Windows | `windows-vX.Y.Z` | `native-windows-release.yml` | `Givoice-windows-x64.exe` (portable, unsigned), `SHA256SUMS` | The original portable EXE launches the verified per-user executable |
 
 Release file names carry no version, so the landing page links straight to the files of
 each platform's newest tag (`releases/download/<tag>/<file>`). GitHub's
@@ -35,6 +35,28 @@ dispatches the release workflow itself.
 
 The Windows EXE is not code-signed, so Windows SmartScreen warns on first launch
 (More info → Run anyway); the landing page says so.
+
+## Background updates
+
+Versioned builds download updates without interrupting a recording. macOS uses
+Sparkle signatures and the install-on-quit handler. The tray restart action lets
+Sparkle finish replacing the bundle before relaunching.
+
+Windows x64 and Ubuntu amd64 check after 10 seconds and every six hours.
+`scripts/render_site.sh` publishes `windows-update.txt` and `linux-update.txt`
+with the numeric version, byte count and GitHub asset SHA-256. These platforms
+trust GitHub Pages over HTTPS for the digest and use fixed GitHub release URLs.
+The digest checks file integrity. It is not a separate publisher signature.
+The updater verifies the bytes before publishing a version directory and again
+before launching it. A version probe checks the runtime before switching. The
+original launcher remains the login and restart target. If a download, hash
+check, probe or launch fails, the previous executable remains available.
+
+The caches live under `%LOCALAPPDATA%/givoice/updates/windows` and
+`$XDG_DATA_HOME/givoice/updates/linux` (default `~/.local/share` data home).
+Linux keeps the DEB's private AT-SPI libraries. Ship a new base package for
+changes to those libraries or system integration. Users of older Windows and
+Ubuntu releases need to upgrade once manually. Unversioned builds skip updates.
 
 ## Local macOS rebuilds
 

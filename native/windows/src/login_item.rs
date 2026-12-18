@@ -58,7 +58,7 @@ pub fn set(enabled: bool) -> Result<(), String> {
     unsafe {
         let key = open(KEY_SET_VALUE)?;
         let status = if enabled {
-            match std::env::current_exe() {
+            match givoice_updater::launcher() {
                 // Windows 파일 이름에는 따옴표가 들어갈 수 없어 경로를 감싸기만 하면 된다.
                 Ok(exe) => {
                     let command = wide(&format!("\"{}\"", exe.display()));

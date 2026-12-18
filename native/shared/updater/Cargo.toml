@@ -1,0 +1,15 @@
+[package]
+name = "givoice-updater"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+sha2 = "0.10"
+ureq = { version = "~3.4.2", default-features = false, features = ["rustls"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"

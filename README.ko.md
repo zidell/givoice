@@ -43,7 +43,7 @@ Givoice는 마이크로 녹음된 음성을 텍스트로 변환해 현재 입력
 
 ## 설치
 
-다운로드 및 설치 방법은 [Givoice 다운로드 페이지](https://zidell.github.io/givoice)에서 확인하세요. 모든 파일은 [GitHub Releases](https://github.com/zidell/givoice/releases)에 고정된 이름으로 올라가고, 다운로드 페이지가 최신 파일을 바로 내려받게 연결합니다. 새 버전이 나오면 macOS 앱은 알려 준 뒤 설치하고, Ubuntu 앱은 트레이 메뉴에 다운로드 항목을 띄웁니다. Windows는 다운로드 페이지에서 새 EXE를 받으면 됩니다.
+다운로드 및 설치 방법은 [Givoice 다운로드 페이지](https://zidell.github.io/givoice)에서 확인하세요. 모든 파일은 [GitHub Releases](https://github.com/zidell/givoice/releases)에 고정된 이름으로 올라가고, 다운로드 페이지가 최신 파일을 바로 내려받게 연결합니다. 배포판은 새 버전을 백그라운드에서 받아 다음 실행 때 적용합니다. 이 기능이 없는 Windows·Ubuntu 구버전은 한 번 직접 업데이트해야 합니다.
 
 | 운영체제 | 파일 | 설치 또는 실행 |
 | --- | --- | --- |

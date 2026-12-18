@@ -137,7 +137,7 @@ impl Settings {
         // The portable EXE has no installer to copy the offline guide. Do not
         // overwrite an existing readme or let a read-only directory prevent the
         // app from starting.
-        if let Ok(executable) = env::current_exe() {
+        if let Ok(executable) = givoice_updater::launcher() {
             if let Some(parent) = executable.parent() {
                 // The standalone EXE carries its statically linked audio notices.
                 if let Ok(mut file) = fs::OpenOptions::new().write(true).create_new(true)

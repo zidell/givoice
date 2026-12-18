@@ -16,6 +16,14 @@ mod ui;
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [arg] = arguments.as_slice() {
+        if let Some(expected) = arg.strip_prefix("--update-probe=") {
+            std::process::exit(i32::from(Some(expected) != option_env!("GIVOICE_VERSION")));
+        }
+    }
+    if arguments.is_empty() && givoice_updater::launch_update() {
+        return;
+    }
     if arguments.as_slice() == ["--config-path"] {
         println!("{}", settings::directory().join("config.toml").display());
         return;

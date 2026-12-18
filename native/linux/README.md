@@ -16,9 +16,14 @@ or the package and its SHA-256 checksum from
 [the latest Ubuntu release](https://github.com/zidell/givoice/releases?q=linux-v&expanded=true).
 Open the downloaded package to install, or run
 `sudo apt install ./Givoice-ubuntu-amd64.deb`.
-The installed app checks the landing page's `linux-version.txt` every six hours and adds a
-**새 버전 … 다운로드** item to the tray menu when a newer release is out; install that
-package the same way to update.
+The amd64 release checks for updates 10 seconds after startup and every six hours.
+It stores verified executables under `$XDG_DATA_HOME/givoice/updates/linux`
+(default `~/.local/share/givoice/updates/linux`). The next launch uses the newest
+working version. The original DEB and its private accessibility libraries stay
+installed. Upgrade the DEB to update system integration or those libraries.
+Versioned amd64 builds (`GIVOICE_VERSION=X.Y.Z`) require stable Rust and Cargo.
+Unversioned development builds stay on local code.
+
 To build from source:
 
 ```sh

@@ -28,7 +28,9 @@ jobs:
         with:
           toolchain: stable
       - name: Run tests
-        run: cargo test --manifest-path native/windows/Cargo.toml
+        run: cargo test --locked --manifest-path native/windows/Cargo.toml
+      - name: Test the portable updater
+        run: cargo test --locked --manifest-path native/shared/updater/Cargo.toml --target-dir native/windows/target
 
   linux-build-and-test:
     name: Ubuntu native build and tests
@@ -40,7 +42,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libcurl4-openssl-dev libjson-glib-dev
       - name: Build and test
-        run: ./native/linux/build.sh --test
+        env:
+          GIVOICE_VERSION: 0.0.1
+        run: |
+          cargo test --locked --manifest-path native/shared/updater/Cargo.toml
+          ./native/linux/build.sh --test
+          dist-native/linux/givoice --update-probe=0.0.1
       - name: Build Ubuntu package
         run: ./packaging/build-deb.sh
       - uses: actions/upload-artifact@v4

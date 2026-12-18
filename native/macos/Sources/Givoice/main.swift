@@ -60,7 +60,7 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
     return consumed ? nil : Unmanaged.passUnretained(event)
 }
 
-final class GivoiceApp: NSObject, NSApplicationDelegate {
+final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var settings = Settings.load()
     private var jobs: [TranscriptionJob] = []
     /// 앞선 결과가 붙여넣기 전에 실패했다면, 모든 작업이 끝났을 때 알린다.
@@ -130,6 +130,15 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     private var overlay: RecordingOverlay?
     /// 릴리스 빌드만 업데이트 피드를 갖는다. 개발 빌드는 배포판으로 바꿔치기되지 않도록 업데이트를 찾지 않는다.
     private var updater: SPUStandardUpdaterController?
+    private var installOnRestart: (() -> Void)?
+
+    // Sparkle still installs on normal quit. Hold the handler so a tray restart
+    // waits for installation instead of racing the replacement of the bundle.
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock install: @escaping () -> Void) -> Bool {
+        installOnRestart = install
+        return true
+    }
     private var overlayTimer: Timer?
     private var terminationSignals: [DispatchSourceSignal] = []
 
@@ -148,7 +157,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         }
         NSApp.setActivationPolicy(.accessory)
         if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
-            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
+            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self,
                                                    userDriverDelegate: nil)
         }
         setupMenu()
@@ -1091,6 +1100,10 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.environment["GIVOICE_KEEPALIVE"] == "1" {
             DebugLog.shared.record("app restart requested through LaunchAgent")
             NSApp.terminate(nil)
+            return
+        }
+        if let installOnRestart {
+            installOnRestart()
             return
         }
         guard let executable = ProcessInfo.processInfo.arguments.first, !executable.isEmpty else {

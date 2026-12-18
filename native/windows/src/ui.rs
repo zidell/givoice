@@ -529,6 +529,7 @@ pub fn run() -> Result<(), String> {
             crate::debug_log::log(|| "foreground hook unavailable".into());
         }
         let mut message: MSG = mem::zeroed();
+        givoice_updater::start();
         while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -1095,7 +1096,7 @@ unsafe fn tray_command(hwnd: HWND, command: usize) {
         ID_SETTINGS => show_settings(hwnd),
         ID_LOG => open_log(hwnd),
         ID_RESTART => {
-            match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
+            match givoice_updater::launcher().and_then(|exe| std::process::Command::new(exe).spawn()) {
                 Ok(_) => {
                     DestroyWindow(hwnd);
                 }

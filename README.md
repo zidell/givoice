@@ -43,7 +43,7 @@ The images below show the app's control menu and usage flow.
 
 ## Install
 
-See the [Givoice download page](https://zidell.github.io/givoice) for downloads and installation instructions. Every file is published on [GitHub Releases](https://github.com/zidell/givoice/releases) under a fixed name, and the download page links to the newest one directly. The macOS app offers new versions and installs them on request, and the Ubuntu app shows a download item in the tray menu when a new version is out. On Windows, download the new EXE from the download page.
+See the [Givoice download page](https://zidell.github.io/givoice) for downloads and installation instructions. Every file is published on [GitHub Releases](https://github.com/zidell/givoice/releases) under a fixed name, and the download page links to the newest one directly. Release builds download updates in the background and use them on the next launch. Older Windows and Ubuntu installations need a one-time manual upgrade to get this behavior.
 
 | Operating system | File | Install or run |
 | --- | --- | --- |

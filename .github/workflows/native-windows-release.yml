@@ -50,6 +50,8 @@ jobs:
         run: |
           ./native/windows/build.ps1
           if (-not (Test-Path 'dist-native\Givoice.exe')) { throw 'Native executable is missing.' }
+          $probe = Start-Process -FilePath 'dist-native\Givoice.exe' -ArgumentList "--update-probe=$env:GIVOICE_VERSION" -Wait -PassThru
+          if ($probe.ExitCode -ne 0) { throw 'Update version probe failed.' }
           # A fixed file name lets the landing page link straight to the download.
           New-Item release -ItemType Directory -Force | Out-Null
           Copy-Item 'dist-native\Givoice.exe' 'release\Givoice-windows-x64.exe'

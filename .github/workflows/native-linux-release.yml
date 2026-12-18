@@ -55,12 +55,15 @@ jobs:
           test "$(dpkg-deb --field "$package" Architecture)" = amd64
           test "$(dist-native/linux/givoice --version)" = "Givoice Linux $GIVOICE_VERSION"
           cd dist-native/linux
-          sha256sum Givoice-ubuntu-amd64.deb > SHA256SUMS
+          strip --strip-debug -o Givoice-ubuntu-amd64 givoice
+          ./Givoice-ubuntu-amd64 --update-probe="$GIVOICE_VERSION"
+          sha256sum Givoice-ubuntu-amd64.deb Givoice-ubuntu-amd64 > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-amd64
           path: |
             dist-native/linux/Givoice-ubuntu-amd64.deb
+            dist-native/linux/Givoice-ubuntu-amd64
             dist-native/linux/SHA256SUMS
           if-no-files-found: error
       - name: Publish Ubuntu release
@@ -70,6 +73,7 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" \
             dist-native/linux/Givoice-ubuntu-amd64.deb \
+            dist-native/linux/Givoice-ubuntu-amd64 \
             dist-native/linux/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "Givoice Ubuntu $GIVOICE_VERSION" --generate-notes

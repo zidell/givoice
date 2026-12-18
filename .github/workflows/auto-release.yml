@@ -69,5 +69,5 @@ jobs:
           }
 
           release macos native-macos-release.yml 0.1.0 native/macos packaging/macos-entitlements.plist
-          release linux native-linux-release.yml 0.1.0 native/linux packaging/build-deb.sh
-          release windows native-windows-release.yml 0.1.0 native/windows
+          release linux native-linux-release.yml 0.1.0 native/linux native/shared/updater packaging/build-deb.sh
+          release windows native-windows-release.yml 0.1.0 native/windows native/shared/updater

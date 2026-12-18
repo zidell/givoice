@@ -57,7 +57,23 @@ if [[ -z "$windows_version" ]]; then
     rm -f "$output_dir/index.html.bak"
 fi
 
-# Sparkle in the macOS app reads appcast-<arch>.xml; the Linux app compares linux-version.txt.
+# Keep linux-version.txt for older clients. New clients use the size and
+# SHA-256 calculated by GitHub for the exact asset in the published release.
+update_feed() {
+    local platform="$1" version="$2" asset="$3" metadata
+    [[ -n "$version" ]] || return 0
+    metadata="$(jq -r --arg tag "$platform-v$version" --arg name "$asset" '
+        .[] | select(.tag_name == $tag and (.draft | not)) | .assets[] |
+        select(.name == $name and .state == "uploaded") |
+        select((.digest // "") | test("^sha256:[0-9a-f]{64}$")) |
+        "\(.size) \(.digest | ltrimstr("sha256:"))"' <<< "$releases")"
+    if [[ -n "$metadata" ]]; then
+        printf '%s %s\n' "$version" "$metadata" > "$output_dir/$platform-update.txt"
+    fi
+}
+update_feed linux "$linux_version" Givoice-ubuntu-amd64
+update_feed windows "$windows_version" Givoice-windows-x64.exe
+
 for arch in arm64 x64; do
     if ! curl -fsL -o "$output_dir/appcast-$arch.xml" \
         "https://github.com/$repo/releases/download/macos-v$macos_version/appcast-$arch.xml"; then
