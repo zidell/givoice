@@ -66,7 +66,7 @@ export default class GivoiceEscape extends Extension {
                                 this._submitActive = state;
                                 this._syncSubmitGrabs();
                             }
-                        } catch (_) { /* App exited or predates Enter support. */ }
+                        } catch (_) { /* App exited or predates continuous-input support. */ }
                     });
                 this._subscription = bus.signal_subscribe(owner, IFACE,
                     'StateChanged', PATH, null, Gio.DBusSignalFlags.NONE,
@@ -107,8 +107,7 @@ export default class GivoiceEscape extends Extension {
             if (type !== Clutter.EventType.KEY_PRESS && type !== Clutter.EventType.KEY_RELEASE)
                 return Clutter.EVENT_PROPAGATE;
             const symbol = event.get_key_symbol();
-            const submitKey = symbol === Clutter.KEY_Return ? 'Return'
-                : symbol === Clutter.KEY_KP_Enter ? 'KP_Enter' : null;
+            const submitKey = symbol === Clutter.KEY_space ? 'space' : null;
             const modified = event.get_state() & (Clutter.ModifierType.SHIFT_MASK |
                 Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK |
                 Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD5_MASK);
@@ -156,7 +155,7 @@ export default class GivoiceEscape extends Extension {
     }
 
     _syncSubmitGrabs() {
-        for (const key of ['Return', 'KP_Enter']) {
+        for (const key of ['space']) {
             const existing = [...this._submitGrabs].find(([, name]) => name === key);
             if (this._submitActive || this._submitDown.has(key)) {
                 if (existing) continue;

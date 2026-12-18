@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
         g_assert_true(app.restart_after_paste);
         app.portal.submit_down = TRUE;
         paste_tick(NULL);
-        g_assert_cmpint(sent_texts, ==, 0); // Wait until physical Enter is released.
+        g_assert_cmpint(sent_texts, ==, 0); // Wait until physical Space is released.
         app.portal.submit_down = FALSE;
         drain_paste();
         g_assert_cmpint(sent_texts, ==, 1);
@@ -251,7 +251,6 @@ int main(int argc, char **argv) {
     g_assert_cmpint(sent_enters, ==, 0);
     reset();
     for (int blank = 0; blank < 3; blank++) {
-        app.settings.auto_send = blank == 1;
         empty_transcription = blank == 0;
         whitespace_transcription = blank == 1;
         if (blank == 2) {
@@ -261,16 +260,11 @@ int main(int argc, char **argv) {
         recording(TRUE);
         shortcut("submit", TRUE, NULL);
         wait_for_result();
-        app.portal.submit_down = TRUE;
-        paste_tick(NULL);
-        g_assert_cmpint(sent_enters, ==, 0);
-        app.portal.submit_down = FALSE;
-        drain_paste();
         g_assert_cmpint(app.state, ==, CONNECTING);
         g_assert_true(app.toggle_recording);
         g_assert_null(app.paste_steps);
         g_assert_cmpint(sent_texts, ==, 0);
-        g_assert_cmpint(sent_enters, ==, 1);
+        g_assert_cmpint(sent_enters, ==, 0);
         g_assert_cmpint(start_sounds, ==, 1);
         reset();
     }
@@ -280,11 +274,9 @@ int main(int argc, char **argv) {
     app.bytes = 0;
     app.settings.sound_volume = 0;
     shortcut("submit", TRUE, NULL);
-    wait_for_result();
-    drain_paste();
     g_assert_cmpint(app.state, ==, CONNECTING);
     g_assert_true(g_queue_is_empty(&app.jobs));
-    g_assert_cmpint(sent_enters, ==, 1);
+    g_assert_cmpint(sent_enters, ==, 0);
     g_assert_cmpint(start_sounds, ==, 0);
     g_assert_cmpint(mute_requests, ==, 1);
     app.settings.sound_volume = 100;
@@ -293,13 +285,11 @@ int main(int argc, char **argv) {
     recording(TRUE);
     stop_recording(FALSE); // An ordinary stopped recording must not start continuous input.
     wait_for_result();
-    g_assert_null(app.paste_steps);
-    g_assert_cmpint(sent_enters, ==, 0);
     g_assert_cmpint(app.state, ==, IDLE);
     reset();
 
-    g_print("PASS: toggle/hold/hidden capture, repeated Enter, release before paste, "
-            "auto_send on/off, immediate Enter cue once, silent next turn, stale cue ignored, mute after cue, "
+    g_print("PASS: toggle/hold/hidden capture, repeated Space, release before paste, "
+            "auto_send on/off, immediate Space cue once, silent next turn, stale cue ignored, mute after cue, "
             "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);

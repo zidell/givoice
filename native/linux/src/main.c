@@ -671,30 +671,25 @@ static void deliver(Job *j) {
     gboolean blank = TRUE;
     for (const char *p = text; *p; p = g_utf8_next_char(p))
         if (!g_unichar_isspace(g_utf8_get_char(p))) { blank = FALSE; break; }
-    if (blank && !resume) {
+    if (blank) {
+        if (resume) app.restart_after_paste = TRUE;
         set_status("인식된 음성이 없습니다");
         return;
     }
-    if (!blank) {
-        g_free(app.last_result);
-        app.last_result = g_strdup(text);
-        update_last_result_item();
-    } else if (!app.portal.keyboard) {
-        app.continue_turn = FALSE;
-        set_status("키보드 권한이 없어 Enter를 보낼 수 없습니다.");
-        return;
-    }
+    g_free(app.last_result);
+    app.last_result = g_strdup(text);
+    update_last_result_item();
     if (j->paste && app.portal.keyboard) {
-        gboolean send = blank || j->settings.auto_send;
+        gboolean send = j->settings.auto_send;
         app.restart_after_paste = resume;
         debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
         g_autofree char *with_enter =
-            g_strconcat(blank ? "" : text, send ? "[enter]" : "", NULL);
+            g_strconcat(text, send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
-        app.paste_timer = g_timeout_add(blank ? 40 : 150, paste_tick, NULL);
+        app.paste_timer = g_timeout_add(150, paste_tick, NULL);
         set_state(TRANSCRIBING);
         set_status("인식한 내용을 입력하고 있습니다…");
     } else {
@@ -997,7 +992,8 @@ static void stop_recording(gboolean cancel) {
         process_results();
         return;
     }
-    if (app.bytes < 9600 && !app.continue_turn) {
+    if (app.bytes < 9600) {
+        app.restart_after_paste = app.continue_turn;
         set_status("녹음이 너무 짧습니다. 조금 더 길게 말하세요.");
         process_results();
         return;
@@ -1010,16 +1006,8 @@ static void stop_recording(gboolean cancel) {
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;
     j->cancel = g_cancellable_new();
-    g_queue_push_tail(&app.jobs, j);
-    // Keep even a very short Enter turn ordered behind earlier transcriptions.
-    if (app.bytes < 9600) {
-        j->references = 1;
-        j->ready = TRUE;
-        j->text = g_strdup("");
-        process_results();
-        return;
-    }
     j->references = 2;
+    g_queue_push_tail(&app.jobs, j);
     GTask *task = g_task_new(NULL, j->cancel, transcribed, NULL);
     g_task_set_task_data(task, j, job_free);
     g_task_set_return_on_cancel(task, FALSE);
