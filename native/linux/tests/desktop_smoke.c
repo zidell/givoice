@@ -171,22 +171,25 @@ int main(int argc, char **argv) {
     settings_clear(&input.settings);
     g_free(input.text);
     gtk_widget_show(app.window);
-    gtk_button_clicked(GTK_BUTTON(app.key_preview));
-    g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(app.key)));
-    gtk_entry_set_text(GTK_ENTRY(app.key), "sk-1234567ABCabcdefghij");
+    GtkTextBuffer *key = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key));
+    gtk_widget_grab_focus(app.key);
+    gtk_text_buffer_set_text(key, "sk-1234567ABCabcdefghij", -1);
     gtk_widget_grab_focus(app.refresh);
-    g_assert_true(gtk_stack_get_visible_child(GTK_STACK(app.key_stack)) == app.key_preview);
-    GtkWidget *preview = gtk_bin_get_child(GTK_BIN(app.key_preview));
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(preview)), ==, "sk-1234567***abcdefghij");
-    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(app.key)), ==, "sk-1234567ABCabcdefghij");
-    gtk_button_clicked(GTK_BUTTON(app.key_preview));
-    gtk_entry_set_text(GTK_ENTRY(app.key), "sk-model-fixture");
+    g_autofree char *draft = view_text(app.key);
+    g_assert_cmpstr(draft, ==, "sk-1234567ABCabcdefghij");
+    g_assert_cmpstr(app.draft_key, ==, draft);
+    discard_settings(NULL, NULL);
+    g_autofree char *saved = view_text(app.key);
+    g_autofree char *masked = masked_api_key(app.settings.api_key);
+    g_assert_cmpstr(saved, ==, masked);
+    g_assert_cmpstr(app.draft_key, ==, app.settings.api_key);
+    gtk_text_buffer_set_text(key, "sk-model-fixture", -1);
     g_assert_cmpint(app.model_provider, ==, PROVIDER_OPENAI);
     g_assert_cmpstr(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.model)), ==,
                     "gpt-4o-mini-transcribe");
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.model), "whisper-1");
-    gtk_entry_set_text(GTK_ENTRY(app.key), "gsk-fixture");
-    gtk_entry_set_text(GTK_ENTRY(app.key), "sk-model-fixture");
+    gtk_text_buffer_set_text(key, "gsk-fixture", -1);
+    gtk_text_buffer_set_text(key, "sk-model-fixture", -1);
     g_assert_cmpstr(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.model)), ==, "whisper-1");
     if (app.model_timer) {
         g_source_remove(app.model_timer);

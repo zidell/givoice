@@ -117,8 +117,9 @@ when the user asks:
 
 In Settings, keys longer than 20 characters show the first and last 10 characters.
 Each hidden character is shown as one asterisk. Shorter keys and 20-character
-keys are fully masked. Click the preview to replace the key in a password field.
-The preview is for display only. Never paste the masked text as a credential.
+keys are fully masked. The ordinary text field shows the entire key during editing,
+including after pasting or moving to another control. Save and reopen Settings to
+see the masked value again. Cancel discards unsaved changes.
 
 On macOS/Windows, choose the engine at the top of Settings. API engines show one
 key field and one Create Key button for the selected service. Each service's key

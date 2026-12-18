@@ -5,7 +5,7 @@ use crate::{
     transcriber,
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     mem, ptr,
     sync::{
         atomic::{AtomicBool, AtomicIsize, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering},
@@ -65,7 +65,6 @@ const ID_REPLACEMENT_HELP: usize = 210;
 const ID_ENGINE: usize = 211;
 const ID_LANGUAGE: usize = 212;
 const ID_SHORTCUTS: usize = 213;
-const ID_KEY_PREVIEW: usize = 214;
 const GIVOICE_INPUT_MARKER: usize = 0x47495643;
 const SYSTEM_STATUS_MESSAGE: u32 = WM_APP + 6;
 const ENGINES: [(Engine, &str); 3] = [
@@ -323,7 +322,7 @@ struct Dialog {
     api_keys: HashMap<String, String>,
     changing_engine: bool,
     api_key: HWND,
-    key_preview: HWND,
+    edited_providers: HashSet<String>,
     model: HWND,
     model_hint: HWND,
     api_label: HWND,
@@ -814,7 +813,7 @@ unsafe extern "system" fn root_proc(
             if !dialog.is_null() {
                 let controls = dialog_state(dialog);
                 if result.request_id == controls.request_id
-                    && text(controls.api_key).trim() == result.key
+                    && current_key(controls) == result.key
                 {
                     controls.pending_key = None;
                     EnableWindow(controls.refresh, 1);
@@ -1945,24 +1944,13 @@ unsafe fn show_settings(root: HWND) {
     let api_key = control(
         dialog,
         "EDIT",
-        &settings.api_key,
-        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
-        165,
-        26,
-        365,
-        26,
-        ID_API_KEY,
-    );
-    let key_preview = control(
-        dialog,
-        "BUTTON",
         "",
-        WS_CHILD | WS_TABSTOP | BS_MULTILINE as u32,
+        WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32,
         165,
         11,
         365,
         58,
-        ID_KEY_PREVIEW,
+        ID_API_KEY,
     );
     let key_button = control(
         dialog,
@@ -2287,7 +2275,7 @@ unsafe fn show_settings(root: HWND) {
         api_keys: saved_keys,
         changing_engine: false,
         api_key,
-        key_preview,
+        edited_providers: HashSet::new(),
         model,
         model_hint,
         api_label,
@@ -2437,7 +2425,7 @@ unsafe fn cached_or_refresh_models(hwnd: HWND) {
         return;
     }
     let controls = dialog_state(hwnd);
-    let key = text(controls.api_key).trim().to_owned();
+    let key = current_key(controls).to_owned();
     if provider(&key) != controls.shown_provider {
         SetWindowTextW(
             controls.model_hint,
@@ -2496,30 +2484,28 @@ fn key_preview_preserves_length_and_masks_short_keys() {
     assert_eq!(masked_api_key(&key), key.replace('b', "*"));
 }
 
-unsafe fn show_key_preview(state: &Dialog) {
-    let key = text(state.api_key);
-    let masked = masked_api_key(key.trim());
-    // A native multiline button needs explicit breaks for unspaced keys.
-    let lines = masked.chars().collect::<Vec<_>>()
-        .chunks(55)
-        .map(|line| line.iter().collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\r\n");
-    SetWindowTextW(state.key_preview, wide(&lines.replace('&', "&&")).as_ptr());
-    let enabled = state.shown_provider.is_some();
-    ShowWindow(state.api_key, if enabled && masked.is_empty() { SW_SHOW } else { SW_HIDE });
-    ShowWindow(state.key_preview, if enabled && !masked.is_empty() { SW_SHOW } else { SW_HIDE });
+fn key_display(key: &str, edited: bool) -> String {
+    if edited { key.to_owned() } else { masked_api_key(key) }
+}
+
+#[test]
+fn pasted_key_stays_visible_until_dialog_reopens() {
+    let pasted = "0123456789ABCabcdefghij";
+    assert_eq!(key_display(pasted, true), pasted);
+    assert_eq!(key_display(pasted, false), "0123456789***abcdefghij");
+}
+
+fn current_key(state: &Dialog) -> &str {
+    state.shown_provider
+        .and_then(|provider| state.api_keys.get(provider.code()))
+        .map(String::as_str)
+        .unwrap_or_default()
 }
 
 unsafe fn update_provider(dialog: HWND) {
     let state = dialog_state(dialog);
     let next = selected_engine(dialog).provider("");
     if state.shown_provider != next {
-        if let Some(previous) = state.shown_provider {
-            state
-                .api_keys
-                .insert(previous.code().into(), text(state.api_key).trim().into());
-        }
         if state.shown_provider.is_some() {
             let selected = selected_model(state.model);
             if !selected.is_empty() {
@@ -2533,13 +2519,10 @@ unsafe fn update_provider(dialog: HWND) {
         }
         state.shown_provider = next;
         state.changing_engine = true;
-        let key = next
-            .and_then(|provider| state.api_keys.get(provider.code()))
-            .cloned()
-            .unwrap_or_default();
-        SetWindowTextW(state.api_key, wide(&key).as_ptr());
+        let displayed = key_display(current_key(state),
+            next.is_some_and(|p| state.edited_providers.contains(p.code())));
+        SetWindowTextW(state.api_key, wide(&displayed).as_ptr());
         state.changing_engine = false;
-        show_key_preview(state);
         SendMessageW(state.model, CB_RESETCONTENT, 0, 0);
         let saved = match next {
             Some(Provider::OpenAi) => &state.openai_model,
@@ -2557,6 +2540,7 @@ unsafe fn update_provider(dialog: HWND) {
     EnableWindow(state.keyterms, i32::from(next.is_some()));
     for control in [
         state.api_label,
+        state.api_key,
         state.model_label,
         state.model,
         state.model_hint,
@@ -2707,16 +2691,25 @@ unsafe extern "system" fn dialog_proc(
                     }
                 }
                 ID_REPLACEMENT_HELP => info(hwnd, &replacement_help()),
-                ID_KEY_PREVIEW => {
+                ID_API_KEY if (wparam >> 16) == EN_SETFOCUS as usize => {
                     let state = dialog_state(hwnd);
-                    ShowWindow(state.key_preview, SW_HIDE);
-                    ShowWindow(state.api_key, SW_SHOW);
-                    SetFocus(state.api_key);
-                    SendMessageW(state.api_key, EM_SETSEL, 0, -1);
+                    if let Some(provider) = state.shown_provider {
+                        if state.edited_providers.insert(provider.code().into()) {
+                            state.changing_engine = true;
+                            SetWindowTextW(state.api_key, wide(current_key(state)).as_ptr());
+                            SendMessageW(state.api_key, EM_SETSEL, 0, -1);
+                            state.changing_engine = false;
+                        }
+                    }
                 }
                 ID_API_KEY if (wparam >> 16) == EN_CHANGE as usize => {
-                    if dialog_state(hwnd).changing_engine {
+                    let state = dialog_state(hwnd);
+                    if state.changing_engine {
                         return 0;
+                    }
+                    if let Some(provider) = state.shown_provider {
+                        state.edited_providers.insert(provider.code().into());
+                        state.api_keys.insert(provider.code().into(), text(state.api_key).trim().into());
                     }
                     dialog_state(hwnd).request_id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
                     dialog_state(hwnd).pending_key = None;
@@ -2729,7 +2722,6 @@ unsafe extern "system" fn dialog_proc(
                     SetTimer(hwnd, 2, 500, None);
                 }
                 ID_API_KEY if (wparam >> 16) == EN_KILLFOCUS as usize => {
-                    show_key_preview(dialog_state(hwnd));
                     cached_or_refresh_models(hwnd)
                 }
                 ID_MODEL if (wparam >> 16) == CBN_SELCHANGE as usize => model_changed(hwnd),
@@ -2769,13 +2761,8 @@ unsafe fn save_dialog(hwnd: HWND) {
     let root = dialog.root;
     let mut updated = app(root).settings.clone();
     updated.transcription_engine = selected_engine(hwnd);
-    updated.api_key = text(dialog.api_key).trim().into();
-    if let Some(provider) = dialog.shown_provider {
-        dialog
-            .api_keys
-            .insert(provider.code().into(), updated.api_key.clone());
-    } else {
-        updated.api_key = app(root).settings.api_key.clone();
+    if dialog.shown_provider.is_some() {
+        updated.api_key = current_key(dialog).into();
     }
     updated.api_keys = dialog.api_keys.clone();
     updated.openai_model = dialog.openai_model.clone();
@@ -2852,7 +2839,7 @@ unsafe fn refresh_models(hwnd: HWND, preserve: bool) {
     update_provider(hwnd);
     let dialog = dialog_state(hwnd);
     let mut settings = app(dialog.root).settings.clone();
-    settings.api_key = text(dialog.api_key).trim().into();
+    settings.api_key = current_key(dialog).into();
     settings.transcription_engine = selected_engine(hwnd);
     if provider(&settings.api_key) != dialog.shown_provider {
         SetWindowTextW(
