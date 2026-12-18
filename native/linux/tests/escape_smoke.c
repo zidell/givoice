@@ -8,7 +8,7 @@ static int record_presses, record_releases;
 static int alt_presses, alt_releases;
 static int stage, cancels, presses, releases, result=1;
 static int submits, space_presses, space_releases;
-static int bypass_spaces, enter_presses, enter_releases;
+static int bypass_enters, enter_presses, enter_releases;
 static GtkWidget *window;
 static void event(const char *id, gboolean down, void *user) {
     (void)user;
@@ -84,25 +84,25 @@ static gboolean tick(void *user) {
     case 13: stage=18;break;
 #endif
     case 19: portal_capture_submit(&p,TRUE);break;
-    case 20: CHECK(key(GDK_KEY_space,TRUE));break;
-    case 21: CHECK(submits==1 && p.submit_down);CHECK(space_presses==0);CHECK(key(GDK_KEY_space,TRUE));break;
-    case 22: CHECK(submits==1);CHECK(key(GDK_KEY_space,FALSE));break;
-    case 23: CHECK(!p.submit_down);CHECK(space_presses==0 && space_releases==0);break;
-    case 24: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
-    case 25: CHECK(space_presses==1 && space_releases==1);portal_capture_submit(&p,TRUE);break;
-    case 26: CHECK(key(GDK_KEY_Shift_L,TRUE));CHECK(key(GDK_KEY_space,TRUE));break;
-    case 27: CHECK(submits==1 && space_presses>=2);CHECK(key(GDK_KEY_space,FALSE));CHECK(key(GDK_KEY_Shift_L,FALSE));break;
-    case 28: CHECK(space_presses==space_releases);bypass_spaces=space_presses;break;
-    case 29: CHECK(key(GDK_KEY_space,TRUE));break;
-    case 30: CHECK(submits==2 && p.submit_down);CHECK(key(GDK_KEY_space,FALSE));break;
-    case 31: CHECK(!p.submit_down);CHECK(space_presses==bypass_spaces && space_releases==bypass_spaces);break;
-    case 32: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
-    case 33: CHECK(space_presses==bypass_spaces+1 && space_releases==bypass_spaces+1);break;
+    case 20: CHECK(key(GDK_KEY_Return,TRUE));break;
+    case 21: CHECK(submits==1 && p.submit_down);CHECK(enter_presses==0);CHECK(key(GDK_KEY_Return,TRUE));break;
+    case 22: CHECK(submits==1);CHECK(key(GDK_KEY_Return,FALSE));break;
+    case 23: CHECK(!p.submit_down);CHECK(enter_presses==0 && enter_releases==0);break;
+    case 24: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
+    case 25: CHECK(enter_presses==1 && enter_releases==1);portal_capture_submit(&p,TRUE);break;
+    case 26: CHECK(key(GDK_KEY_Shift_L,TRUE));CHECK(key(GDK_KEY_Return,TRUE));break;
+    case 27: CHECK(submits==1 && enter_presses>=2);CHECK(key(GDK_KEY_Return,FALSE));CHECK(key(GDK_KEY_Shift_L,FALSE));break;
+    case 28: CHECK(enter_presses==enter_releases);bypass_enters=enter_presses;break;
+    case 29: CHECK(key(GDK_KEY_KP_Enter,TRUE));break;
+    case 30: CHECK(submits==2 && p.submit_down);CHECK(key(GDK_KEY_KP_Enter,FALSE));break;
+    case 31: CHECK(!p.submit_down);CHECK(enter_presses==bypass_enters && enter_releases==bypass_enters);break;
+    case 32: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
+    case 33: CHECK(enter_presses==bypass_enters+1 && enter_releases==bypass_enters+1);break;
     case 34: portal_capture_submit(&p,TRUE);break;
-    case 35: CHECK(key(GDK_KEY_Return,TRUE));CHECK(key(GDK_KEY_Return,FALSE));break;
-    case 36: CHECK(key(GDK_KEY_KP_Enter,TRUE));CHECK(key(GDK_KEY_KP_Enter,FALSE));break;
-    case 37: CHECK(submits==2 && enter_presses==2 && enter_releases==2);portal_capture_submit(&p,FALSE);break;
-    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Space submit, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
+    case 35: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 36: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 37: CHECK(submits==2 && space_presses==2 && space_releases==2);portal_capture_submit(&p,FALSE);break;
+    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Enter/KP_Enter submit, repeats/releases swallowed, Shift+Enter/idle Enter/Space delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
     }
     stage++;return G_SOURCE_CONTINUE;
 }

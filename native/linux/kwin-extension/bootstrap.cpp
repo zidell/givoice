@@ -16,7 +16,8 @@ public:
             effects.asyncCall("unloadEffect", "givoice-input");
             effects.asyncCall("unloadEffect", "givoice-shortcuts");
             effects.asyncCall("unloadEffect", "givoice-shortcuts-v4");
-            effects.asyncCall("loadEffect", "givoice-shortcuts-v5");
+            effects.asyncCall("unloadEffect", "givoice-shortcuts-v5");
+            effects.asyncCall("loadEffect", "givoice-shortcuts-v6");
         });
     }
 };

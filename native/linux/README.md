@@ -103,18 +103,18 @@ Previously granted keyboard access is restored from the desktop-specific token.
    recording until the next press. The recording button and tray menu always use toggle mode. Recording started from the app UI produces a
    result for manual copying on normal stop, because that UI has keyboard focus.
 
-During toggle recording with a visible widget, plain Space
+During toggle recording with a visible widget, plain Enter (including keypad Enter)
 finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
-`auto_send=false` keeps appending without sending. Pressing Space immediately plays the same
+`auto_send=false` keeps appending without sending. Pressing Enter immediately plays the same
 start sound and volume as the initial recording; automatic next turns start silently.
-Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Enter, modified Space, and hold-to-record are unaffected. Escape cancels
-continuation. Empty/whitespace-only results skip input and start the next turn;
-actual transcription/input errors stop continuation. The existing
-GNOME Shell/KWin input integration captures Space before it reaches the target
+Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Space, modified Enter, and hold-to-record are unaffected. Escape cancels
+continuation. Empty or whitespace-only turns send one Enter regardless of `auto_send` and resume recording.
+Transcription/input errors stop continuation. The existing
+GNOME Shell/KWin input integration captures Enter before it reaches the target
 app and retains repeats/key-up. `native/linux/test.sh --turn` checks production
 turn handling with fake transcription/input and no microphone, network or desktop
-key injection. `--kde-escape` also checks Space capture, Enter passthrough, and modifier bypass
+key injection. `--kde-escape` also checks Enter/keypad Enter capture, Space passthrough, and modifier bypass
 in a private focused test window.
 
 On GNOME and KDE Plasma Wayland the app uses the **GlobalShortcuts**, **RemoteDesktop** (keyboard),
@@ -242,7 +242,7 @@ Log in again after the initial helper installation, or load the bootstrap in KWi
 Givoice also requests helper loading at startup. The helper observes Givoice's
 D-Bus recording state, releases its cancellation state when the app exits, and
 keeps a consumed Escape held through key-up without touching the recording shortcut.
-The Space-turn helper uses a new plugin ID (`givoice-shortcuts-v5`) so KWin
+The Enter-turn helper uses a new plugin ID (`givoice-shortcuts-v6`) so KWin
 does not reuse an older library cached in the current session. Startup unloads
 the earlier helper before loading this one.
 

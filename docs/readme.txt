@@ -151,16 +151,15 @@ The removed bar's space and excess right padding are removed. Edge padding is
 
 ### Shortcuts
 
-During toggle recording with the widget visible, plain Space
+During toggle recording with the widget visible, plain Enter (including keypad Enter)
 ends the current turn, transcribes and pastes it, then
 starts the next toggle recording after input finishes. auto_send controls whether
 Enter is sent after pasting: false keeps appending text without sending. Pressing
-Space immediately plays the same recording-start sound at the configured volume; automatic next turns start silently.
+Enter immediately plays the same recording-start sound at the configured volume; automatic next turns start silently.
 Output muting waits until the cue ends, even if the next recording starts earlier.
-Hold-to-record, a hidden widget, Enter, and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
+Hold-to-record, a hidden widget, Space, and modified Enter (such as Shift+Enter) keep their normal behavior. Escape cancels
 the current action and automatic continuation. Empty or whitespace-only results
-skip input and continue the next turn without
-sending Enter. Transcription/input failures still stop continuation. On Linux this
+send one Enter regardless of auto_send and resume recording. Transcription/input failures still stop continuation. On Linux this
 uses the same bundled GNOME/KWin integration as global Escape cancellation.
 
 - macOS: `right_command` (default), `left_cmd`, `right_option`, `left_option`,

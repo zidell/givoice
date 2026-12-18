@@ -607,14 +607,14 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
         let recording_key = recording_key_enabled(physical) || HELD_TRIGGER.load(Ordering::Relaxed) as u32 == physical;
         let root = ROOT.load(Ordering::Relaxed) as HWND;
-        if physical == VK_SPACE as u32 && !root.is_null() {
+        if physical == VK_RETURN as u32 && !root.is_null() {
             let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
             let modified = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .iter().any(|key| GetAsyncKeyState(*key as i32) < 0);
             if held || (down && !modified && SUBMIT_CAPTURE.load(Ordering::Relaxed)) {
                 SUBMIT_DOWN_CAPTURED.store(down, Ordering::Relaxed);
                 if !down || !held {
-                    PostMessageW(root, KEY_MESSAGE, VK_SPACE as usize, down as isize);
+                    PostMessageW(root, KEY_MESSAGE, VK_RETURN as usize, down as isize);
                 }
                 return 1;
             }
@@ -1228,7 +1228,7 @@ unsafe fn handle_key_inner(hwnd: HWND, key: u32, down: bool) {
         }
         return;
     }
-    if key == VK_SPACE as u32 {
+    if key == VK_RETURN as u32 {
         if down && app(hwnd).recording.is_some() && app(hwnd).toggle_recording {
             app(hwnd).continue_turn = true;
             stop(hwnd, false);
@@ -1412,22 +1412,27 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
             return;
         }
     };
-    if std::fs::metadata(&wav)
-        .map(|meta| meta.len() <= 44)
-        .unwrap_or(true)
-    {
-        app(hwnd).restart_after_paste = app(hwnd).continue_turn;
+    let empty = match std::fs::metadata(&wav) {
+        Ok(meta) => meta.len() <= 44,
+        Err(error) => {
+            app(hwnd).continue_turn = false;
+            set_status(hwnd, &format!("녹음 파일 오류: {error}"));
+            settle_overlay(hwnd);
+            return;
+        }
+    };
+    if empty {
         let _ = std::fs::remove_file(&wav);
-        set_status(hwnd, "녹음된 음성이 없습니다");
-        if !maybe_start_next_turn(hwnd) { settle_overlay(hwnd); }
-        return;
+        if !app(hwnd).continue_turn {
+            set_status(hwnd, "녹음된 음성이 없습니다");
+            settle_overlay(hwnd);
+            return;
+        }
+    } else {
+        crate::debug_log::log(|| {
+            format!("recording saved={}", wav.file_name().unwrap_or_default().to_string_lossy())
+        });
     }
-    crate::debug_log::log(|| {
-        format!(
-            "recording saved={}",
-            wav.file_name().unwrap_or_default().to_string_lossy()
-        )
-    });
     let cancelled = Arc::new(AtomicBool::new(false));
     app(hwnd).next_job += 1;
     let job = app(hwnd).next_job;
@@ -1438,6 +1443,10 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
         cancelled: cancelled.clone(),
         result: None,
     });
+    if empty {
+        complete_job(hwnd, job, Ok(String::new()));
+        return;
+    }
     let settings = app(hwnd).settings.clone();
     if limit_reached {
         set_status(hwnd, "시간 제한 도달 · 변환 중");
@@ -1505,21 +1514,22 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
             let text = app(hwnd).settings.apply_replacements(&transcript);
-            if text.trim().is_empty() {
-                if resume { app(hwnd).restart_after_paste = true; }
-                crate::debug_log::log(|| "transcription completed with empty text".into());
+            let blank = text.trim().is_empty();
+            if blank && !resume {
                 set_status(hwnd, "인식된 음성이 없습니다");
                 return;
             }
             crate::debug_log::log(|| {
-                format!(
-                    "transcription completed characters={}",
-                    text.chars().count()
-                )
+                format!("transcription completed characters={}", text.chars().count())
             });
-            app(hwnd).last_result = Some(text.clone());
             if resume { app(hwnd).restart_after_paste = true; }
-            match paste(hwnd, &text, app(hwnd).settings.auto_send) {
+            let input = if blank {
+                paste(hwnd, "[enter]", false)
+            } else {
+                app(hwnd).last_result = Some(text.clone());
+                paste(hwnd, &text, app(hwnd).settings.auto_send)
+            };
+            match input {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
                     app(hwnd).continue_turn = false;
