@@ -72,7 +72,7 @@ replacements = []
 
 # 필러 단어 자동 제거 여부 (um, uh, 어, 음, 그 등)
 # 기본값: true
-# ElevenLabs scribe_v2 / scribe_v2_medical 모델에서만 적용됩니다.
+# ElevenLabs scribe_v3 / scribe_v2 / scribe_v2_medical 모델에서만 적용됩니다.
 # true  → ElevenLabs 서버 측에서 필러 단어를 제거한 결과 반환
 # false → 발화 그대로 받아쓰기 (회의록·인터뷰 등 원문이 필요한 경우)
 no_verbatim = true
@@ -89,8 +89,8 @@ transcription_engine = "auto"
 # OpenAI: sk-..., ElevenLabs: sk_..., Groq: gsk_...
 # OpenAI 전사 모델 이름 (문자열, 기본 gpt-transcribe)
 openai_model = "gpt-transcribe"
-# ElevenLabs 전사 모델 이름 (문자열, 기본 scribe_v2)
-elevenlabs_model = "scribe_v2"
+# ElevenLabs 전사 모델 이름 (문자열, 기본 scribe_v3)
+elevenlabs_model = "scribe_v3"
 # Groq 전사 모델 이름 (문자열, 기본 whisper-large-v3-turbo)
 groq_model = "whisper-large-v3-turbo"
 

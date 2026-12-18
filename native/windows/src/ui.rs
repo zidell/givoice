@@ -2445,7 +2445,7 @@ unsafe fn update_no_verbatim(dialog: HWND) {
     let state = dialog_state(dialog);
     let model = selected_model(state.model);
     let enabled = state.shown_provider == Some(Provider::ElevenLabs)
-        && matches!(model.as_str(), "scribe_v2" | "scribe_v2_medical");
+        && Settings::supports_no_verbatim(model.as_str());
     EnableWindow(state.no_verbatim, i32::from(enabled));
 }
 

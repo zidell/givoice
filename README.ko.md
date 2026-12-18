@@ -98,7 +98,7 @@ macOS·Windows는 설정 맨 위에서 엔진을 선택하고, 서비스마다 �
 | 공급자 | API 키 접두사 | 기본 모델 |
 | --- | --- | --- |
 | OpenAI | `sk-` | `gpt-transcribe` |
-| ElevenLabs | `sk_` | `scribe_v2` |
+| ElevenLabs | `sk_` | `scribe_v3` |
 | Groq | `gsk_` | `whisper-large-v3-turbo` |
 
 Groq는 OpenAI 호환 전사 API를 사용합니다. 설정에서 Groq를 선택하고 **키 생성 ↗**으로 API 키를 발급받아 입력하면 모델 목록을 불러올 수 있습니다.

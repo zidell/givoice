@@ -88,7 +88,7 @@ On macOS/Windows, choose the engine at the top of Settings; each API service ret
 | Provider | API key prefix | Default model |
 | --- | --- | --- |
 | OpenAI | `sk-` | `gpt-transcribe` |
-| ElevenLabs | `sk_` | `scribe_v2` |
+| ElevenLabs | `sk_` | `scribe_v3` |
 | Groq | `gsk_` | `whisper-large-v3-turbo` |
 
 Groq uses an OpenAI-compatible transcription API. Select Groq and use **Create Key ↗** in Settings; after entering the key, you can load the model list.

@@ -79,7 +79,7 @@ enum ModelCatalog {
             let supported: Bool
             switch provider {
             case .openAI: supported = id.contains("transcribe") || id == "whisper-1"
-            case .elevenLabs: supported = id.hasPrefix("scribe")
+            case .elevenLabs: supported = id.hasPrefix("scribe") && !id.hasSuffix("_live") && !id.contains("realtime")
             case .groq: supported = id.hasPrefix("whisper-")
             }
             return supported && id.range(of: "-[0-9]{4}-[0-9]{2}-[0-9]{2}$",

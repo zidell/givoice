@@ -73,7 +73,7 @@ macOS・Windowsでは設定の先頭でエンジンを選び、サービスご�
 | プロバイダー | APIキー接頭辞 | 既定モデル |
 | --- | --- | --- |
 | OpenAI | `sk-` | `gpt-transcribe` |
-| ElevenLabs | `sk_` | `scribe_v2` |
+| ElevenLabs | `sk_` | `scribe_v3` |
 | Groq | `gsk_` | `whisper-large-v3-turbo` |
 
 GroqはOpenAI互換の文字起こしAPIを使います。設定でGroqを選び、右側のキー作成ボタンからAPIキーを作成して入力すると、モデル一覧を読み込めます。

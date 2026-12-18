@@ -74,7 +74,7 @@ En macOS/Windows se elige el motor en Configuración y se conservan la clave y e
 | Proveedor | Prefijo de clave de API | Modelo predeterminado |
 | --- | --- | --- |
 | OpenAI | `sk-` | `gpt-transcribe` |
-| ElevenLabs | `sk_` | `scribe_v2` |
+| ElevenLabs | `sk_` | `scribe_v3` |
 | Groq | `gsk_` | `whisper-large-v3-turbo` |
 
 Groq usa una API de transcripción compatible con OpenAI. Selecciona Groq y utiliza el botón para crear una clave en Configuración; después de introducirla podrás cargar la lista de modelos.

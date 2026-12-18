@@ -72,7 +72,7 @@ macOS/Windows 在设置顶部选择引擎，并分别保存各服务的密钥和
 | 提供商 | API 密钥前缀 | 默认模型 |
 | --- | --- | --- |
 | OpenAI | `sk-` | `gpt-transcribe` |
-| ElevenLabs | `sk_` | `scribe_v2` |
+| ElevenLabs | `sk_` | `scribe_v3` |
 | Groq | `gsk_` | `whisper-large-v3-turbo` |
 
 Groq 使用兼容 OpenAI 的转写 API。在设置中选择 Groq，再使用右侧的创建密钥按钮；输入密钥后即可载入模型列表。

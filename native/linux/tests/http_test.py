@@ -25,7 +25,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key=self.headers.get('xi-api-key') or self.headers.get('Authorization', '').removeprefix('Bearer ')
         if key=='gsk_denied':
             self.send_response(403);self.end_headers();self.wfile.write(b'PRIVATE SERVER DETAIL');return
-        if key=='sk_fixture': body=[{'model_id':'scribe_v2'}, {'model_id':'voice_other'}, {'model_id':'scribe_v1'}, {'model_id':'scribe_v2'}]
+        if key=='sk_fixture': body=[{'model_id':'scribe_v3'}, {'model_id':'scribe_v3_live'}, {'model_id':'scribe_v2'}, {'model_id':'voice_other'}, {'model_id':'scribe_v1'}, {'model_id':'scribe_v2'}]
         elif key=='gsk_fixture': body={'data':[{'id':'whisper-large-v3-turbo'}, {'id':'llama-3'}, {'id':'whisper-large-v3'}]}
         else: body={'data':[{'id':'gpt-4o-transcribe'}, {'id':'gpt-4o-mini-transcribe'}, {'id':'whisper-1'}, {'id':'gpt-4o'}, {'id':'gpt-4o-mini-transcribe-2025-01-01'}, {'id':'gpt-realtime-transcribe'}, {'id':'gpt-4o-transcribe'}, {'id':42}]}
         self.send_response(200);self.end_headers();self.wfile.write(json.dumps(body).encode())
@@ -51,7 +51,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert audio[:4] == bytes.fromhex('1a45dfa3')
             assert b'A_OPUS' in audio and b'OpusHead' in audio
             model = fields['model_id' if eleven else 'model'][0].decode()
-            if model == 'scribe_v2': assert fields['no_verbatim'] == [b'true']
+            if model in ('scribe_v3', 'scribe_v2', 'scribe_v2_medical'):
+                assert fields['no_verbatim'] == [b'true']
+            else:
+                assert 'no_verbatim' not in fields
             requests.append((model, len(audio)))
             status = 401 if model == 'mock-http-error' else 200
             body = {'text': '  안녕 [noise] 우분투  '}
@@ -99,7 +102,8 @@ def run(key, model, size='small', success=True):
 try:
     for key in ('gsk_fixture', 'sk-fixture', 'sk_fixture'):
         run(key, 'mock-ok')
-    run('sk_fixture','scribe_v2')
+    for model in ('scribe_v3', 'scribe_v2', 'scribe_v2_medical', 'scribe_v1'):
+        run('sk_fixture', model)
     run('gsk_fixture', 'mock-large', 'large')
     chunks = [n for model, n in requests if model == 'mock-large']
     assert len(chunks) == 1 and sum(chunks) < 25 * 1024 * 1024 / 10
@@ -107,7 +111,7 @@ try:
         run('gsk_fixture', model, success=False)
     for key, expected in (
         ('sk-fixture', ['gpt-4o-mini-transcribe','gpt-4o-transcribe','whisper-1']),
-        ('sk_fixture', ['scribe_v1','scribe_v2']),
+        ('sk_fixture', ['scribe_v1','scribe_v2','scribe_v3']),
         ('gsk_fixture', ['whisper-large-v3','whisper-large-v3-turbo'])):
         result=subprocess.run([binary,key,'unused','models'],env=env,text=True,capture_output=True,timeout=30)
         assert result.returncode==0, result.stderr

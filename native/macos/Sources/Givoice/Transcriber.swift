@@ -284,7 +284,7 @@ private func makeFields(settings: Settings, provider: TranscriptionProvider) -> 
     }
     var fields = [("model_id", settings.elevenLabsModel), ("language_code", settings.language)]
     for term in settings.keyterms { fields.append(("keyterms", term)) }
-    if settings.elevenLabsModel == "scribe_v2" || settings.elevenLabsModel == "scribe_v2_medical" {
+    if Settings.supportsNoVerbatim(settings.elevenLabsModel) {
         fields.append(("no_verbatim", settings.noVerbatim ? "true" : "false"))
     }
     return fields

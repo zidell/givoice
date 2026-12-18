@@ -56,6 +56,7 @@ static void settings(void) {
                    "{\"api_key\":\"gsk_old_dummy\",\"metadata\":{\"keep\":true},\"revision\":7}");
     Settings a, b;
     settings_init(&a);
+    g_assert_cmpstr(a.models[PROVIDER_ELEVENLABS], ==, "scribe_v3");
     settings_init(&b);
     g_free(a.api_key);
     a.api_key = g_strdup("gsk_dummy");

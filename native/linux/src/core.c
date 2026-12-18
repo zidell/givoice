@@ -144,8 +144,7 @@ static char *transcribe_single(const char *path, const Settings *s, GCancellable
             field(mime, "prompt", prompt);
         }
     }
-    if (p == PROVIDER_ELEVENLABS &&
-        (g_str_equal(s->models[p], "scribe_v2") || g_str_equal(s->models[p], "scribe_v2_medical")))
+    if (p == PROVIDER_ELEVENLABS && supports_no_verbatim(s->models[p]))
         field(mime, "no_verbatim", s->no_verbatim ? "true" : "false");
     curl_mimepart *part = curl_mime_addpart(mime);
     curl_mime_name(part, "file");
@@ -408,12 +407,17 @@ void prune_recordings(const char *dir, int hours) {
     }
 }
 
+gboolean supports_no_verbatim(const char *model) {
+    return g_str_equal(model, "scribe_v3") || g_str_equal(model, "scribe_v2") ||
+           g_str_equal(model, "scribe_v2_medical");
+}
+
 static gboolean transcription_model(Provider p, const char *name) {
     gboolean supported = p == PROVIDER_ELEVENLABS ? g_str_has_prefix(name, "scribe")
                          : p == PROVIDER_GROQ
                              ? g_str_has_prefix(name, "whisper-")
                              : (strstr(name, "transcribe") || g_str_equal(name, "whisper-1"));
-    return supported && !strstr(name, "realtime") &&
+    return supported && !strstr(name, "realtime") && !g_str_has_suffix(name, "_live") &&
            !g_regex_match_simple("-[0-9]{4}-[0-9]{2}-[0-9]{2}$", name, 0, 0);
 }
 static gint compare_models(gconstpointer a, gconstpointer b) {

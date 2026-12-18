@@ -213,10 +213,7 @@ fn multipart(settings: &Settings, provider: Provider, boundary: &str, format: &s
         for term in &settings.keyterms {
             field("keyterms", term);
         }
-        if matches!(
-            settings.elevenlabs_model.as_str(),
-            "scribe_v2" | "scribe_v2_medical"
-        ) {
+        if Settings::supports_no_verbatim(&settings.elevenlabs_model) {
             field(
                 "no_verbatim",
                 if settings.no_verbatim {
@@ -553,7 +550,9 @@ pub fn models(settings: &Settings) -> Result<Vec<String>, String> {
         .filter(|name| {
             let supported = match provider {
                 Provider::OpenAi => name.contains("transcribe") || *name == "whisper-1",
-                Provider::ElevenLabs => name.starts_with("scribe"),
+                Provider::ElevenLabs => {
+                    name.starts_with("scribe") && !name.ends_with("_live") && !name.contains("realtime")
+                }
                 Provider::Groq => name.starts_with("whisper-"),
             };
             supported && !has_date_suffix(name)
@@ -668,7 +667,7 @@ mod tests {
         settings.api_key = "sk_elevenlabs_example".into();
         let (elevenlabs, _) = multipart(&settings, Provider::ElevenLabs, "boundary", "webm");
         let elevenlabs = String::from_utf8(elevenlabs).unwrap();
-        assert!(elevenlabs.contains("name=\"model_id\"\r\n\r\nscribe_v2"));
+        assert!(elevenlabs.contains("name=\"model_id\"\r\n\r\nscribe_v3"));
         assert!(elevenlabs.contains("name=\"no_verbatim\""));
         assert!(!elevenlabs.contains("name=\"prompt\""));
 

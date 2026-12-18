@@ -16,6 +16,7 @@ char *settings_path(const char *dir);
 gboolean settings_load(Settings *s, const char *dir, GError **error);
 gboolean settings_save(const Settings *s, const char *dir, GError **error);
 Provider provider_from_key(const char *key);
+gboolean supports_no_verbatim(const char *model);
 char *clean_text(const char *text);
 char *apply_replacements(const char *text, const char *rules);
 gboolean wav_header(FILE *file, guint32 bytes);

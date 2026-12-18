@@ -1030,8 +1030,7 @@ static void selected_model(GtkComboBox *widget, void *user) {
     const char *id = gtk_combo_box_get_active_id(widget);
     if (app.no_verbatim)
         gtk_widget_set_sensitive(app.no_verbatim, app.model_provider == PROVIDER_ELEVENLABS && id &&
-                                                      (g_str_equal(id, "scribe_v2") ||
-                                                       g_str_equal(id, "scribe_v2_medical")));
+                                                      supports_no_verbatim(id));
     if (id && app.model_provider) {
         g_free(app.draft_models[app.model_provider]);
         app.draft_models[app.model_provider] = g_strdup(id);
@@ -1051,7 +1050,7 @@ static void populate_models(Provider p, char **names) {
 }
 static void default_models(Provider p) {
     char *openai[] = {"gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1", NULL};
-    char *elevenlabs[] = {"scribe_v2", "scribe_v1", NULL};
+    char *elevenlabs[] = {"scribe_v3", "scribe_v2", "scribe_v1", NULL};
     char *groq[] = {"whisper-large-v3-turbo", "whisper-large-v3", NULL};
     populate_models(p, p == PROVIDER_OPENAI       ? openai
                        : p == PROVIDER_ELEVENLABS ? elevenlabs

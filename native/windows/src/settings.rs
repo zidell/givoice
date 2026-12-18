@@ -109,7 +109,7 @@ impl Default for Settings {
             overlay_position: crate::overlay::DEFAULT_POSITION.into(),
             legacy_play_recording_start_sound: None,
             openai_model: "gpt-transcribe".into(),
-            elevenlabs_model: "scribe_v2".into(),
+            elevenlabs_model: "scribe_v3".into(),
             groq_model: "whisper-large-v3-turbo".into(),
             api_key: String::new(),
             api_keys: Default::default(),
@@ -125,6 +125,10 @@ pub fn directory() -> PathBuf {
 }
 
 impl Settings {
+    pub fn supports_no_verbatim(model: &str) -> bool {
+        matches!(model, "scribe_v3" | "scribe_v2" | "scribe_v2_medical")
+    }
+
     pub fn recording_shortcuts(&self) -> Vec<String> {
         if self.shortcuts.is_empty() { vec![self.shortcut.clone()] } else { self.shortcuts.clone() }
     }

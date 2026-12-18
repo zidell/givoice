@@ -46,8 +46,12 @@ struct Settings {
     var recordingStartSoundVolume = 100
     var overlayPosition = "bottom_center"
     var openAIModel = "gpt-transcribe"
-    var elevenLabsModel = "scribe_v2"
+    var elevenLabsModel = "scribe_v3"
     var groqModel = "whisper-large-v3-turbo"
+
+    static func supportsNoVerbatim(_ model: String) -> Bool {
+        ["scribe_v3", "scribe_v2", "scribe_v2_medical"].contains(model)
+    }
 
     static let defaultLogRetentionHours = 168
     static let logRetentionOptions = [1, 24, 168, 720]

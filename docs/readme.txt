@@ -96,9 +96,9 @@ template can supply different values; keep those unless the user requests a chan
 | Mute system output while recording | `mute_during_recording` | Boolean; default `true` |
 | Recording start sound volume | `recording_start_sound_volume` | Integer percent, `0`–`200`; `0` disables it; default `100`; Linux sound follows system output mute |
 | Recording widget placement | `overlay_position` | `hidden`, or `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; prefix any of the seven positions with `minimal_` for a compact time/volume widget near the edge; default `bottom_center` |
-| Remove filler words | `no_verbatim` | Boolean; default `true`; sent only to ElevenLabs `scribe_v2` / `scribe_v2_medical` |
+| Remove filler words | `no_verbatim` | Boolean; default `true`; sent only to ElevenLabs `scribe_v3` / `scribe_v2` / `scribe_v2_medical` |
 | OpenAI model | `openai_model` | String; code default `gpt-transcribe` on macOS/Windows, `gpt-4o-mini-transcribe` on Linux |
-| ElevenLabs model | `elevenlabs_model` | String; default `scribe_v2` |
+| ElevenLabs model | `elevenlabs_model` | String; default `scribe_v3` |
 | Groq model | `groq_model` | String; default `whisper-large-v3-turbo` |
 | Recognition words | `keyterms` | Array of individual strings, at most 100; default `[]`; commas within a word are literal |
 | Replacement rules | `replacements` | Ordered array of individual rule strings; default `[]` |

@@ -353,7 +353,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private func updateNoVerbatim() {
         let selected = model.titleOfSelectedItem ?? ""
         noVerbatim.isEnabled = shownProvider == .elevenLabs
-            && (selected == "scribe_v2" || selected == "scribe_v2_medical")
+            && Settings.supportsNoVerbatim(selected)
     }
 
     @objc private func modelSelectionChanged(_ sender: Any?) {

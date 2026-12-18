@@ -38,3 +38,8 @@ key. Each provider's credentials and model are retained when switching engines.
 Legacy `system` settings switch to the provider matching a saved API key (or an
 environment key); without a key, OpenAI is selected. The system engine is no longer
 offered in Settings.
+
+All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
+Existing preferences keep their saved model. To upgrade an existing installation,
+change that field to `scribe_v3` and relaunch. The `no_verbatim` option applies
+to Scribe v3, v2 and v2 Medical.
