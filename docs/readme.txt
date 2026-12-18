@@ -117,9 +117,10 @@ when the user asks:
 
 In Settings, keys longer than 20 characters show the first and last 10 characters.
 Each hidden character is shown as one asterisk. Shorter keys and 20-character
-keys are fully masked. The ordinary text field shows the entire key during editing,
-including after pasting or moving to another control. Save and reopen Settings to
-see the masked value again. Cancel discards unsaved changes.
+keys are fully masked. Clicking or selecting a saved key never reveals the original.
+Type or paste a complete replacement. Only the new key stays visible until save
+or cancel. Leaving the field untouched preserves the saved key. After saving,
+reopening Settings shows the masked key. Cancel discards unsaved changes.
 On Linux you can save a different key or model while dictating. The current
 recording keeps its original key and model. The next recording uses the new ones.
 

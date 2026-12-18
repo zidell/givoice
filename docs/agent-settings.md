@@ -44,10 +44,10 @@ Existing preferences keep their saved model. To upgrade an existing installation
 change that field to `scribe_v3` and relaunch. The `no_verbatim` option applies
 to Scribe v3, v2 and v2 Medical.
 
-On all platforms the API key field initially masks saved keys, showing the first
-and last 10 characters only when the length exceeds 20. Editing shows the full
-value until save or cancel, including across focus changes. Reopening Settings
-masks saved keys again. Never log either representation.
+The API key field never reveals a saved key on focus or selection. It shows
+only the first and last 10 characters when the length exceeds 20. An untouched
+field preserves the saved credential. Only a new replacement stays visible
+until save or cancel, including across focus changes. Never log either value.
 
 Linux accepts key and model changes during recording, transcription and paste.
 The active recording keeps the transcription settings from its start. Saved

@@ -38,7 +38,10 @@ static void paste_key(const char *key) {
     GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key));
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(buffer, &start, &end);
-    gtk_text_buffer_select_range(buffer, &end, &start);
+    g_autofree char *before = view_text(app.key);
+    g_autofree char *mask = masked_api_key(app.settings.api_key);
+    g_assert_cmpstr(before, ==, mask);
+    gtk_text_buffer_place_cursor(buffer, &end); // Paste without selecting the mask.
     GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     gtk_clipboard_set_text(clipboard, key, -1);
     g_signal_emit_by_name(app.key, "paste-clipboard");
@@ -104,6 +107,19 @@ int main(int argc, char **argv) {
     g_autofree char *shown = view_text(app.key);
     g_assert_cmpstr(shown, ==, "sk_0123456***abcdefghij");
     g_assert_false(gtk_widget_is_focus(app.key));
+    gtk_widget_grab_focus(app.key);
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gtk_text_buffer_select_range(buffer, &end, &start);
+    g_autofree char *selected = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    g_assert_cmpstr(selected, ==, shown);
+    g_signal_emit_by_name(app.key, "copy-clipboard");
+    g_autofree char *copied = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    g_assert_cmpstr(copied, ==, shown);
+    gtk_button_clicked(save);
+    g_assert_cmpstr(app.settings.api_key, ==, new_key);
+    show_window(NULL, NULL);
     g_assert_cmpint(app.state, ==, TRANSCRIBING);
     paste_key(initial);
     gtk_button_clicked(cancel);

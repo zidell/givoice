@@ -1401,19 +1401,24 @@ static void key_text_changed(GtkTextBuffer *buffer, gpointer data) {
     g_strstrip(app.draft_key);
     provider_changed();
 }
-static void edit_key(GtkWidget *widget, GParamSpec *spec, gpointer data) {
-    (void)spec;
+// The buffer only ever contains a saved mask or user-provided replacement text.
+// Editing any part of the mask replaces it in full, even without selecting it first.
+static void insert_key(GtkTextBuffer *buffer, GtkTextIter *where, gchar *text, gint length,
+                       gpointer data) {
+    (void)text;
+    (void)length;
     (void)data;
-    if (!app.key_masked || !gtk_widget_is_focus(widget))
+    if (app.rendering_key || !app.key_masked)
         return;
-    app.key_masked = FALSE;
     app.rendering_key = TRUE;
-    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
-    gtk_text_buffer_set_text(buffer, app.draft_key, -1);
-    GtkTextIter start, end;
-    gtk_text_buffer_get_bounds(buffer, &start, &end);
-    gtk_text_buffer_select_range(buffer, &end, &start);
+    gtk_text_buffer_set_text(buffer, "", 0);
+    gtk_text_buffer_get_start_iter(buffer, where);
     app.rendering_key = FALSE;
+}
+static void delete_key(GtkTextBuffer *buffer, GtkTextIter *start, GtkTextIter *end, gpointer data) {
+    (void)data;
+    if (app.key_masked && !app.rendering_key)
+        gtk_text_buffer_get_bounds(buffer, start, end);
 }
 static void add_key_field(GtkWidget *grid) {
     GtkWidget *label = gtk_label_new("API 키");
@@ -1435,9 +1440,10 @@ static void add_key_field(GtkWidget *grid) {
     gtk_container_add(GTK_CONTAINER(scroll), app.key);
     gtk_grid_attach(GTK_GRID(grid), scroll, 1, 0, 1, 1);
     reset_key_field();
-    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key)), "changed",
-                     G_CALLBACK(key_text_changed), NULL);
-    g_signal_connect(app.key, "notify::is-focus", G_CALLBACK(edit_key), NULL);
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key));
+    g_signal_connect(buffer, "insert-text", G_CALLBACK(insert_key), NULL);
+    g_signal_connect(buffer, "delete-range", G_CALLBACK(delete_key), NULL);
+    g_signal_connect(buffer, "changed", G_CALLBACK(key_text_changed), NULL);
 }
 static GtkWidget *text_view(GtkWidget *box, const char *label, const char *text, int height) {
     gtk_box_pack_start(GTK_BOX(box), gtk_label_new(label), FALSE, FALSE, 0);

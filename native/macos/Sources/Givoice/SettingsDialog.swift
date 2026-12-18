@@ -3,20 +3,6 @@ import AVFoundation
 import Foundation
 import Speech
 
-final class APIKeyField: NSTextField {
-    var beginEditingKey: (() -> Void)?
-
-    override func becomeFirstResponder() -> Bool {
-        beginEditingKey?()
-        return super.becomeFirstResponder()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        beginEditingKey?()
-        super.mouseDown(with: event)
-    }
-}
-
 final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private static let elevenLabsAPIKeysURL = URL(string: "https://elevenlabs.io/app/developers/api-keys")!
     private static let openAIAPIKeysURL = URL(string: "https://platform.openai.com/api-keys")!
@@ -30,10 +16,10 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
 
     private let engine = NSPopUpButton()
     private let keyButton = NSButton()
-    private let apiKey = APIKeyField()
-    private var editedProviders = Set<String>()
+    private let apiKey = NSTextField()
+    private var keyDrafts: [String: String] = [:]
     private var currentKey: String {
-        shownProvider.flatMap { apiKeys[$0.code] } ?? ""
+        shownProvider.flatMap { keyDrafts[$0.code] ?? apiKeys[$0.code] } ?? ""
     }
     private let model = NSPopUpButton()
     private let refreshButton = NSButton()
@@ -86,7 +72,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         var updated = original
         updated.transcriptionEngine = selectedEngine.rawValue
         if shownProvider != nil { updated.apiKey = currentKey }
-        updated.apiKeys = apiKeys
+        updated.apiKeys = apiKeys.merging(keyDrafts) { _, draft in draft }
         updated.openAIModel = selectedModels[.openAI] ?? original.openAIModel
         updated.elevenLabsModel = selectedModels[.elevenLabs] ?? original.elevenLabsModel
         updated.groqModel = selectedModels[.groq] ?? original.groqModel
@@ -166,11 +152,6 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         apiKey.cell?.wraps = true
         apiKey.cell?.lineBreakMode = .byCharWrapping
         apiKey.delegate = self
-        apiKey.beginEditingKey = { [weak self] in
-            guard let self, let provider = self.shownProvider,
-                  self.editedProviders.insert(provider.code).inserted else { return }
-            self.apiKey.stringValue = self.currentKey
-        }
         form.addSubview(apiKey)
         keyButton.frame = NSRect(x: 385, y: 474, width: 90, height: 26)
         keyButton.title = "키 생성 ↗"
@@ -320,11 +301,15 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         recordingStartSoundPreview?.play()
     }
 
-    static func maskedAPIKey(_ key: String, edited: Bool = false) -> String {
-        if edited { return key }
+    static func maskedAPIKey(_ key: String) -> String {
         guard key.count > 20 else { return String(repeating: "*", count: key.count) }
         return String(key.prefix(10)) + String(repeating: "*", count: key.count - 20)
             + String(key.suffix(10))
+    }
+
+    static func keyPresentation(saved: String, draft: String?) -> (text: String, placeholder: String) {
+        let hint = draft == nil && !saved.isEmpty ? maskedAPIKey(saved) : "선택한 서비스의 API 키"
+        return (draft ?? "", hint)
     }
 
     private func updateProvider() {
@@ -334,8 +319,11 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
                 selectedModels[shownProvider] = selected
             }
             shownProvider = provider
-            let editing = provider.map { editedProviders.contains($0.code) } ?? false
-            apiKey.stringValue = Self.maskedAPIKey(currentKey, edited: editing)
+            // Only unsaved replacements belong in the editor or its undo history.
+            let key = Self.keyPresentation(saved: provider.flatMap { apiKeys[$0.code] } ?? "",
+                                           draft: provider.flatMap { keyDrafts[$0.code] })
+            apiKey.stringValue = key.text
+            apiKey.placeholderString = provider == nil ? "API 키 필요 없음" : key.placeholder
             model.removeAllItems()
             if let provider, let selected = selectedModels[provider] {
                 model.addItem(withTitle: selected)
@@ -344,7 +332,6 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         }
         apiKey.isEnabled = provider != nil
         keyButton.title = provider == nil ? "시스템 설정" : "키 생성 ↗"
-        apiKey.placeholderString = provider == nil ? "API 키 필요 없음" : "선택한 서비스의 API 키"
         model.isEnabled = provider != nil
         refreshButton.isEnabled = true
         refreshButton.title = provider == nil ? "설정 안내" : "새로고침"
@@ -447,8 +434,8 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
         guard notification.object as? NSTextField === apiKey, let provider = shownProvider else { return }
-        editedProviders.insert(provider.code)
-        apiKeys[provider.code] = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        keyDrafts[provider.code] = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        apiKey.placeholderString = "선택한 서비스의 API 키"
         requestID = UUID()
         updateProvider()
         modelHint.stringValue = "API 키 변경 후 새로고침을 눌러 주세요."

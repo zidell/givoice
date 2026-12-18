@@ -5,7 +5,7 @@ use crate::{
     transcriber,
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     mem, ptr,
     sync::{
         atomic::{AtomicBool, AtomicIsize, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering},
@@ -29,7 +29,7 @@ use windows_sys::Win32::{
     UI::{
         Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
         Controls::{
-            InitCommonControlsEx, EM_SETSEL, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS,
+            InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS,
             TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
         },
         Input::KeyboardAndMouse::*,
@@ -322,7 +322,7 @@ struct Dialog {
     api_keys: HashMap<String, String>,
     changing_engine: bool,
     api_key: HWND,
-    edited_providers: HashSet<String>,
+    key_drafts: HashMap<String, String>,
     model: HWND,
     model_hint: HWND,
     api_label: HWND,
@@ -2275,7 +2275,7 @@ unsafe fn show_settings(root: HWND) {
         api_keys: saved_keys,
         changing_engine: false,
         api_key,
-        edited_providers: HashSet::new(),
+        key_drafts: HashMap::new(),
         model,
         model_hint,
         api_label,
@@ -2484,22 +2484,41 @@ fn key_preview_preserves_length_and_masks_short_keys() {
     assert_eq!(masked_api_key(&key), key.replace('b', "*"));
 }
 
-fn key_display(key: &str, edited: bool) -> String {
-    if edited { key.to_owned() } else { masked_api_key(key) }
+fn key_display(saved: &str, draft: Option<&str>, focused: bool) -> String {
+    match draft {
+        Some(value) => value.to_owned(),
+        None if focused => String::new(),
+        None => masked_api_key(saved),
+    }
 }
 
 #[test]
-fn pasted_key_stays_visible_until_dialog_reopens() {
-    let pasted = "0123456789ABCabcdefghij";
-    assert_eq!(key_display(pasted, true), pasted);
-    assert_eq!(key_display(pasted, false), "0123456789***abcdefghij");
+fn saved_key_never_enters_the_editor() {
+    let saved = "0123456789ABCabcdefghij";
+    assert_eq!(key_display(saved, None, false), "0123456789***abcdefghij");
+    assert_eq!(key_display(saved, None, true), "");
+    for focused in [true, false] {
+        assert_eq!(key_display(saved, Some("replacement"), focused), "replacement");
+        assert_eq!(key_display(saved, Some(""), focused), "");
+    }
 }
 
 fn current_key(state: &Dialog) -> &str {
     state.shown_provider
-        .and_then(|provider| state.api_keys.get(provider.code()))
+        .and_then(|p| state.key_drafts.get(p.code()).or_else(|| state.api_keys.get(p.code())))
         .map(String::as_str)
         .unwrap_or_default()
+}
+
+unsafe fn render_key(state: &mut Dialog, focused: bool) {
+    let displayed = state.shown_provider.map(|p| {
+        let saved = state.api_keys.get(p.code()).map(String::as_str).unwrap_or_default();
+        let draft = state.key_drafts.get(p.code()).map(String::as_str);
+        key_display(saved, draft, focused)
+    }).unwrap_or_default();
+    state.changing_engine = true;
+    SetWindowTextW(state.api_key, wide(&displayed).as_ptr());
+    state.changing_engine = false;
 }
 
 unsafe fn update_provider(dialog: HWND) {
@@ -2518,11 +2537,7 @@ unsafe fn update_provider(dialog: HWND) {
             }
         }
         state.shown_provider = next;
-        state.changing_engine = true;
-        let displayed = key_display(current_key(state),
-            next.is_some_and(|p| state.edited_providers.contains(p.code())));
-        SetWindowTextW(state.api_key, wide(&displayed).as_ptr());
-        state.changing_engine = false;
+        render_key(state, false);
         SendMessageW(state.model, CB_RESETCONTENT, 0, 0);
         let saved = match next {
             Some(Provider::OpenAi) => &state.openai_model,
@@ -2693,13 +2708,8 @@ unsafe extern "system" fn dialog_proc(
                 ID_REPLACEMENT_HELP => info(hwnd, &replacement_help()),
                 ID_API_KEY if (wparam >> 16) == EN_SETFOCUS as usize => {
                     let state = dialog_state(hwnd);
-                    if let Some(provider) = state.shown_provider {
-                        if state.edited_providers.insert(provider.code().into()) {
-                            state.changing_engine = true;
-                            SetWindowTextW(state.api_key, wide(current_key(state)).as_ptr());
-                            SendMessageW(state.api_key, EM_SETSEL, 0, -1);
-                            state.changing_engine = false;
-                        }
+                    if state.shown_provider.is_some_and(|p| !state.key_drafts.contains_key(p.code())) {
+                        render_key(state, true);
                     }
                 }
                 ID_API_KEY if (wparam >> 16) == EN_CHANGE as usize => {
@@ -2708,8 +2718,7 @@ unsafe extern "system" fn dialog_proc(
                         return 0;
                     }
                     if let Some(provider) = state.shown_provider {
-                        state.edited_providers.insert(provider.code().into());
-                        state.api_keys.insert(provider.code().into(), text(state.api_key).trim().into());
+                        state.key_drafts.insert(provider.code().into(), text(state.api_key).trim().into());
                     }
                     dialog_state(hwnd).request_id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
                     dialog_state(hwnd).pending_key = None;
@@ -2722,6 +2731,10 @@ unsafe extern "system" fn dialog_proc(
                     SetTimer(hwnd, 2, 500, None);
                 }
                 ID_API_KEY if (wparam >> 16) == EN_KILLFOCUS as usize => {
+                    let state = dialog_state(hwnd);
+                    if state.shown_provider.is_some_and(|p| !state.key_drafts.contains_key(p.code())) {
+                        render_key(state, false);
+                    }
                     cached_or_refresh_models(hwnd)
                 }
                 ID_MODEL if (wparam >> 16) == CBN_SELCHANGE as usize => model_changed(hwnd),
@@ -2765,6 +2778,7 @@ unsafe fn save_dialog(hwnd: HWND) {
         updated.api_key = current_key(dialog).into();
     }
     updated.api_keys = dialog.api_keys.clone();
+    updated.api_keys.extend(dialog.key_drafts.clone());
     updated.openai_model = dialog.openai_model.clone();
     updated.elevenlabs_model = dialog.elevenlabs_model.clone();
     updated.groq_model = dialog.groq_model.clone();
