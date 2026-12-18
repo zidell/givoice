@@ -43,3 +43,7 @@ All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,
 change that field to `scribe_v3` and relaunch. The `no_verbatim` option applies
 to Scribe v3, v2 and v2 Medical.
+
+Settings displays a clickable API key preview on all platforms. It reveals the
+first and last 10 characters for keys longer than 20 characters and masks the
+rest. The password field holds the actual value. Keep previews out of logs.

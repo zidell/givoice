@@ -18,6 +18,14 @@ Provider provider_from_key(const char *key) {
         return PROVIDER_ELEVENLABS;
     return PROVIDER_NONE;
 }
+char *masked_api_key(const char *key) {
+    glong length = g_utf8_strlen(key, -1);
+    if (length <= 20)
+        return g_strnfill(length, '*');
+    g_autofree char *prefix = g_utf8_substring(key, 0, 10);
+    g_autofree char *middle = g_strnfill(length - 20, '*');
+    return g_strconcat(prefix, middle, g_utf8_offset_to_pointer(key, length - 10), NULL);
+}
 char *clean_text(const char *text) {
     GString *out = g_string_new(NULL);
     while (*text) {

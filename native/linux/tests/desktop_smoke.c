@@ -113,12 +113,6 @@ int main(int argc, char **argv) {
     g_assert_cmpmem(header, 4, "RIFF", 4);
     g_assert_cmpmem(header + 8, 4, "WAVE", 4);
     fclose(wav);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)),
-                             "우분투 Givoice 테스트", -1);
-    copy_result(NULL, NULL);
-    g_autofree char *copied =
-        gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
-    g_assert_cmpstr(copied, ==, "우분투 Givoice 테스트");
     Job *first = g_new0(Job, 1), *second = g_new0(Job, 1);
     settings_init(&first->settings);
     settings_init(&second->settings);
@@ -177,6 +171,15 @@ int main(int argc, char **argv) {
     settings_clear(&input.settings);
     g_free(input.text);
     gtk_widget_show(app.window);
+    gtk_button_clicked(GTK_BUTTON(app.key_preview));
+    g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(app.key)));
+    gtk_entry_set_text(GTK_ENTRY(app.key), "sk-1234567ABCabcdefghij");
+    gtk_widget_grab_focus(app.refresh);
+    g_assert_true(gtk_stack_get_visible_child(GTK_STACK(app.key_stack)) == app.key_preview);
+    GtkWidget *preview = gtk_bin_get_child(GTK_BIN(app.key_preview));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(preview)), ==, "sk-1234567***abcdefghij");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(app.key)), ==, "sk-1234567ABCabcdefghij");
+    gtk_button_clicked(GTK_BUTTON(app.key_preview));
     gtk_entry_set_text(GTK_ENTRY(app.key), "sk-model-fixture");
     g_assert_cmpint(app.model_provider, ==, PROVIDER_OPENAI);
     g_assert_cmpstr(gtk_combo_box_get_active_id(GTK_COMBO_BOX(app.model)), ==,

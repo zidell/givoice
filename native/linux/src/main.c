@@ -33,7 +33,7 @@ extern int gtools_atspi_runtime_revision(void);
 extern int gtools_atk_bridge_runtime_revision(void);
 typedef struct {
     GtkApplication *application;
-    GtkWidget *window, *status, *result, *key, *language, *model, *refresh, *terms, *rules, *send,
+    GtkWidget *window, *status, *result, *key, *key_stack, *key_preview, *language, *model, *refresh, *terms, *rules, *send,
         *limit, *retention, *mute, *no_verbatim, *volume, *position, *shortcut_choice, *login_start;
     AppIndicator *indicator;
     GtkWidget *menu_status, *menu_last, *menu_update;
@@ -133,12 +133,13 @@ static void set_state(State state) {
                                                                              : 0]
                                     : "audio-input-microphone",
                                 "Givoice");
-    gtk_widget_set_sensitive(app.key, state == IDLE);
+    gtk_widget_set_sensitive(app.key_stack, state == IDLE);
     gtk_widget_set_sensitive(app.model, state == IDLE && provider_from_key(gtk_entry_get_text(
                                                              GTK_ENTRY(app.key))) != PROVIDER_NONE);
     gtk_widget_set_sensitive(app.refresh, state == IDLE);
     update_overlay();
 }
+static void show_key_preview(void);
 static void show_window(GtkMenuItem *item, void *user) {
     (void)item;
     (void)user;
@@ -1274,6 +1275,8 @@ static void save_settings(GtkWidget *w, void *user) {
     }
     settings_clear(&app.settings);
     app.settings = next;
+    gtk_entry_set_text(GTK_ENTRY(app.key), next.api_key);
+    show_key_preview();
     update_submit_capture();
     prune_recordings(app.logs_dir, next.retention_hours);
     gboolean login_start = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.login_start));
@@ -1310,6 +1313,7 @@ static void discard_settings(GtkWidget *w, void *user) {
     (void)w;
     (void)user;
     gtk_entry_set_text(GTK_ENTRY(app.key), app.settings.api_key);
+    show_key_preview();
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.language), app.settings.language);
     for (int i = 1; i < 4; i++) {
         g_free(app.draft_models[i]);
@@ -1375,14 +1379,50 @@ static GtkWidget *button(GtkWidget *box, const char *label, GCallback cb) {
     g_signal_connect(w, "clicked", cb, NULL);
     return w;
 }
-static GtkWidget *entry(GtkWidget *grid, int row, const char *label, const char *value) {
-    GtkWidget *l = gtk_label_new(label), *w = gtk_entry_new();
-    gtk_widget_set_halign(l, GTK_ALIGN_START);
-    gtk_entry_set_text(GTK_ENTRY(w), value);
-    gtk_widget_set_hexpand(w, TRUE);
-    gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
-    return w;
+static void show_key_preview(void) {
+    const char *key = gtk_entry_get_text(GTK_ENTRY(app.key));
+    g_autofree char *masked = masked_api_key(key);
+    gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(app.key_preview))), masked);
+    gtk_stack_set_visible_child(GTK_STACK(app.key_stack), *key ? app.key_preview : app.key);
+}
+static void edit_key(GtkButton *button, gpointer data) {
+    (void)button;
+    (void)data;
+    gtk_stack_set_visible_child(GTK_STACK(app.key_stack), app.key);
+    gtk_widget_grab_focus(app.key);
+    gtk_editable_select_region(GTK_EDITABLE(app.key), 0, -1);
+}
+static void key_focus_changed(GtkWidget *widget, GParamSpec *spec, gpointer data) {
+    (void)spec;
+    (void)data;
+    if (!gtk_widget_is_focus(widget))
+        show_key_preview();
+}
+static void add_key_field(GtkWidget *grid) {
+    GtkWidget *label = gtk_label_new("API 키");
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(grid), label, 0, 0, 1, 1);
+    app.key_stack = gtk_stack_new();
+    gtk_widget_set_hexpand(app.key_stack, TRUE);
+    gtk_grid_attach(GTK_GRID(grid), app.key_stack, 1, 0, 1, 1);
+    app.key = gtk_entry_new();
+    gtk_entry_set_visibility(GTK_ENTRY(app.key), FALSE);
+    gtk_entry_set_input_purpose(GTK_ENTRY(app.key), GTK_INPUT_PURPOSE_PASSWORD);
+    gtk_entry_set_text(GTK_ENTRY(app.key), app.settings.api_key);
+    gtk_widget_set_valign(app.key, GTK_ALIGN_CENTER);
+    app.key_preview = gtk_button_new_with_label("");
+    gtk_widget_set_tooltip_text(app.key_preview, "클릭하여 API 키 변경");
+    GtkLabel *preview = GTK_LABEL(gtk_bin_get_child(GTK_BIN(app.key_preview)));
+    gtk_label_set_line_wrap(preview, TRUE);
+    gtk_label_set_line_wrap_mode(preview, PANGO_WRAP_CHAR);
+    gtk_label_set_max_width_chars(preview, 40);
+    gtk_label_set_xalign(preview, 0);
+    gtk_stack_add_named(GTK_STACK(app.key_stack), app.key_preview, "preview");
+    gtk_stack_add_named(GTK_STACK(app.key_stack), app.key, "edit");
+    gtk_widget_show_all(app.key_stack);
+    show_key_preview();
+    g_signal_connect(app.key_preview, "clicked", G_CALLBACK(edit_key), NULL);
+    g_signal_connect(app.key, "notify::is-focus", G_CALLBACK(key_focus_changed), NULL);
 }
 static GtkWidget *text_view(GtkWidget *box, const char *label, const char *text, int height) {
     gtk_box_pack_start(GTK_BOX(box), gtk_label_new(label), FALSE, FALSE, 0);
@@ -1519,9 +1559,7 @@ static void activate(GtkApplication *application, void *user) {
     gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
     gtk_box_pack_start(GTK_BOX(settings), grid, FALSE, FALSE, 0);
-    app.key = entry(grid, 0, "API 키", app.settings.api_key);
-    gtk_entry_set_visibility(GTK_ENTRY(app.key), FALSE);
-    gtk_entry_set_input_purpose(GTK_ENTRY(app.key), GTK_INPUT_PURPOSE_PASSWORD);
+    add_key_field(grid);
     app.language = gtk_combo_box_text_new();
     bindtextdomain("iso_639-2", "/usr/share/locale");
     bind_textdomain_codeset("iso_639-2", "UTF-8");

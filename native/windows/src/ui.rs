@@ -29,7 +29,7 @@ use windows_sys::Win32::{
     UI::{
         Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
         Controls::{
-            InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS,
+            InitCommonControlsEx, EM_SETSEL, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS,
             TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
         },
         Input::KeyboardAndMouse::*,
@@ -65,6 +65,7 @@ const ID_REPLACEMENT_HELP: usize = 210;
 const ID_ENGINE: usize = 211;
 const ID_LANGUAGE: usize = 212;
 const ID_SHORTCUTS: usize = 213;
+const ID_KEY_PREVIEW: usize = 214;
 const GIVOICE_INPUT_MARKER: usize = 0x47495643;
 const SYSTEM_STATUS_MESSAGE: u32 = WM_APP + 6;
 const ENGINES: [(Engine, &str); 3] = [
@@ -322,6 +323,7 @@ struct Dialog {
     api_keys: HashMap<String, String>,
     changing_engine: bool,
     api_key: HWND,
+    key_preview: HWND,
     model: HWND,
     model_hint: HWND,
     api_label: HWND,
@@ -1906,7 +1908,7 @@ unsafe fn show_settings(root: HWND) {
             0,
         )
     };
-    let api_label = label("API 키", 20);
+    let api_label = label("API 키", 14);
     let engine = control(
         dialog,
         "COMBOBOX",
@@ -1946,18 +1948,29 @@ unsafe fn show_settings(root: HWND) {
         &settings.api_key,
         WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
         165,
-        18,
-        265,
+        26,
+        365,
         26,
         ID_API_KEY,
+    );
+    let key_preview = control(
+        dialog,
+        "BUTTON",
+        "",
+        WS_CHILD | WS_TABSTOP | BS_MULTILINE as u32,
+        165,
+        11,
+        365,
+        58,
+        ID_KEY_PREVIEW,
     );
     let key_button = control(
         dialog,
         "BUTTON",
         "키 생성 ↗",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
-        440,
         18,
+        39,
         90,
         26,
         ID_ELEVENLABS_KEY,
@@ -2274,6 +2287,7 @@ unsafe fn show_settings(root: HWND) {
         api_keys: saved_keys,
         changing_engine: false,
         api_key,
+        key_preview,
         model,
         model_hint,
         api_label,
@@ -2465,6 +2479,38 @@ unsafe fn model_changed(dialog: HWND) {
     update_no_verbatim(dialog);
 }
 
+fn masked_api_key(key: &str) -> String {
+    let length = key.chars().count();
+    key.chars()
+        .enumerate()
+        .map(|(i, ch)| if length > 20 && (i < 10 || i >= length - 10) { ch } else { '*' })
+        .collect()
+}
+
+#[test]
+fn key_preview_preserves_length_and_masks_short_keys() {
+    assert_eq!(masked_api_key(""), "");
+    assert_eq!(masked_api_key("0123456789abcdefghij"), "*".repeat(20));
+    assert_eq!(masked_api_key("0123456789ABCabcdefghij"), "0123456789***abcdefghij");
+    let key = format!("{}{}{}", "a".repeat(10), "b".repeat(144), "c".repeat(10));
+    assert_eq!(masked_api_key(&key), key.replace('b', "*"));
+}
+
+unsafe fn show_key_preview(state: &Dialog) {
+    let key = text(state.api_key);
+    let masked = masked_api_key(key.trim());
+    // A native multiline button needs explicit breaks for unspaced keys.
+    let lines = masked.chars().collect::<Vec<_>>()
+        .chunks(55)
+        .map(|line| line.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    SetWindowTextW(state.key_preview, wide(&lines.replace('&', "&&")).as_ptr());
+    let enabled = state.shown_provider.is_some();
+    ShowWindow(state.api_key, if enabled && masked.is_empty() { SW_SHOW } else { SW_HIDE });
+    ShowWindow(state.key_preview, if enabled && !masked.is_empty() { SW_SHOW } else { SW_HIDE });
+}
+
 unsafe fn update_provider(dialog: HWND) {
     let state = dialog_state(dialog);
     let next = selected_engine(dialog).provider("");
@@ -2493,6 +2539,7 @@ unsafe fn update_provider(dialog: HWND) {
             .unwrap_or_default();
         SetWindowTextW(state.api_key, wide(&key).as_ptr());
         state.changing_engine = false;
+        show_key_preview(state);
         SendMessageW(state.model, CB_RESETCONTENT, 0, 0);
         let saved = match next {
             Some(Provider::OpenAi) => &state.openai_model,
@@ -2510,7 +2557,6 @@ unsafe fn update_provider(dialog: HWND) {
     EnableWindow(state.keyterms, i32::from(next.is_some()));
     for control in [
         state.api_label,
-        state.api_key,
         state.model_label,
         state.model,
         state.model_hint,
@@ -2661,6 +2707,13 @@ unsafe extern "system" fn dialog_proc(
                     }
                 }
                 ID_REPLACEMENT_HELP => info(hwnd, &replacement_help()),
+                ID_KEY_PREVIEW => {
+                    let state = dialog_state(hwnd);
+                    ShowWindow(state.key_preview, SW_HIDE);
+                    ShowWindow(state.api_key, SW_SHOW);
+                    SetFocus(state.api_key);
+                    SendMessageW(state.api_key, EM_SETSEL, 0, -1);
+                }
                 ID_API_KEY if (wparam >> 16) == EN_CHANGE as usize => {
                     if dialog_state(hwnd).changing_engine {
                         return 0;
@@ -2676,6 +2729,7 @@ unsafe extern "system" fn dialog_proc(
                     SetTimer(hwnd, 2, 500, None);
                 }
                 ID_API_KEY if (wparam >> 16) == EN_KILLFOCUS as usize => {
+                    show_key_preview(dialog_state(hwnd));
                     cached_or_refresh_models(hwnd)
                 }
                 ID_MODEL if (wparam >> 16) == CBN_SELCHANGE as usize => model_changed(hwnd),

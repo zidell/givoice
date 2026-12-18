@@ -528,9 +528,20 @@ static void bounded_debug_log(void) {
     }
     debug_log_init(NULL);g_remove(path);g_remove(backup);g_rmdir(dir);
 }
+static void test_masked_key(void) {
+    g_autofree char *empty = masked_api_key("");
+    g_autofree char *short_key = masked_api_key("테스트");
+    g_autofree char *boundary = masked_api_key("0123456789abcdefghij");
+    g_autofree char *long_key = masked_api_key("0123456789ABCabcdefghij");
+    g_assert_cmpstr(empty, ==, "");
+    g_assert_cmpstr(short_key, ==, "***");
+    g_assert_cmpstr(boundary, ==, "********************");
+    g_assert_cmpstr(long_key, ==, "0123456789***abcdefghij");
+}
 int main(int argc, char **argv) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
     g_test_init(&argc, &argv, NULL);
+    g_test_add_func("/linux/masked-key", test_masked_key);
     g_test_add_func("/linux/providers", providers);
     g_test_add_func("/linux/version-compare", versions);
     g_test_add_func("/linux/text", text);

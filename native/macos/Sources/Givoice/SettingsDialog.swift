@@ -17,6 +17,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private let engine = NSPopUpButton()
     private let keyButton = NSButton()
     private let apiKey = NSSecureTextField()
+    private let keyPreview = NSButton()
     private let model = NSPopUpButton()
     private let refreshButton = NSButton()
     private let modelHint = NSTextField(labelWithString: "")
@@ -140,18 +141,28 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             }
         }
 
-        addLabel("음성 인식 엔진", y: 492)
+        addLabel("음성 인식 엔진", y: 540)
         populate(engine, options: TranscriptionEngine.allCases.filter { $0 != .system }.map { ($0.rawValue, $0.title) }, selected: original.engine.rawValue)
-        addPicker(engine, y: 490)
+        addPicker(engine, y: 538)
         engine.target = self
         engine.action = #selector(engineChanged(_:))
-        addLabel("API 키", y: 452)
-        apiKey.frame = NSRect(x: 125, y: 452, width: 250, height: 24)
+        addLabel("API 키", y: 476)
+        apiKey.frame = NSRect(x: 125, y: 476, width: 250, height: 24)
         apiKey.stringValue = original.apiKey
         apiKey.placeholderString = "sk_… (ElevenLabs), sk-… (OpenAI), gsk_… (Groq)"
         apiKey.delegate = self
         form.addSubview(apiKey)
-        keyButton.frame = NSRect(x: 385, y: 450, width: 90, height: 26)
+        keyPreview.frame = NSRect(x: 125, y: 432, width: 250, height: 96)
+        keyPreview.isHidden = true
+        keyPreview.bezelStyle = .regularSquare
+        keyPreview.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        keyPreview.cell?.wraps = true
+        keyPreview.cell?.lineBreakMode = .byCharWrapping
+        keyPreview.toolTip = "클릭하여 API 키 변경"
+        keyPreview.target = self
+        keyPreview.action = #selector(editKey(_:))
+        form.addSubview(keyPreview)
+        keyButton.frame = NSRect(x: 385, y: 474, width: 90, height: 26)
         keyButton.title = "키 생성 ↗"
         keyButton.target = self
         keyButton.action = #selector(openEngineSettings(_:))
@@ -299,6 +310,25 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         recordingStartSoundPreview?.play()
     }
 
+    static func maskedAPIKey(_ key: String) -> String {
+        guard key.count > 20 else { return String(repeating: "*", count: key.count) }
+        return String(key.prefix(10)) + String(repeating: "*", count: key.count - 20)
+            + String(key.suffix(10))
+    }
+
+    private func showKeyPreview() {
+        let key = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        keyPreview.title = Self.maskedAPIKey(key)
+        keyPreview.isHidden = key.isEmpty
+        apiKey.isHidden = !key.isEmpty
+    }
+
+    @objc private func editKey(_ sender: Any?) {
+        keyPreview.isHidden = true
+        apiKey.isHidden = false
+        apiKey.selectText(nil)
+    }
+
     private func updateProvider() {
         let provider = selectedEngine.provider
         if provider != shownProvider {
@@ -310,6 +340,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             }
             shownProvider = provider
             apiKey.stringValue = provider.flatMap { apiKeys[$0.code] } ?? ""
+            showKeyPreview()
             model.removeAllItems()
             if let provider, let selected = selectedModels[provider] {
                 model.addItem(withTitle: selected)
@@ -434,6 +465,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard notification.object as? NSTextField === apiKey else { return }
+        showKeyPreview()
         refreshModels(nil)
     }
 

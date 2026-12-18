@@ -115,6 +115,11 @@ when the user asks:
 - macOS: `~/Library/LaunchAgents/com.videostew.givoice.login.plist`
 - Windows: value `Givoice` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 
+In Settings, keys longer than 20 characters show the first and last 10 characters.
+Each hidden character is shown as one asterisk. Shorter keys and 20-character
+keys are fully masked. Click the preview to replace the key in a password field.
+The preview is for display only. Never paste the masked text as a credential.
+
 On macOS/Windows, choose the engine at the top of Settings. API engines show one
 key field and one Create Key button for the selected service. Each service's key
 and model are retained when switching engines. `user_config.json` keeps the active

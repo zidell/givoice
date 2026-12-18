@@ -71,8 +71,9 @@ int main(int argc, char **argv) {
     gtk_window_set_title(GTK_WINDOW(app.window), "Givoice private paste test");
     target = gtk_entry_new();
     gtk_container_add(GTK_CONTAINER(app.window), target);
-    app.key = gtk_entry_new(); app.model = gtk_combo_box_text_new();
-    app.refresh = gtk_button_new();app.record_button = gtk_button_new();
+    add_key_field(gtk_grid_new());
+    app.model = gtk_combo_box_text_new();
+    app.refresh = gtk_button_new();
     app.status = gtk_label_new("");app.menu_status = gtk_menu_item_new();
     app.indicator = app_indicator_new_with_path("givoice-paste-test", "audio-input-microphone", APP_INDICATOR_CATEGORY_APPLICATION_STATUS, NULL);
     g_signal_connect(target, "activate", G_CALLBACK(submitted_text), NULL);

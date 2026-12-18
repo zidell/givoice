@@ -123,7 +123,8 @@ int main(int argc, char **argv) {
     g_free(app.settings.api_key);
     app.settings.api_key = g_strdup("gsk_fixture_no_network");
     app.closing = TRUE; // No overlay subprocess/window in this fixture.
-    app.key = gtk_entry_new(); app.model = gtk_combo_box_text_new();
+    add_key_field(gtk_grid_new());
+    app.model = gtk_combo_box_text_new();
     app.refresh = gtk_button_new(); app.status = gtk_label_new("");
     app.menu_status = gtk_menu_item_new(); app.menu_last = gtk_menu_item_new();
     app.result = gtk_text_view_new();
