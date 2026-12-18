@@ -100,7 +100,8 @@ public:
         const bool typing = m_typing.isValid() && m_typing.elapsed() < 1000;
         if (m_submitActive && !effects->isScreenLocked() && !shortcut &&
             event->state != KeyboardKeyState::Released &&
-            (plainSpace ? typing : event->key == Qt::Key_Backspace || event->key == Qt::Key_Delete ||
+            (plainSpace ? typing : event->key == Qt::Key_Tab || event->key == Qt::Key_Backtab ||
+             event->key == Qt::Key_Backspace || event->key == Qt::Key_Delete ||
              (event->key != Qt::Key_Space && !event->text.isEmpty() && event->text.front().isPrint())))
             m_typing.start();
         const bool submit = m_submitActive && plainSpace && !typing;

@@ -110,12 +110,17 @@ static gboolean tick(void *user) {
     case 46: CHECK(submits==2 && space_presses==bypass_spaces+2 && space_releases==space_presses);
         CHECK(key(GDK_KEY_BackSpace,TRUE));CHECK(key(GDK_KEY_BackSpace,FALSE));break;
     case 48: CHECK(submits==2 && space_presses==bypass_spaces+3 && space_releases==space_presses);break;
-    case 55: CHECK(key(GDK_KEY_space,TRUE));break;
-    case 56: CHECK(submits==3 && p.submit_down);CHECK(key(GDK_KEY_space,FALSE));break;
-    case 57: CHECK(!p.submit_down && space_presses==bypass_spaces+3 && space_releases==space_presses);break;
+    // The earlier typing interval has expired. Tab alone must start a new one.
+    case 55: CHECK(key(GDK_KEY_Tab,TRUE));CHECK(key(GDK_KEY_Tab,FALSE));break;
+    case 56: CHECK(key(GDK_KEY_space,TRUE));CHECK(key(GDK_KEY_space,FALSE));break;
+    case 57: CHECK(submits==2 && space_presses==bypass_spaces+4 && space_releases==space_presses);break;
+    case 58: case 59: case 60: case 61: case 62: case 63: break;
+    case 64: CHECK(key(GDK_KEY_space,TRUE));break;
+    case 65: CHECK(submits==3 && p.submit_down);CHECK(key(GDK_KEY_space,FALSE));break;
+    case 66: CHECK(!p.submit_down && space_presses==bypass_spaces+4 && space_releases==space_presses);break;
     case 38: case 39: case 40: case 42: case 43: case 44:
     case 49: case 50: case 51: case 52: case 53: case 54: break;
-    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Space submit after typing pause, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
+    default: CHECK(presses==1 && releases==1);result=0;g_print("PASS: real desktop: hold/toggle/modifier Escape, Tab then Space delivered, Space submit after typing pause, repeats/releases swallowed, Shift+Space/idle Space/Enter/KP_Enter delivered\n");gtk_main_quit();return G_SOURCE_REMOVE;
     }
     stage++;return G_SOURCE_CONTINUE;
 }

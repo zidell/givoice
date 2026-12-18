@@ -118,6 +118,7 @@ export default class GivoiceEscape extends Extension {
                 const unicode = event.get_key_unicode();
                 const typing = GLib.get_monotonic_time() < this._typingUntil;
                 if (submitKey ? !modified && typing :
+                    symbol === Clutter.KEY_Tab || symbol === Clutter.KEY_ISO_Left_Tab || symbol === Clutter.KEY_KP_Tab ||
                     symbol === Clutter.KEY_BackSpace || symbol === Clutter.KEY_Delete ||
                     (unicode >= 32 && unicode !== 127)) {
                     this._typingUntil = GLib.get_monotonic_time() + 1000000;

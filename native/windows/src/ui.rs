@@ -610,7 +610,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         // Only remember time, never text. Shift also produces ordinary characters.
         let capture = SUBMIT_CAPTURE.load(Ordering::Relaxed);
         if capture && down && !recording_key && matches!(physical as u16,
-            VK_BACK | VK_DELETE | 0x30..=0x39 | 0x41..=0x5A | VK_NUMPAD0..=VK_DIVIDE |
+            VK_TAB | VK_BACK | VK_DELETE | 0x30..=0x39 | 0x41..=0x5A | VK_NUMPAD0..=VK_DIVIDE |
             VK_OEM_1..=VK_OEM_3 | VK_OEM_4..=VK_OEM_7 | VK_OEM_102)
             && ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter()
                 .any(|key| GetAsyncKeyState(*key as i32) < 0) {

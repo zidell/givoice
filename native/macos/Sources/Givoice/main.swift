@@ -403,9 +403,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate {
     func consumesSubmit(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) -> Bool {
         if type == .keyDown && canSubmitTurn && !submitKeysDown.contains(code) &&
             flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
-            // Printable key positions, backspace, forward delete and numeric keypad.
+            // Printable key positions, Tab, backspace, forward delete and numeric keypad.
             switch Int(code) {
-            case 0...35, 37...47, 50, 51, 65, 67, 69, 75, 78, 81...89, 91...95, 117:
+            case 0...35, 37...48, 50, 51, 65, 67, 69, 75, 78, 81...89, 91...95, 117:
                 extendTyping()
             case 49 where typing && !flags.contains(.maskShift):
                 extendTyping()

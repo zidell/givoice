@@ -108,7 +108,7 @@ finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
 `auto_send=false` keeps appending without sending. Pressing Space immediately plays the same
 start sound and volume as the initial recording; automatic next turns start silently.
-Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Within one second of typing a character, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
+Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
 Enter, modified Space, and hold-to-record are unaffected. Escape cancels
 continuation. Empty/whitespace-only results skip input and start the next turn;
 actual transcription/input errors stop continuation. The existing
@@ -243,7 +243,7 @@ Log in again after the initial helper installation, or load the bootstrap in KWi
 Givoice also requests helper loading at startup. The helper observes Givoice's
 D-Bus recording state, releases its cancellation state when the app exits, and
 keeps a consumed Escape held through key-up without touching the recording shortcut.
-The Space-turn helper uses a new plugin ID (`givoice-shortcuts-v7`) so KWin
+The Space-turn helper uses a new plugin ID (`givoice-shortcuts-v8`) so KWin
 does not reuse an older library cached in the current session. Startup unloads
 the earlier helper before loading this one.
 
