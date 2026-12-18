@@ -48,3 +48,7 @@ On all platforms the API key field initially masks saved keys, showing the first
 and last 10 characters only when the length exceeds 20. Editing shows the full
 value until save or cancel, including across focus changes. Reopening Settings
 masks saved keys again. Never log either representation.
+
+Linux accepts key and model changes during recording, transcription and paste.
+The active recording keeps the transcription settings from its start. Saved
+changes apply to the next recording, including the next continuous turn.

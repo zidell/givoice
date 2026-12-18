@@ -73,6 +73,7 @@ int fixture_connect(pa_context *context, const char *server, pa_context_flags_t 
 static void recording(gboolean toggle) {
     app.toggle_recording = toggle;
     app.from_shortcut = TRUE;
+    settings_copy(&app.recording_settings, &app.settings);
     app.file = tmpfile();
     g_assert_nonnull(app.file);
     app.bytes = 16000;

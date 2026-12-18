@@ -120,6 +120,8 @@ Each hidden character is shown as one asterisk. Shorter keys and 20-character
 keys are fully masked. The ordinary text field shows the entire key during editing,
 including after pasting or moving to another control. Save and reopen Settings to
 see the masked value again. Cancel discards unsaved changes.
+On Linux you can save a different key or model while dictating. The current
+recording keeps its original key and model. The next recording uses the new ones.
 
 On macOS/Windows, choose the engine at the top of Settings. API engines show one
 key field and one Create Key button for the selected service. Each service's key

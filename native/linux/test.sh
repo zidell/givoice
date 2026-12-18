@@ -87,3 +87,10 @@ python3 "$root/native/linux/embed_sounds.py" "$output/sounds.h"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${portal_cflags[@]}" \
   "$root/native/linux/tests/clipboard_lifecycle_test.c" -o "$output/clipboard-lifecycle-test" ${LDFLAGS:-} "${portal_libs[@]}"
 "$output/clipboard-lifecycle-test"
+
+# Test the actual settings form without touching the user's display or clipboard.
+if command -v broadwayd >/dev/null && command -v dbus-run-session >/dev/null; then
+  bash "$root/native/linux/tests/key_dialog_test.sh"
+else
+  echo 'SKIP: key dialog test requires broadwayd and dbus-run-session'
+fi

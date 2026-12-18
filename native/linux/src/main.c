@@ -43,7 +43,7 @@ typedef struct {
     char *last_result;
     char *draft_key;
     gboolean key_masked, rendering_key;
-    Settings settings;
+    Settings settings, recording_settings;
     Portal portal;
     State state;
     char *config_dir, *logs_dir, *wav;
@@ -110,7 +110,7 @@ static void update_overlay(void) {
                    title, app.bands,
                    app.state == RECORDING &&
                        (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC >=
-                           app.settings.limit_minutes * 60 - 60);
+                           app.recording_settings.limit_minutes * 60 - 60);
 }
 static void set_status(const char *message) {
     gtk_label_set_text(GTK_LABEL(app.status), message);
@@ -135,9 +135,6 @@ static void set_state(State state) {
                                                                              : 0]
                                     : "audio-input-microphone",
                                 "Givoice");
-    gtk_widget_set_sensitive(app.key, state == IDLE);
-    gtk_widget_set_sensitive(app.model, state == IDLE && provider_from_key(app.draft_key) != PROVIDER_NONE);
-    gtk_widget_set_sensitive(app.refresh, state == IDLE);
     update_overlay();
 }
 static void show_window(GtkMenuItem *item, void *user) {
@@ -567,6 +564,12 @@ static void finish_paste(gboolean success) {
 static gboolean paste_tick(void *user) {
     (void)user;
     if (app.portal.submit_down) return G_SOURCE_CONTINUE;
+    // Never type a transcript into the API key field.
+    if (!app.paste_key_phase && app.key && gtk_widget_has_focus(app.key)) {
+        finish_paste(FALSE);
+        set_status("API 키 입력 중이라 자동 입력을 중지했습니다. 전사 결과 탭에서 확인하세요.");
+        return G_SOURCE_REMOVE;
+    }
     if ((app.state == RECORDING || app.state == CONNECTING) && !app.paste_key_phase)
         return G_SOURCE_CONTINUE;
     if (app.portal.keyboard_pending)
@@ -791,7 +794,7 @@ static gboolean recording_tick(void *user) {
     if (app.state != RECORDING && app.state != CONNECTING)
         return G_SOURCE_REMOVE;
     int seconds = (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC;
-    if (seconds >= app.settings.limit_minutes * 60) {
+    if (seconds >= app.recording_settings.limit_minutes * 60) {
         app.timer = 0;
         stop_recording(FALSE);
         sound_play(TRUE, 100, NULL, NULL);
@@ -931,6 +934,8 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         set_status("녹음 헤더 저장 실패");
         return;
     }
+    // A settings save during dictation must not send this recording to another account.
+    settings_copy(&app.recording_settings, &app.settings);
     app.bytes = 0;
     gv_stream_free(app.upload);
     app.upload = gv_stream_new();
@@ -980,8 +985,11 @@ static void stop_recording(gboolean cancel) {
     }
     // Only a completed, non-cancelled recording hands its stream to a job.
     GvUploadStream *upload = g_steal_pointer(&app.upload);
-    if (!ok || cancel || app.bytes < 9600)
+    if (!ok || cancel || app.bytes < 9600) {
         g_clear_pointer(&upload, gv_stream_free);
+        settings_clear(&app.recording_settings);
+        app.recording_settings = (Settings){0};
+    }
     set_state(IDLE);
     if (!ok) {
         app.continue_turn = FALSE;
@@ -1000,7 +1008,8 @@ static void stop_recording(gboolean cancel) {
         return;
     }
     Job *j = g_new0(Job, 1);
-    settings_copy(&j->settings, &app.settings);
+    j->settings = app.recording_settings;
+    app.recording_settings = (Settings){0};
     j->path = g_strdup(app.wav);
     j->upload = upload;
     j->submit = app.continue_turn;
@@ -1078,7 +1087,7 @@ static void models_ready(GObject *obj, GAsyncResult *result, void *user) {
         g_strcmp0(j->key, app.draft_key))
         return;
     g_clear_object(&app.models_cancel);
-    gtk_widget_set_sensitive(app.refresh, app.state == IDLE);
+    gtk_widget_set_sensitive(app.refresh, TRUE);
     if (error) {
         if (app.state == IDLE)
             set_status(error->message);
@@ -1091,8 +1100,6 @@ static void models_ready(GObject *obj, GAsyncResult *result, void *user) {
 static gboolean refresh_models(void *user) {
     (void)user;
     app.model_timer = 0;
-    if (app.state != IDLE)
-        return G_SOURCE_REMOVE;
     const char *key = app.draft_key;
     if (!provider_from_key(key) || strlen(key) < 8 || strpbrk(key, "\r\n"))
         return G_SOURCE_REMOVE;
@@ -1107,7 +1114,8 @@ static gboolean refresh_models(void *user) {
     GTask *task = g_task_new(NULL, app.models_cancel, models_ready, NULL);
     g_task_set_task_data(task, j, model_job_free);
     gtk_widget_set_sensitive(app.refresh, FALSE);
-    set_status("모델 목록을 불러오는 중…");
+    if (app.state == IDLE)
+        set_status("모델 목록을 불러오는 중…");
     g_task_run_in_thread(task, models_worker);
     g_object_unref(task);
     return G_SOURCE_REMOVE;
@@ -1132,8 +1140,8 @@ static void provider_changed(void) {
         app.model_timer = 0;
     }
     Provider p = provider_from_key(app.draft_key);
-    gtk_widget_set_sensitive(app.refresh, app.state == IDLE && p != PROVIDER_NONE);
-    gtk_widget_set_sensitive(app.model, app.state == IDLE && p != PROVIDER_NONE);
+    gtk_widget_set_sensitive(app.refresh, p != PROVIDER_NONE);
+    gtk_widget_set_sensitive(app.model, p != PROVIDER_NONE);
     if (p != app.model_provider) {
         app.model_provider = p;
         default_models(p);
@@ -1209,10 +1217,6 @@ static void reset_key_field(void) {
 static void save_settings(GtkWidget *w, void *user) {
     (void)w;
     (void)user;
-    if (app.state != IDLE) {
-        set_status("녹음·전사가 끝난 뒤 설정을 저장하세요");
-        return;
-    }
     Settings next;
     settings_copy(&next, &app.settings);
     g_free(next.api_key);
@@ -1520,15 +1524,7 @@ static char *language_name(const char *code) {
     }
     return g_strdup(code);
 }
-static void activate(GtkApplication *application, void *user) {
-    (void)user;
-    if (app.window) {
-        show_window(NULL, NULL);
-        return;
-    }
-    app.application = application;
-    debug_log_init(app.logs_dir);
-    debug_log("app start");
+static void build_settings_window(GtkApplication *application) {
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(
         css,
@@ -1768,6 +1764,20 @@ static void activate(GtkApplication *application, void *user) {
     gtk_container_set_border_width(GTK_CONTAINER(result_box), 12);
     gtk_notebook_append_page(GTK_NOTEBOOK(tabs), result_box, gtk_label_new("전사 결과"));
     app.result = text_view(result_box, "최근 전사 결과", "", 180);
+    gtk_widget_set_sensitive(app.model, p != PROVIDER_NONE);
+    gtk_widget_set_sensitive(app.refresh, p != PROVIDER_NONE);
+    gtk_window_set_focus(GTK_WINDOW(app.window), cancel);
+}
+static void activate(GtkApplication *application, void *user) {
+    (void)user;
+    if (app.window) {
+        show_window(NULL, NULL);
+        return;
+    }
+    app.application = application;
+    debug_log_init(app.logs_dir);
+    debug_log("app start");
+    build_settings_window(application);
     GtkWidget *menu = gtk_menu_new();
     app.menu_status = gtk_menu_item_new_with_label("준비됨");
     gtk_widget_set_sensitive(app.menu_status, FALSE);
@@ -1812,8 +1822,6 @@ static void activate(GtkApplication *application, void *user) {
     g_file_get_contents(app.portal.keyboard_token_path, &app.portal.keyboard_restore_token,
                         NULL, NULL);
     set_state(IDLE);
-    selected_model(GTK_COMBO_BOX(app.model), NULL);
-    gtk_window_set_focus(GTK_WINDOW(app.window), app.language);
     gtk_widget_show_all(app.window);
     if (provider_from_key(app.settings.api_key) && !app.show_on_start)
         gtk_widget_hide(app.window);
