@@ -4,6 +4,8 @@
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
+[![Givoice 将语音回复转成文字并粘贴到聊天窗口](assets/demo.gif)](https://zidell.github.io/givoice/?lang=zh-CN)
+
 > 这是个人开发并免费公开的应用。欢迎自由使用，但不接受功能建议、错误报告或使用支持请求。如需其他功能，请依据 GPLv3 fork 后自行修改。
 
 Givoice 是一款语音输入应用：它将麦克风录音转写为文字，并粘贴到当前输入框。应用以原生方式实现，只保留必要功能，目标是在空闲时使用约 20 MB 内存。可选择 OpenAI、ElevenLabs 或 Groq API（Groq 可免费使用）；应用不附带模型。

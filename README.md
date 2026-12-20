@@ -4,6 +4,8 @@
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
+[![Givoice transcribes a spoken reply and pastes it into a chat](assets/demo.gif)](https://zidell.github.io/givoice/?lang=en)
+
 > Givoice is a personal project released for free. You are welcome to use it, but feature requests, bug reports, and support requests are not accepted. If you need something different, fork it under the GPLv3 and adapt it.
 
 Givoice is a voice-input app that transcribes microphone recordings and pastes the resulting text into the active input field. It deliberately keeps the feature set small and is implemented natively, with an idle-memory target of roughly 20 MB. Use an OpenAI, ElevenLabs, or Groq API key (Groq can be used for free). It does not bundle a model.

@@ -4,6 +4,8 @@
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
+[![Givoice が音声を文字に変換し、チャットに貼り付ける様子](assets/demo.gif)](https://zidell.github.io/givoice/?lang=ja)
+
 > 個人が作って無料で公開しているアプリです。自由に使っていただけますが、機能の提案、バグ報告、使い方のサポートは受け付けていません。必要な機能があれば、GPLv3に従ってフォークして改変してください。
 
 Givoiceは、マイクの録音を文字起こしし、現在の入力欄へ貼り付ける音声入力アプリです。必要な機能だけをネイティブ実装し、待機時メモリは約20 MBを目標にしています。OpenAI・ElevenLabs・Groq APIを選べます。独自モデルは搭載していません（Groqは無料でも利用できます）。
