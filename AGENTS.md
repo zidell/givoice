@@ -1,11 +1,17 @@
 # Givoice
 
+## Commit, push and deploy after every change
+
+After local verification, **immediately commit your own changes, push to `main` and complete deployment without waiting for another request or confirmation**. This repository rule overrides the global push-on-request default.
+If the remote is ahead, run `git pull --rebase` and retry. Never force push.
+Verify the remote commit and follow the applicable CI and deployment workflows through completion.
+Check Pages and Auto release after CI, then verify the published GitHub Release for each affected platform.
+
 ## Development branch
 
 Work directly on `main` by default. Do not create a feature or fix branch unless
 the user explicitly requests one. Changes are infrequent, and pushing tested
 changes to `main` lets the existing CI and automatic release workflow ship them.
-Commit only the current session's changes; push when the user requests it.
 
 For requests to change an installed app's preferences, read
 [docs/agent-settings.md](docs/agent-settings.md) first. It describes the actual
