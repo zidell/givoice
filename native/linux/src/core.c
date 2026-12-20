@@ -93,11 +93,12 @@ gboolean wav_header(FILE *file, guint32 bytes) {
 typedef struct {
     GString *body;
     GCancellable *cancel;
+    size_t limit;
 } Transfer;
 static size_t receive(char *data, size_t size, size_t count, void *user) {
     Transfer *t = user;
     size_t bytes = size * count;
-    if (t->body->len + bytes > 4 * 1024 * 1024)
+    if (bytes > t->limit - t->body->len)
         return 0;
     g_string_append_len(t->body, data, bytes);
     return bytes;
@@ -161,7 +162,7 @@ static char *transcribe_single(const char *path, const Settings *s, GCancellable
     g_autofree char *auth = g_strdup_printf(
         p == PROVIDER_ELEVENLABS ? "xi-api-key: %s" : "Authorization: Bearer %s", s->api_key);
     struct curl_slist *headers = curl_slist_append(NULL, auth);
-    Transfer t = {g_string_new(NULL), cancel};
+    Transfer t = {g_string_new(NULL), cancel, 4 * 1024 * 1024};
 #ifdef GIVOICE_TEST_ENDPOINT
     curl_easy_setopt(curl, CURLOPT_URL, GIVOICE_TEST_ENDPOINT);
 #else
@@ -431,6 +432,58 @@ static gboolean transcription_model(Provider p, const char *name) {
 static gint compare_models(gconstpointer a, gconstpointer b) {
     return g_strcmp0(*(char *const *)a, *(char *const *)b);
 }
+char *const scribe_models[] = {"scribe_v3", "scribe_v2", "scribe_v2_medical", "scribe_v1", NULL};
+
+static JsonNode *member(JsonNode *node, const char *key) {
+    return node && JSON_NODE_HOLDS_OBJECT(node)
+               ? json_object_get_member(json_node_get_object(node), key) : NULL;
+}
+
+// The public upload schema lists examples, not an exhaustive catalog.
+static char **scribe_catalog(JsonNode *root, GError **error) {
+    const char *path[] = {"paths", "/v1/speech-to-text", "post", "requestBody",
+                          "content", "multipart/form-data", "schema", NULL};
+    JsonNode *schema = root;
+    for (int i = 0; path[i]; i++)
+        schema = member(schema, path[i]);
+    JsonNode *ref = member(schema, "$ref");
+    if (ref && JSON_NODE_HOLDS_VALUE(ref) && json_node_get_value_type(ref) == G_TYPE_STRING) {
+        const char *prefix = "#/components/schemas/";
+        const char *name = json_node_get_string(ref);
+        if (g_str_has_prefix(name, prefix))
+            schema = member(member(member(root, "components"), "schemas"), name + strlen(prefix));
+    }
+    JsonNode *model = member(member(schema, "properties"), "model_id");
+    g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
+    const char *fields[] = {"enum", "examples", NULL};
+    for (int i = 0; fields[i]; i++) {
+        JsonNode *items = member(model, fields[i]);
+        if (!items || !JSON_NODE_HOLDS_ARRAY(items))
+            continue;
+        JsonArray *array = json_node_get_array(items);
+        for (guint j = 0; j < json_array_get_length(array); j++) {
+            JsonNode *item = json_array_get_element(array, j);
+            if (!JSON_NODE_HOLDS_VALUE(item) || json_node_get_value_type(item) != G_TYPE_STRING)
+                continue;
+            const char *id = json_node_get_string(item);
+            if (g_regex_match_simple("^scribe_[a-z0-9_]+$", id, 0, 0) &&
+                transcription_model(PROVIDER_ELEVENLABS, id) &&
+                !g_ptr_array_find_with_equal_func(names, id, (GEqualFunc)g_str_equal, NULL))
+                g_ptr_array_add(names, g_strdup(id));
+        }
+    }
+    if (!names->len) {
+        FAIL("ElevenLabs 공개 명세에서 전사 모델을 찾지 못했습니다");
+        return NULL;
+    }
+    for (int i = 0; scribe_models[i]; i++)
+        if (!g_ptr_array_find_with_equal_func(names, scribe_models[i], (GEqualFunc)g_str_equal, NULL))
+            g_ptr_array_add(names, g_strdup(scribe_models[i]));
+    g_ptr_array_sort(names, compare_models);
+    g_ptr_array_add(names, NULL);
+    return (char **)g_ptr_array_free(g_steal_pointer(&names), FALSE);
+}
+
 char **fetch_models(const char *api_key, GCancellable *cancel, GError **error) {
     if (g_cancellable_set_error_if_cancelled(cancel, error))
         return NULL;
@@ -444,15 +497,15 @@ char **fetch_models(const char *api_key, GCancellable *cancel, GError **error) {
         FAIL("네트워크 초기화 실패");
         return NULL;
     }
-    g_autofree char *auth = g_strdup_printf(
-        p == PROVIDER_ELEVENLABS ? "xi-api-key: %s" : "Authorization: Bearer %s", api_key);
-    struct curl_slist *headers = curl_slist_append(NULL, auth);
-    Transfer t = {g_string_new(NULL), cancel};
+    gboolean public_schema = p == PROVIDER_ELEVENLABS;
+    g_autofree char *auth = public_schema ? NULL : g_strdup_printf("Authorization: Bearer %s", api_key);
+    struct curl_slist *headers = auth ? curl_slist_append(NULL, auth) : NULL;
+    Transfer t = {g_string_new(NULL), cancel, (public_schema ? 16 : 4) * 1024 * 1024};
 #ifdef GIVOICE_TEST_ENDPOINT
     curl_easy_setopt(curl, CURLOPT_URL, GIVOICE_TEST_ENDPOINT);
 #else
     const char *urls[] = {"", "https://api.openai.com/v1/models",
-                          "https://api.elevenlabs.io/v1/models",
+                          "https://api.elevenlabs.io/openapi.json",
                           "https://api.groq.com/openai/v1/models"};
     curl_easy_setopt(curl, CURLOPT_URL, urls[p]);
 #endif
@@ -472,30 +525,25 @@ char **fetch_models(const char *api_key, GCancellable *cancel, GError **error) {
     if (g_cancellable_set_error_if_cancelled(cancel, error)) {
     } else if (code != CURLE_OK)
         FAIL("모델 목록 연결 실패: %s", curl_easy_strerror(code));
+    else if (public_schema && (status < 200 || status >= 300))
+        FAIL("ElevenLabs 공개 명세 요청 실패 (HTTP %ld)", status);
     else if (status < 200 || status >= 300)
         FAIL("모델 목록 요청 실패 (HTTP %ld). API 키와 권한을 확인하세요.", status);
     else {
         g_autoptr(JsonParser) parser = json_parser_new();
         if (json_parser_load_from_data(parser, t.body->str, t.body->len, error)) {
             JsonNode *root = json_parser_get_root(parser);
-            JsonNode *items =
-                p == PROVIDER_ELEVENLABS
-                    ? root
-                    : (JSON_NODE_HOLDS_OBJECT(root)
-                           ? json_object_get_member(json_node_get_object(root), "data")
-                           : NULL);
-            if (!items || !JSON_NODE_HOLDS_ARRAY(items))
+            JsonNode *items = member(root, "data");
+            if (public_schema)
+                result = scribe_catalog(root, error);
+            else if (!items || !JSON_NODE_HOLDS_ARRAY(items))
                 FAIL("모델 목록 응답 형식이 올바르지 않습니다");
             else {
                 GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
                 JsonArray *array = json_node_get_array(items);
                 for (guint i = 0; i < json_array_get_length(array); i++) {
                     JsonNode *item = json_array_get_element(array, i);
-                    JsonNode *id =
-                        JSON_NODE_HOLDS_OBJECT(item)
-                            ? json_object_get_member(json_node_get_object(item),
-                                                     p == PROVIDER_ELEVENLABS ? "model_id" : "id")
-                            : NULL;
+                    JsonNode *id = member(item, "id");
                     if (id && JSON_NODE_HOLDS_VALUE(id) &&
                         json_node_get_value_type(id) == G_TYPE_STRING) {
                         const char *name = json_node_get_string(id);

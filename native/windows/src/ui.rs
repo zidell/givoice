@@ -2550,6 +2550,13 @@ unsafe fn update_provider(dialog: HWND) {
             SendMessageW(state.model, CB_ADDSTRING, 0, wide(saved).as_ptr() as isize);
             SendMessageW(state.model, CB_SETCURSEL, 0, 0);
         }
+        if next == Some(Provider::ElevenLabs) {
+            for &name in transcriber::SCRIBE_MODELS {
+                if name != saved {
+                    SendMessageW(state.model, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+                }
+            }
+        }
     }
     EnableWindow(state.model, i32::from(next.is_some()));
     EnableWindow(state.api_key, i32::from(next.is_some()));

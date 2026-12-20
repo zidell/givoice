@@ -327,6 +327,9 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             model.removeAllItems()
             if let provider, let selected = selectedModels[provider] {
                 model.addItem(withTitle: selected)
+                if provider == .elevenLabs {
+                    model.addItems(withTitles: ModelCatalog.scribeModels.filter { $0 != selected })
+                }
                 model.selectItem(at: 0)
             }
         }

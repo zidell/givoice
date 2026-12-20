@@ -67,7 +67,7 @@ fn request(
     host: &str,
     path: &str,
     method: &str,
-    key: &str,
+    key: Option<&str>,
     openai_compatible: bool,
     body: Body<'_>,
     content_type: Option<&str>,
@@ -96,10 +96,10 @@ fn request(
             ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let mut headers = if openai_compatible {
-            format!("Authorization: Bearer {key}\r\n")
-        } else {
-            format!("xi-api-key: {key}\r\n")
+        let mut headers = match key {
+            None => String::new(),
+            Some(key) if openai_compatible => format!("Authorization: Bearer {key}\r\n"),
+            Some(key) => format!("xi-api-key: {key}\r\n"),
         };
         if let Some(content_type) = content_type {
             headers.push_str(&format!("Content-Type: {content_type}\r\n"));
@@ -180,7 +180,8 @@ fn request(
                 break;
             }
             result.extend_from_slice(&chunk[..read as usize]);
-            if result.len() > 4 * 1024 * 1024 {
+            let limit = if key.is_none() { 16 } else { 4 };
+            if result.len() > limit * 1024 * 1024 {
                 return Err("서버 응답이 너무 큽니다".into());
             }
         }
@@ -444,7 +445,7 @@ fn transcribe_single(
             host,
             path,
             "POST",
-            &settings.api_key,
+            Some(&settings.api_key),
             provider.openai_compatible(),
             Body::File {
                 prefix: &prefix,
@@ -517,14 +518,14 @@ pub fn models(settings: &Settings) -> Result<Vec<String>, String> {
     }
     let (host, path) = match provider {
         Provider::OpenAi => ("api.openai.com", "/v1/models"),
-        Provider::ElevenLabs => ("api.elevenlabs.io", "/v1/models"),
+        Provider::ElevenLabs => ("api.elevenlabs.io", "/openapi.json"),
         Provider::Groq => ("api.groq.com", "/openai/v1/models"),
     };
     let (status, response) = request(
         host,
         path,
         "GET",
-        &settings.api_key,
+        provider.openai_compatible().then_some(settings.api_key.as_str()),
         provider.openai_compatible(),
         Body::Empty,
         None,
@@ -533,26 +534,18 @@ pub fn models(settings: &Settings) -> Result<Vec<String>, String> {
         return Err(format!("모델 목록 요청 실패 (HTTP {status})"));
     }
     let json: Value = serde_json::from_slice(&response).map_err(|e| e.to_string())?;
-    let items = if provider.openai_compatible() {
-        json.get("data").and_then(Value::as_array)
-    } else {
-        json.as_array()
+    if provider == Provider::ElevenLabs {
+        return scribe_catalog(&json);
     }
-    .ok_or("모델 목록을 읽을 수 없습니다")?;
-    let key = if provider.openai_compatible() {
-        "id"
-    } else {
-        "model_id"
-    };
+    let items = json.get("data").and_then(Value::as_array)
+        .ok_or("모델 목록을 읽을 수 없습니다")?;
     let mut result: Vec<String> = items
         .iter()
-        .filter_map(|item| item.get(key).and_then(Value::as_str))
+        .filter_map(|item| item.get("id").and_then(Value::as_str))
         .filter(|name| {
             let supported = match provider {
                 Provider::OpenAi => name.contains("transcribe") || *name == "whisper-1",
-                Provider::ElevenLabs => {
-                    name.starts_with("scribe") && !name.ends_with("_live") && !name.contains("realtime")
-                }
+                Provider::ElevenLabs => unreachable!(),
                 Provider::Groq => name.starts_with("whisper-"),
             };
             supported && !has_date_suffix(name)
@@ -562,6 +555,33 @@ pub fn models(settings: &Settings) -> Result<Vec<String>, String> {
     result.sort();
     result.dedup();
     Ok(result)
+}
+
+pub const SCRIBE_MODELS: &[&str] = &["scribe_v3", "scribe_v2", "scribe_v2_medical", "scribe_v1"];
+
+fn scribe_catalog(spec: &Value) -> Result<Vec<String>, String> {
+    let schema = &spec["paths"]["/v1/speech-to-text"]["post"]["requestBody"]["content"]
+        ["multipart/form-data"]["schema"];
+    let upload = schema["$ref"].as_str()
+        .and_then(|r| r.strip_prefix("#/components/schemas/"))
+        .map(|name| &spec["components"]["schemas"][name])
+        .unwrap_or(schema);
+    let model = &upload["properties"]["model_id"];
+    let mut ids: Vec<String> = ["enum", "examples"].iter()
+        .filter_map(|field| model[*field].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| id.starts_with("scribe_") && id.len() > 7
+            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            && !id.ends_with("_live") && !id.contains("realtime"))
+        .map(str::to_owned).collect();
+    if ids.is_empty() {
+        return Err("ElevenLabs 공개 명세에서 전사 모델을 찾지 못했습니다".into());
+    }
+    ids.extend(SCRIBE_MODELS.iter().map(|s| s.to_string()));
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 fn has_date_suffix(name: &str) -> bool {
@@ -609,6 +629,20 @@ fn is_prompt_echo(text: &str, keyterms: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_upload_models_keep_known_scribe_versions() {
+        let mut spec = serde_json::json!({});
+        spec["paths"]["/v1/speech-to-text"]["post"]["requestBody"]["content"]
+            ["multipart/form-data"]["schema"]["$ref"] = "#/components/schemas/Upload".into();
+        spec["components"]["schemas"]["Upload"]["properties"]["model_id"] = serde_json::json!({
+            "examples": ["scribe_v4", "scribe_v4_live", "scribe_v4_realtime", "eleven_v3"],
+            "enum": ["scribe_v4", "scribe_v5"]
+        });
+        assert_eq!(scribe_catalog(&spec).unwrap(),
+            ["scribe_v1", "scribe_v2", "scribe_v2_medical", "scribe_v3", "scribe_v4", "scribe_v5"]);
+        assert!(scribe_catalog(&Value::Null).is_err());
+    }
+
     #[test]
     fn system_engine_checks_language_before_requesting_api_credentials_or_audio() {
         let mut settings = Settings::default();

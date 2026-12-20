@@ -28,6 +28,7 @@ typedef struct GvUploadStream GvUploadStream;
 char *transcribe_upload(const char *path, GvUploadStream *upload, const Settings *s,
                         GCancellable *cancel, GError **error);
 void prune_recordings(const char *dir, int hours);
+extern char *const scribe_models[];
 char **fetch_models(const char *api_key, GCancellable *cancel, GError **error);
 
 void debug_log(const char *event);

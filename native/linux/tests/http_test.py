@@ -25,7 +25,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key=self.headers.get('xi-api-key') or self.headers.get('Authorization', '').removeprefix('Bearer ')
         if key=='gsk_denied':
             self.send_response(403);self.end_headers();self.wfile.write(b'PRIVATE SERVER DETAIL');return
-        if key=='sk_fixture': body=[{'model_id':'scribe_v3'}, {'model_id':'scribe_v3_live'}, {'model_id':'scribe_v2'}, {'model_id':'voice_other'}, {'model_id':'scribe_v1'}, {'model_id':'scribe_v2'}]
+        if 'xi-api-key' not in self.headers and 'Authorization' not in self.headers:
+            body_schema = {'$ref': '#/components/schemas/Upload'}
+            content = {'multipart/form-data': {'schema': body_schema}}
+            model = {'examples':['scribe_v3','scribe_v4_live','voice_other','scribe_v4_realtime',42],
+                     'enum':['scribe_v4','scribe_v4']}
+            body = {'paths':{'/v1/speech-to-text':{'post':{'requestBody':{'content':content}}}},
+                    'components':{'schemas':{'Upload':{'properties':{'model_id':model}}}}}
         elif key=='gsk_fixture': body={'data':[{'id':'whisper-large-v3-turbo'}, {'id':'llama-3'}, {'id':'whisper-large-v3'}]}
         else: body={'data':[{'id':'gpt-4o-transcribe'}, {'id':'gpt-4o-mini-transcribe'}, {'id':'whisper-1'}, {'id':'gpt-4o'}, {'id':'gpt-4o-mini-transcribe-2025-01-01'}, {'id':'gpt-realtime-transcribe'}, {'id':'gpt-4o-transcribe'}, {'id':42}]}
         self.send_response(200);self.end_headers();self.wfile.write(json.dumps(body).encode())
@@ -111,7 +117,7 @@ try:
         run('gsk_fixture', model, success=False)
     for key, expected in (
         ('sk-fixture', ['gpt-4o-mini-transcribe','gpt-4o-transcribe','whisper-1']),
-        ('sk_fixture', ['scribe_v1','scribe_v2','scribe_v3']),
+        ('sk_fixture', ['scribe_v1','scribe_v2','scribe_v2_medical','scribe_v3','scribe_v4']),
         ('gsk_fixture', ['whisper-large-v3','whisper-large-v3-turbo'])):
         result=subprocess.run([binary,key,'unused','models'],env=env,text=True,capture_output=True,timeout=30)
         assert result.returncode==0, result.stderr

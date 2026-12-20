@@ -39,6 +39,11 @@ Legacy `system` settings switch to the provider matching a saved API key (or an
 environment key); without a key, OpenAI is selected. The system engine is no longer
 offered in Settings.
 
+All platforms discover recorded Scribe models from the public ElevenLabs
+`/openapi.json` upload schema without sending the API key. The picker keeps
+known models offline. The list does not verify account access. Transcription
+still sends the key to `/v1/speech-to-text`.
+
 All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,
 change that field to `scribe_v3` and relaunch. The `no_verbatim` option applies

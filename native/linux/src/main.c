@@ -1010,7 +1010,7 @@ static void selected_model(GtkComboBox *widget, void *user) {
         app.draft_models[app.model_provider] = g_strdup(id);
     }
 }
-static void populate_models(Provider p, char **names) {
+static void populate_models(Provider p, char *const *names) {
     const char *chosen = app.draft_models[p] ? app.draft_models[p] : app.settings.models[p];
     g_autofree char *keep = g_strdup(chosen);
     g_signal_handler_block(app.model, app.model_changed_handler);
@@ -1024,10 +1024,9 @@ static void populate_models(Provider p, char **names) {
 }
 static void default_models(Provider p) {
     char *openai[] = {"gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1", NULL};
-    char *elevenlabs[] = {"scribe_v3", "scribe_v2", "scribe_v1", NULL};
     char *groq[] = {"whisper-large-v3-turbo", "whisper-large-v3", NULL};
     populate_models(p, p == PROVIDER_OPENAI       ? openai
-                       : p == PROVIDER_ELEVENLABS ? elevenlabs
+                       : p == PROVIDER_ELEVENLABS ? scribe_models
                                                   : groq);
 }
 static void models_worker(GTask *task, void *source, void *data, GCancellable *cancel) {

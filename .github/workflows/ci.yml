@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build native app
         run: swift build --package-path native/macos
+      - name: Test public model discovery
+        run: swift test --package-path native/macos --filter ModelCatalogTests
 
   windows-test:
     name: Windows tests
