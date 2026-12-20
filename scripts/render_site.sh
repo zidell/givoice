@@ -84,11 +84,7 @@ done
 printf '%s\n' "$linux_version" > "$output_dir/linux-version.txt"
 
 cp "$project_root/assets/givoice.svg" "$output_dir/logo.svg"
-mkdir -p "$output_dir/screenshots"
-cp "$project_root/assets/screenshots/givoice-flow.gif" "$output_dir/screenshots/givoice-flow.gif"
-cp "$project_root/assets/screenshots/givoice-windows-flow.gif" "$output_dir/screenshots/givoice-windows-flow.gif"
-cp "$project_root/assets/screenshots/macos-menu-preview.png" "$output_dir/screenshots/macos-menu-preview.png"
-cp "$project_root/assets/screenshots/windows-menu-preview.png" "$output_dir/screenshots/windows-menu-preview.png"
+cp "$project_root/site/givoice.mp4" "$project_root/site/givoice-preview.png" "$output_dir/"
 cp "$project_root/site/robots.txt" "$output_dir/robots.txt"
 cp "$project_root/site/sitemap.xml" "$output_dir/sitemap.xml"
 touch "$output_dir/.nojekyll"

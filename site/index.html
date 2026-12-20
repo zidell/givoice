@@ -10,11 +10,11 @@
   <meta property="og:site_name" content="Givoice">
   <meta property="og:title" content="Givoice — 음성으로 타이핑하세요">
   <meta property="og:description" content="말하면 바로 현재 입력창에 글을 넣어 주는 가벼운 macOS·Windows·Ubuntu 음성 입력 앱">
-  <meta property="og:image" content="https://zidell.github.io/givoice/screenshots/givoice-flow.gif">
+  <meta property="og:image" content="https://zidell.github.io/givoice/givoice-preview.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Givoice — 음성으로 타이핑하세요">
   <meta name="twitter:description" content="말하면 바로 현재 입력창에 글을 넣어 주는 가벼운 macOS·Windows·Ubuntu 음성 입력 앱">
-  <meta name="twitter:image" content="https://zidell.github.io/givoice/screenshots/givoice-flow.gif">
+  <meta name="twitter:image" content="https://zidell.github.io/givoice/givoice-preview.png">
   <title>Givoice — 음성으로 타이핑하세요</title>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Givoice","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS, Windows, Ubuntu","description":"A lightweight voice typing app that turns speech into text and inserts it into the focused field.","url":"https://zidell.github.io/givoice/","downloadUrl":"https://github.com/zidell/givoice/releases","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
@@ -27,6 +27,13 @@
 <h1><img src="logo.svg" width="40" height="40" alt=""> Givoice</h1>
 <p><i data-en="Type with your voice.">음성으로 타이핑하세요.</i></p>
 <p data-en="Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.">Givoice는 음성을 텍스트로 변환해주는 보이스 입력 앱입니다. 네이티브 코드로 최소한의 기능만 구현했기에 가볍고 쾌적합니다. 본인이 사용하는 STT API 서비스를 연결하여 사용하세요.</p>
+<figure id="preview" style="margin: 1em 0">
+  <video width="1280" height="800" style="display: block; width: 100%; height: auto" autoplay muted loop playsinline controls poster="givoice-preview.png" aria-labelledby="demo-caption">
+    <source src="givoice.mp4" type="video/mp4">
+    <a href="givoice.mp4">Givoice (MP4)</a>
+  </video>
+  <figcaption id="demo-caption" data-en="In this demo, the shortcut is set to F8. Hold it while speaking, release to paste the text, then press Enter to send.">영상에서는 단축키를 F8로 설정했습니다. F8을 누른 채 말하고 손을 떼면 입력창에 글이 붙여넣어집니다. Enter를 눌러 전송합니다.</figcaption>
+</figure>
 <hr>
 
 <h2 data-en="Contents">목차</h2>
@@ -34,7 +41,6 @@
 <li><a href="#motivation" data-en="Motivation">개발 동기</a></li>
 <li><a href="#download" data-en="Download">다운로드</a></li>
 <li><a href="#how" data-en="How it works">사용 방법</a></li>
-<li><a href="#preview" data-en="Preview">화면 미리보기</a></li>
 <li><a href="#memory" data-en="Memory usage">사용 메모리</a></li>
 <li><a href="#info" data-en="Distribution">배포 정보</a></li>
 </ol>
@@ -63,13 +69,7 @@
 <p data-en="In Settings, you can change the shortcut, transcription language, recording time limit, and whether to send automatically after pasting.">설정에서 단축키, 인식 언어, 녹음 시간 제한과 붙여넣기 후 자동 전송 여부를 바꿀 수 있습니다.</p>
 <p data-en="Ubuntu: register global shortcuts and allow automatic paste in the Shortcuts / Permissions tab. The requested recording shortcut is Ctrl+Alt+Space. On desktops without the required portals, start and stop recording from the tray menu; the result is copied to the clipboard.">Ubuntu: 단축키 / 권한 탭에서 전역 단축키를 등록하고 자동 붙여넣기를 허용하세요. 기본 요청 단축키는 Ctrl+Alt+Space입니다. 포털을 지원하지 않는 데스크톱에서는 트레이 메뉴로 녹음을 시작·종료하세요. 결과는 클립보드에 복사됩니다.</p>
 
-<h2 id="preview">4. <span data-en="Preview">화면 미리보기</span></h2>
-<p><a href="screenshots/macos-menu-preview.png"><img src="screenshots/macos-menu-preview.png" width="320" height="200" style="width: 100%; height: auto" alt="macOS 메뉴 막대에서 열린 Givoice 메뉴" data-en-alt="The Givoice menu open in the macOS menu bar"></a><br>Fig. 1. <span data-en="macOS menu bar">macOS 메뉴 막대</span></p>
-<p><a href="screenshots/givoice-flow.gif"><img src="screenshots/givoice-flow.gif" width="320" height="200" style="width: 100%; height: auto" alt="Givoice가 녹음하고 텍스트를 입력하는 macOS 화면" data-en-alt="Givoice recording and inserting text on macOS"></a><br>Fig. 2. <span data-en="Voice typing flow">음성 입력 흐름</span> (macOS)</p>
-<p><a href="screenshots/windows-menu-preview.png"><img src="screenshots/windows-menu-preview.png" width="320" height="200" style="width: 100%; height: auto" alt="Windows 트레이에서 열린 Givoice 메뉴" data-en-alt="The Givoice menu open in the Windows system tray"></a><br>Fig. 3. <span data-en="Windows system tray">Windows 시스템 트레이</span></p>
-<p><a href="screenshots/givoice-windows-flow.gif"><img src="screenshots/givoice-windows-flow.gif" width="320" height="200" style="width: 100%; height: auto" alt="Givoice가 녹음하고 텍스트를 입력하는 Windows 화면" data-en-alt="Givoice recording and inserting text on Windows"></a><br>Fig. 4. <span data-en="Voice typing flow">음성 입력 흐름</span> (Windows)</p>
-
-<h2 id="memory">5. <span data-en="Memory usage">사용 메모리</span></h2>
+<h2 id="memory">4. <span data-en="Memory usage">사용 메모리</span></h2>
 <p data-en="We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.">쓸데없는 기능 다 빼고 최소한의 기능만 넣어서 가볍습니다. 아래는 대기 상태 벤치마크 결과이며, 운영체제와 설정에 따라 달라질 수 있습니다.</p>
 <table border="1" cellpadding="4" cellspacing="0" width="100%">
 <tr><th>OS</th><th data-en="Idle memory">대기 메모리</th><th data-en="Implementation">구현</th></tr>
@@ -77,7 +77,7 @@
 <tr><td>Windows</td><td align="right">12.18MiB</td><td>Rust · Win32 API</td></tr>
 </table>
 
-<h2 id="info">6. <span data-en="Distribution">배포 정보</span></h2>
+<h2 id="info">5. <span data-en="Distribution">배포 정보</span></h2>
 <ul>
 <li><a href="https://github.com/zidell/givoice/blob/main/docs/privacy.md" data-en="Privacy">개인정보 안내</a></li>
 <li><a href="https://github.com/zidell/givoice/blob/main/LICENSE">GNU GPL v3</a></li>
@@ -102,7 +102,7 @@
       ja: {
         'Type with your voice.': '声で入力しよう。',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoiceは、音声をテキストに変換する音声入力アプリです。必要な機能だけをネイティブで実装しているため、軽快に動作します。お使いのSTT APIサービスを接続して、すぐに入力を始められます。',
-        'Preview': 'プレビュー', 'macOS menu bar': 'macOSメニューバー', 'Windows system tray': 'Windowsシステムトレイ', 'Voice typing flow': '音声入力の流れ',
+        'In this demo, the shortcut is set to F8. Hold it while speaking, release to paste the text, then press Enter to send.': 'この例ではショートカットを F8 に設定しています。押したまま話し、離すとテキストが貼り付けられます。Enter で送信します。',
         'Download': 'ダウンロード', 'Download for macOS': 'macOS版をダウンロード', 'Download for Windows': 'Windows版をダウンロード', 'Windows version {version} · Run the downloaded EXE; no installation is needed. Updates download in the background and apply on the next launch. If Windows SmartScreen warns you, choose More info → Run anyway.': 'Windows版 {version} · ダウンロードしたEXEをそのまま実行してください。インストールは不要です。更新はバックグラウンドでダウンロードされ、次回起動時に適用されます。Windows SmartScreenの警告が出たら「詳細情報」→「実行」を選んでください。', 'macOS version {version} · Updates download in the background and apply on the next launch.': 'macOS版 {version} · 更新はバックグラウンドでダウンロードされ、次回起動時に適用されます。', 'Download for Ubuntu': 'Ubuntu版をダウンロード', 'Ubuntu 24.04+ · amd64 · DEB': 'Ubuntu 24.04以降 · amd64 · DEB', 'Ubuntu version {version} · Open the downloaded DEB to install. Updates download in the background and apply on the next launch.': 'Ubuntu版 {version} · ダウンロードしたDEBファイルを開いてインストールしてください。更新はバックグラウンドでダウンロードされ、次回起動時に適用されます。', 'Ubuntu: register global shortcuts and allow automatic paste in the Shortcuts / Permissions tab. The requested recording shortcut is Ctrl+Alt+Space. On desktops without the required portals, start and stop recording from the tray menu; the result is copied to the clipboard.': 'Ubuntu：ショートカット / 権限タブでグローバルショートカットを登録し、自動貼り付けを許可してください。既定で要求する録音ショートカットはCtrl+Alt+Spaceです。必要なポータルがないデスクトップでは、トレイメニューから録音を開始・終了してください。結果はクリップボードにコピーされます。',
         'How it works': '使い方', 'Allow microphone access. On macOS, also allow Accessibility access.': 'マイクへのアクセスを許可してください。macOSではアクセシビリティへのアクセスも許可します。', 'Put the cursor where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to insert the text.': '入力したい位置にカーソルを置き、右Command（macOS）、右Alt（Windows）、またはCtrl+Alt+Space（Ubuntu）を押したまま話します。キーを離すとテキストが入力されます。', 'In Settings, you can change the shortcut, transcription language, recording time limit, and whether to send automatically after pasting.': '設定では、ショートカット、文字起こし言語、録音時間制限、貼り付け後の自動送信を変更できます。',
         'Memory usage': 'メモリ使用量', 'We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.': '不要な機能を省き、必要な機能だけに絞ることで軽量にしています。待機時のベンチマーク結果はOSや設定によって異なる場合があります。', 'Idle memory': '待機時メモリ', 'Motivation': '開発の動機', 'There were already plenty of voice typing tools, but they were too heavy in memory and features for what they did, and the speech recognition built into the OS was just not quite accurate enough. So I built an app that does only the essentials: it turns the words you speak into typed text.': '既存の音声入力ツールはたくさんありましたが、機能のわりにメモリも機能も重すぎるのが難点でした。OS標準の音声認識は、認識精度があと一歩足りませんでした。そこで、必要な機能だけに絞り、話した言葉をそのまま文字入力に変えるアプリを開発しました。', 'Contents': '目次', 'Implementation': '実装', 'Distribution': '配布情報', 'Privacy': 'プライバシー'
@@ -110,7 +110,7 @@
       'zh-CN': {
         'Type with your voice.': '用语音输入。',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoice 是一款将语音转换为文字的语音输入应用。它以原生方式实现了必要功能，因而轻量、响应迅速。连接您使用的 STT API 服务即可开始输入。',
-        'Preview': '预览', 'macOS menu bar': 'macOS 菜单栏', 'Windows system tray': 'Windows 系统托盘', 'Voice typing flow': '语音输入流程',
+        'In this demo, the shortcut is set to F8. Hold it while speaking, release to paste the text, then press Enter to send.': '演示中将快捷键设为 F8。按住说话，松开后文字会自动粘贴，再按 Enter 发送。',
         'Download': '下载', 'Download for macOS': '下载 macOS 版', 'Download for Windows': '下载 Windows 版', 'Windows version {version} · Run the downloaded EXE; no installation is needed. Updates download in the background and apply on the next launch. If Windows SmartScreen warns you, choose More info → Run anyway.': 'Windows 版 {version} · 直接运行下载的 EXE 即可，无需安装。更新会在后台下载，并在下次启动时生效。如果 Windows SmartScreen 发出警告，请选择“更多信息”→“仍要运行”。', 'macOS version {version} · Updates download in the background and apply on the next launch.': 'macOS 版 {version} · 更新会在后台下载，并在下次启动时生效。', 'Download for Ubuntu': '下载 Ubuntu 版', 'Ubuntu 24.04+ · amd64 · DEB': 'Ubuntu 24.04 及以上 · amd64 · DEB', 'Ubuntu version {version} · Open the downloaded DEB to install. Updates download in the background and apply on the next launch.': 'Ubuntu 版 {version} · 打开下载的 DEB 文件即可安装。更新会在后台下载，并在下次启动时生效。', 'Ubuntu: register global shortcuts and allow automatic paste in the Shortcuts / Permissions tab. The requested recording shortcut is Ctrl+Alt+Space. On desktops without the required portals, start and stop recording from the tray menu; the result is copied to the clipboard.': 'Ubuntu：请在“快捷键 / 权限”标签页注册全局快捷键并允许自动粘贴。默认请求的录音快捷键为 Ctrl+Alt+Space。在缺少所需门户的桌面上，请通过托盘菜单开始和结束录音，结果会复制到剪贴板。',
         'How it works': '使用方法', 'Allow microphone access. On macOS, also allow Accessibility access.': '请允许访问麦克风。在 macOS 上，还需允许“辅助功能”访问。', 'Put the cursor where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to insert the text.': '将光标放在要输入文字的位置，按住右 Command（macOS）、右 Alt（Windows）或 Ctrl+Alt+Space（Ubuntu）说话。松开按键即可插入文字。', 'In Settings, you can change the shortcut, transcription language, recording time limit, and whether to send automatically after pasting.': '您可在设置中更改快捷键、转写语言、录音时间限制，以及粘贴后是否自动发送。',
         'Memory usage': '内存占用', 'We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.': '我们去除了不必要的功能，只保留核心功能，因此应用十分轻量。待机内存测试结果可能因操作系统和配置而异。', 'Idle memory': '待机内存', 'Motivation': '开发动机', 'There were already plenty of voice typing tools, but they were too heavy in memory and features for what they did, and the speech recognition built into the OS was just not quite accurate enough. So I built an app that does only the essentials: it turns the words you speak into typed text.': '市面上已有许多语音输入工具，但相对于功能而言，它们占用的内存和功能都过于臃肿；而操作系统自带的语音识别，准确率又总是差那么一点。因此我开发了这款应用，只保留最少的功能，把说出的话直接变成键入的文字。', 'Contents': '目录', 'Implementation': '实现', 'Distribution': '发布信息', 'Privacy': '隐私说明'
@@ -118,7 +118,7 @@
       es: {
         'Type with your voice.': 'Escribe con tu voz.',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoice es una aplicación de dictado que convierte la voz en texto. Es ligera y ágil porque está desarrollada de forma nativa con solo lo esencial. Conecta el servicio de API STT que uses y empieza a escribir.',
-        'Preview': 'Vista previa', 'macOS menu bar': 'Barra de menús de macOS', 'Windows system tray': 'Bandeja del sistema de Windows', 'Voice typing flow': 'Flujo de dictado por voz',
+        'In this demo, the shortcut is set to F8. Hold it while speaking, release to paste the text, then press Enter to send.': 'En este ejemplo, el atajo es F8. Mantén la tecla pulsada mientras hablas, suéltala para pegar el texto y pulsa Enter para enviarlo.',
         'Download': 'Descargar', 'Download for macOS': 'Descargar para macOS', 'Download for Windows': 'Descargar para Windows', 'Windows version {version} · Run the downloaded EXE; no installation is needed. Updates download in the background and apply on the next launch. If Windows SmartScreen warns you, choose More info → Run anyway.': 'Versión para Windows {version} · Ejecuta el EXE descargado; no hace falta instalarlo. Las actualizaciones se descargan en segundo plano y se aplican al volver a abrir la aplicación. Si Windows SmartScreen muestra una advertencia, elige Más información → Ejecutar de todas formas.', 'macOS version {version} · Updates download in the background and apply on the next launch.': 'Versión para macOS {version} · Las actualizaciones se descargan en segundo plano y se aplican al volver a abrir la aplicación.', 'Download for Ubuntu': 'Descargar para Ubuntu', 'Ubuntu version {version} · Open the downloaded DEB to install. Updates download in the background and apply on the next launch.': 'Versión para Ubuntu {version} · Abre el DEB descargado para instalarlo. Las actualizaciones se descargan en segundo plano y se aplican al volver a abrir la aplicación.', 'Ubuntu: register global shortcuts and allow automatic paste in the Shortcuts / Permissions tab. The requested recording shortcut is Ctrl+Alt+Space. On desktops without the required portals, start and stop recording from the tray menu; the result is copied to the clipboard.': 'Ubuntu: registra los atajos globales y permite el pegado automático en la pestaña Atajos / Permisos. El atajo de grabación solicitado es Ctrl+Alt+Space. En escritorios sin los portales necesarios, inicia y detén la grabación desde el menú de la bandeja; el resultado se copia al portapapeles.',
         'How it works': 'Cómo funciona', 'Allow microphone access. On macOS, also allow Accessibility access.': 'Permite el acceso al micrófono. En macOS, permite también el acceso de Accesibilidad.', 'Put the cursor where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to insert the text.': 'Coloca el cursor donde quieras escribir y mantén pulsada la tecla Command derecha (macOS), Alt derecha (Windows) o Ctrl+Alt+Space (Ubuntu) mientras hablas. Suelta la tecla para insertar el texto.', 'In Settings, you can change the shortcut, transcription language, recording time limit, and whether to send automatically after pasting.': 'En Configuración puedes cambiar el atajo, el idioma de transcripción, el límite de tiempo de grabación y el envío automático tras pegar.',
         'Memory usage': 'Uso de memoria', 'We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.': 'Mantenemos la aplicación ligera eliminando funciones innecesarias e incluyendo solo lo esencial. Los resultados de memoria en reposo pueden variar según el sistema operativo y la configuración.', 'Idle memory': 'Memoria en reposo', 'Motivation': 'Motivación', 'There were already plenty of voice typing tools, but they were too heavy in memory and features for what they did, and the speech recognition built into the OS was just not quite accurate enough. So I built an app that does only the essentials: it turns the words you speak into typed text.': 'Ya existían muchas herramientas de dictado, pero eran demasiado pesadas en memoria y funciones para lo que hacían, y el reconocimiento de voz integrado en el sistema operativo se quedaba un poco corto en precisión. Por eso desarrollé una aplicación con lo mínimo: convierte en texto escrito justo lo que dices.', 'Contents': 'Contenido', 'Implementation': 'Implementación', 'Distribution': 'Distribución', 'Privacy': 'Privacidad'
@@ -140,7 +140,6 @@
       document.querySelector('meta[name="twitter:title"]').content = document.title;
       document.querySelector('meta[name="twitter:description"]').content = 'A lightweight voice typing app for macOS, Windows and Ubuntu';
       document.querySelectorAll('[data-en]').forEach((element) => { element.textContent = element.dataset.en; });
-      document.querySelectorAll('[data-en-alt]').forEach((element) => { element.alt = element.dataset.enAlt; });
       document.querySelectorAll('[data-en-html]').forEach((element) => { element.innerHTML = element.dataset.enHtml; });
       document.querySelectorAll('[data-en-template]').forEach((element) => {
         const version = element.textContent.match(/[0-9]+\.[0-9]+\.[0-9]+/)?.[0] || '';
