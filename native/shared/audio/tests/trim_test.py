@@ -150,13 +150,13 @@ def at_gain(gain):
     values = array.array('h', [round(value * gain) for value in values])
     if sys.byteorder != 'little': values.byteswap()
     return values.tobytes()
-nearby, similar, gap = at_gain(.1), at_gain(.5), bytes(3 * 32000)
+nearby, similar, gap = at_gain(.1), at_gain(.8), bytes(3 * 32000)
 status, result = trim(wav(nearby + gap + speech + gap + nearby))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(similar + gap + speech))
 assert status == 1 and speech in result[44:] and similar in result[44:]
-# The line follows each recording: a 12 dB quieter voice is separated as well.
-closer = at_gain(.25)
+# The line follows each recording: a 6 dB quieter voice is separated as well.
+closer = at_gain(.5)
 status, result = trim(wav(closer + gap + speech + gap + closer))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(gap + nearby + gap))

@@ -14,15 +14,14 @@ overlapping speech.
   is speech when any chunk it overlaps reaches 0.3. Upstream's default is 0.5;
   the lower threshold keeps quiet word onsets. Digital-zero frames remain
   non-speech. No background-noise gate is applied on top.
-- Treat the loudest voice as the speaker and draw one loudness line per
-  recording (300 ms mean power); detected speech below it counts as non-speech.
-  The line is the higher of the background's upper bound (95th percentile away
-  from speech) and the deepest dip between a loud and a quiet group of voices.
-  It stays at least 6 dB below the speaker's level, which must be reached for
-  1 second in total so a click cannot set it. Without a distinct quiet group
-  only the background bound applies. Only loudness is judged: similar or louder
-  background voices, overlapping voices, quiet speech inside a gap under
-  1 second, and recordings with only nearby voices are still uploaded.
+- Split detected speech into exactly two loudness groups and keep the louder
+  one, the main speaker. Levels are 3-second means over speech frames only. The
+  split applies only when the group means differ by at least 2 dB and five
+  pooled standard deviations, with 1 second or more of speech in each group;
+  otherwise all speech is kept. Only loudness is judged: a similar or louder
+  background voice, overlapping voices, quiet speech inside a gap under
+  1 second, and recordings with only nearby voices are still uploaded. The
+  speaker's own much quieter mumbling can be dropped.
 - Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
 - Recordings shorter than 1 second pass through unchanged, protecting short
@@ -346,3 +345,22 @@ The speaker's speech stayed at 99.46% or more, and the utterances alone went fro
 2,763 s to 2,758 s. The background bound alone kept 93% at -12 dB, so the dip
 does most of the separation. This is a level simulation, not real cafe audio
 with known speakers, and transcripts were not compared.
+
+### 2026-12-23: two groups by mean and standard deviation
+
+The 6 dB floor of the previous line ignored clearly separate voices that were
+closer in level. 300 ms means fluctuate too much to separate them; 3-second
+means do not. The same 384 utterances and level simulation, with the two-group
+rule alone replacing the background bound and the dip:
+
+| Rule | Inserted -5 dB kept | -7 dB | -9 dB | Speaker-only recordings changed | Their upload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| previous line | 99% | 91% | 29% | 10 | 2,763 -> 2,758 s |
+| 4 deviations | 17% | 6% | 3% | 65 | 2,558 s |
+| 5 deviations (adopted) | 31% | 15% | 5% | 23 | 2,690 s |
+| 6 deviations | 49% | 23% | 11% | 7 | 2,746 s |
+
+The speaker's speech kept in the mixtures was 98.76% or more at 5 deviations.
+Two real recordings with a neighbour only about 1.5-2 dB below the speaker are
+not separated; that is accepted as conversation-level input. Speaking louder
+does not avoid a split caused by the speaker's own loud and quiet passages.
