@@ -15,6 +15,7 @@ library = ctypes.CDLL(sys.argv[1])
 library.gv_trim_wav.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
 library.gv_audio_free.argtypes = [ctypes.c_void_p]
+library.gv_audio_report.restype = ctypes.c_char_p
 for name in ('gv_prepare_upload', 'gv_encode_webm'):
     getattr(library, name).argtypes = library.gv_trim_wav.argtypes
 library.gv_stream_new.restype = ctypes.c_void_p
@@ -150,7 +151,7 @@ def at_gain(gain):
     values = array.array('h', [round(value * gain) for value in values])
     if sys.byteorder != 'little': values.byteswap()
     return values.tobytes()
-nearby, similar, gap = at_gain(.1), at_gain(.8), bytes(3 * 32000)
+nearby, similar, gap = at_gain(.1), at_gain(.9), bytes(3 * 32000)
 status, result = trim(wav(nearby + gap + speech + gap + nearby))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(similar + gap + speech))
@@ -168,6 +169,21 @@ assert status == 1 and speech + ending in result[44:]
 click = struct.pack('<h', 30000) * 1600
 status, result = trim(wav(click + gap + nearby + gap))
 assert status == 1 and nearby in result[44:]
+# Diagnostic numbers describe the decision without audio or text.
+def report(pcm):
+    status, result = trim(wav(pcm))
+    fields = dict(item.split('=', 1) for item in library.gv_audio_report().decode().split())
+    return status, result, fields
+status, result, fields = report(closer + gap + speech + gap + closer)
+assert fields['split'] == '1' and float(fields['separation']) >= 5 and 5 < float(fields['difference_db']) < 7
+assert int(fields['removed_voice_ms']) > 0 and int(fields['sent_ms']) == round((len(result) - 44) / 32)  , fields
+assert len(fields['timeline'].split(',')) == math.ceil(int(fields['duration_ms']) / int(fields['step_ms']))
+status, result, fields = report(bytes(300 * 32000))
+assert status == 2 and fields['sent_ms'] == fields['voice_ms'] == '0' and fields['split'] == '0'
+status, result, fields = report(speech * 600)  # 30 minutes stays one bounded line.
+assert len(fields['timeline'].split(',')) <= 120 and len(library.gv_audio_report()) < 2047
+trim(wav(bytes(16000)))
+assert library.gv_audio_report() == b''  # Too short to analyze; no stale numbers.
 print('PASS: distant quieter voice removed; similar, adjacent and quiet-only speech kept')
 
 # RIFF chunk offsets, alignment and final partial frames.

@@ -246,6 +246,7 @@ extern "C" {
     fn gv_trim_wav(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_prepare_upload(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_audio_free(memory: *mut c_void);
+    fn gv_audio_report() -> *const std::ffi::c_char;
 }
 
 /// Shared C upload stream fed by the recorder's writer thread: each 20 ms
@@ -328,6 +329,9 @@ fn log_audio_preparation(outcome: &str, original: usize, upload: usize, started:
     crate::debug_log::log(|| format!(
         "audio_prepare outcome={outcome} original_bytes={original} upload_bytes={upload} saved_bytes={} processing_ms={:.3} streamed={}",
         original.saturating_sub(upload), started.elapsed().as_secs_f64() * 1000.0, u8::from(streamed)));
+    // Same thread as the trim decision; numbers only, no audio or text.
+    let voice = unsafe { std::ffi::CStr::from_ptr(gv_audio_report()) }.to_string_lossy().into_owned();
+    if !voice.is_empty() { crate::debug_log::log(|| format!("audio_voice {voice}")); }
 }
 
 pub fn transcribe(

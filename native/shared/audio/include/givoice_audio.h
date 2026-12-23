@@ -15,6 +15,10 @@ extern "C" {
 int gv_trim_wav(const uint8_t *input, size_t input_size,
                 uint8_t **output, size_t *output_size);
 void gv_audio_free(void *memory);
+/* Numbers behind the last trim decision made on the calling thread, as one line
+ * of key=value pairs for the debug log; "" when nothing was analyzed. It has
+ * loudness and timing only, never audio or text. Valid until the next call. */
+const char *gv_audio_report(void);
 
 /* Upload preparation keeps the same trim policy, then encodes 16 kbps mono
  * Opus/WebM. 3: compressed WebM; other results match gv_trim_wav(). Encoding

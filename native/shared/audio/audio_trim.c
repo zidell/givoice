@@ -16,14 +16,17 @@ static void write32(uint8_t *p, uint32_t n) {
 /* Shared by WAV trimming and streamed uploads: decisions holds per-frame
  * nonzero flags; Silero keeps only detected speech. Marks removed frames with 2.
  * 2: no speech; 0: nothing removed; 1: *removed samples marked; -1: failure. */
-int gv_trim_decide(GvVad *vad, uint8_t *decisions, size_t frames, size_t samples, size_t *removed) {
+static int decide(GvVad *vad, uint8_t *decisions, size_t frames, size_t samples, size_t *removed) {
     *removed = 0;
     // Short utterances never need this optimization; preserve even a whispered "yes".
     if (samples < FRAME_SAMPLES * LONG_GAP_FRAMES) return 0;
     if (gv_vad_speech(vad, decisions, frames) < 0) return -1;
     size_t voiced = 0;
     for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
-    if (!voiced) return 2;
+    if (!voiced) {
+        memset(decisions, 2, frames);
+        return 2;
+    }
     for (size_t f = 0; f < frames;) {
         if (decisions[f]) { f++; continue; }
         size_t start = f;
@@ -39,11 +42,18 @@ int gv_trim_decide(GvVad *vad, uint8_t *decisions, size_t frames, size_t samples
     }
     return *removed ? 1 : 0;
 }
+int gv_trim_decide(GvVad *vad, uint8_t *decisions, size_t frames, size_t samples, size_t *removed) {
+    gv_report_clear();
+    int result = decide(vad, decisions, frames, samples, removed);
+    if (result >= 0) gv_vad_report(vad, decisions, frames);
+    return result;
+}
 void gv_audio_free(void *memory) { free(memory); }
 
 int gv_trim_wav(const uint8_t *input, size_t size, uint8_t **output, size_t *output_size) {
     if (!output || !output_size) return -1;
     *output = NULL; *output_size = 0;
+    gv_report_clear();
     if (!input || size < 12 || memcmp(input, "RIFF", 4) || memcmp(input + 8, "WAVE", 4)) return -1;
     // Walk RIFF chunks: macOS/Windows may put metadata or an extended fmt before data.
     if ((uint64_t)read32(input + 4) + 8 != size) return -1;

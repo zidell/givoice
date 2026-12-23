@@ -16,7 +16,7 @@ overlapping speech.
   non-speech. No background-noise gate is applied on top.
 - Split detected speech into exactly two loudness groups and keep the louder
   one, the main speaker. Levels are 3-second means over speech frames only. The
-  split applies only when the group means differ by at least 2 dB and five
+  split applies only when the group means differ by at least 1.5 dB and five
   pooled standard deviations, with 1 second or more of speech in each group;
   otherwise all speech is kept. Only loudness is judged: a similar or louder
   background voice, overlapping voices, quiet speech inside a gap under
@@ -165,6 +165,14 @@ Each readable preparation logs one `audio_prepare` event with `outcome`
 stream encoded while recording). `upload_bytes` is the final WebM/WAV payload,
 not measured network traffic or a confirmation of successful upload. Use the
 existing transcription HTTP completion logs to distinguish completed requests.
+Each analyzed recording also logs one `audio_voice` event on all platforms, taken
+from `gv_audio_report()`: durations of the recording, detected voice, upload and
+removed voice; background level; mean and deviation of both loudness groups with
+their `difference_db` and `separation`; whether they were `split`; and a timeline
+of at most 120 `loudness/voice%/sent%` steps. It contains no audio or text, so a
+user can send `debug.log` without `recording-*.wav`. Summarize one or many logs
+with `scripts/analyze_voice_log.py`. Whether the speaker was cut still needs the
+user's report, because loudness alone does not say who spoke.
 The combined byte fields include unchanged recordings in the savings denominator.
 `compressed` reports the final WebM size, including both any prior trimming and
 encoding savings. `trimmed` now means encoding failed but a trimmed WAV survived.
@@ -364,3 +372,9 @@ The speaker's speech kept in the mixtures was 98.76% or more at 5 deviations.
 Two real recordings with a neighbour only about 1.5-2 dB below the speaker are
 not separated; that is accepted as conversation-level input. Speaking louder
 does not avoid a split caused by the speaker's own loud and quiet passages.
+
+The minimum difference was then lowered from 2 to 1.5 dB. In a real 30.2-second
+recording the speaker talked only from 10 to 20 s and a neighbour followed until
+26 s. The groups were 6.0 deviations apart but just under 2 dB, so the neighbour
+was uploaded (15.2 s). At 1.5 dB the upload is 10.6 s and ends at 20.5 s. The
+speaker-only recordings changed rise from 23 to 30 of 384 (2,690 -> 2,677 s).

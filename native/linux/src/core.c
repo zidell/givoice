@@ -318,6 +318,11 @@ static void log_audio_preparation(const char *outcome, size_t original, size_t u
         outcome, original, upload, original > upload ? original - upload : 0,
         (g_get_monotonic_time() - started) / 1000.0, streamed ? 1 : 0);
     debug_log(event);
+    // Same thread as the trim decision; numbers only, no audio or text.
+    if (*gv_audio_report()) {
+        g_autofree char *voice = g_strconcat("audio_voice ", gv_audio_report(), NULL);
+        debug_log(voice);
+    }
 }
 char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error) {
     return transcribe_upload(path, NULL, s, cancel, error);

@@ -316,6 +316,7 @@ Empty text in continuous input sends nothing and keeps the next turn recording.
 See [shared audio defaults, measurements and tests](../shared/audio/README.md).
 `audio_prepare` debug events contain original/upload/saved bytes and processing
 time for trimmed, unchanged, no-speech and fallback results.
+`audio_voice` events add the numbers behind the voice split, without audio or text.
 
 Widget placement combines normal/minimal style with the seven positions, plus
 one hidden choice (15 choices). `minimal_top_left` through `minimal_bottom_right`

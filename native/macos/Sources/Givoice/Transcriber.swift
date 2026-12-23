@@ -372,6 +372,9 @@ private func logAudioPreparation(_ outcome: String, original: Int, upload: Int, 
                                  streamed: Bool) {
     let elapsed = String(format: "%.3f", (ProcessInfo.processInfo.systemUptime - started) * 1000)
     DebugLog.shared.record("audio_prepare outcome=\(outcome) original_bytes=\(original) upload_bytes=\(upload) saved_bytes=\(max(0, original - upload)) processing_ms=\(elapsed) streamed=\(streamed ? 1 : 0)")
+    // Same thread as the trim decision; numbers only, no audio or text.
+    let voice = String(cString: gv_audio_report())
+    if !voice.isEmpty { DebugLog.shared.record("audio_voice \(voice)") }
 }
 
 private func cleanText(_ text: String) -> String {

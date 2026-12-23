@@ -5,6 +5,8 @@
 #include "audio_internal.h"
 #include "vendor/silero_vad/weights.h"
 #include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,7 +15,7 @@ enum { CHUNK = 512, CONTEXT = 64, WINDOW = 256, BINS = 129, HIDDEN = 128 };
 static const float SPEECH_THRESHOLD = 0.3f;
 // Main speaker versus background voices: two groups of 3-second mean loudness.
 enum { MEAN_RADIUS = 75, MIN_GROUP_FRAMES = 50 };
-static const double MIN_SEPARATION = 5, MIN_DIFFERENCE_DB = 2;
+static const double MIN_SEPARATION = 5, MIN_DIFFERENCE_DB = 1.5;
 static const double TAU = 6.283185307179586;
 
 struct GvVad {
@@ -24,6 +26,9 @@ struct GvVad {
     float *probabilities; // One per 512-sample chunk.
     size_t frame_count, frame_capacity;
     float *energies; // Mean power per 20 ms frame.
+    uint8_t *voiced; // Detected speech before the loudness split; report only.
+    double main_mean, other_mean, main_sd, other_sd;
+    int compared, split;
 };
 
 static float dot(const float *a, const float *b, int n) {
@@ -114,7 +119,7 @@ GvVad *gv_vad_new(void) {
     return v;
 }
 void gv_vad_free(GvVad *v) {
-    if (v) { free(v->probabilities); free(v->energies); }
+    if (v) { free(v->probabilities); free(v->energies); free(v->voiced); }
     free(v);
 }
 static int finish_chunk(GvVad *v) {
@@ -154,9 +159,9 @@ static int descending(const void *a, const void *b) {
 /* Split detected speech into exactly two loudness groups and keep the louder
  * one, the main speaker. Levels are 3-second means over speech frames only, so
  * syllables and pauses barely move them. The split maximizes the variance
- * between groups; it applies only when the means differ by at least 2 dB and
+ * between groups; it applies only when the means differ by at least 1.5 dB and
  * five pooled standard deviations, otherwise there is just one speaker. */
-static int keep_main_speaker(const GvVad *v, uint8_t *decisions, size_t frames) {
+static int keep_main_speaker(GvVad *v, uint8_t *decisions, size_t frames) {
     if (frames > v->frame_count) return -1;
     size_t voiced = 0;
     for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
@@ -201,7 +206,11 @@ static int keep_main_speaker(const GvVad *v, uint8_t *decisions, size_t frames) 
     free(sorted);
     double difference = main_mean - other_mean;
     double deviation = sqrt((main_sd * main_sd + other_sd * other_sd) / 2);
+    v->main_mean = main_mean; v->other_mean = other_mean;
+    v->main_sd = main_sd; v->other_sd = other_sd;
+    v->compared = 1;
     if (difference >= MIN_DIFFERENCE_DB && difference >= MIN_SEPARATION * deviation) {
+        v->split = 1;
         // Equally many standard deviations from both means.
         double line = (main_mean * other_sd + other_mean * main_sd) / (main_sd + other_sd);
         for (size_t f = 0; f < frames; f++) decisions[f] = decisions[f] && levels[f] >= line;
@@ -225,5 +234,60 @@ int gv_vad_speech(GvVad *v, uint8_t *decisions, size_t frames) {
         // A frame is speech when any chunk it overlaps is; digital zero never is.
         decisions[f] = decisions[f] && best >= SPEECH_THRESHOLD;
     }
+    free(v->voiced);
+    v->voiced = malloc(frames);
+    if (v->voiced) memcpy(v->voiced, decisions, frames);
     return keep_main_speaker(v, decisions, frames);
+}
+
+#if defined(_MSC_VER)
+static __declspec(thread) char report[2048];
+#else
+static _Thread_local char report[2048];
+#endif
+enum { REPORT_STEPS = 120 };
+static double dbfs(double power) { return 10 * log10(power / (32768.0 * 32768.0) + 1e-10); }
+static size_t add(size_t used, const char *format, ...) {
+    if (used >= sizeof(report)) return used;
+    va_list arguments;
+    va_start(arguments, format);
+    int count = vsnprintf(report + used, sizeof(report) - used, format, arguments);
+    va_end(arguments);
+    return count < 0 ? used : used + (size_t)count;
+}
+void gv_report_clear(void) { report[0] = 0; }
+const char *gv_audio_report(void) { return report; }
+void gv_vad_report(const GvVad *v, const uint8_t *decisions, size_t frames) {
+    gv_report_clear();
+    if (!v->voiced || !frames || frames > v->frame_count) return;
+    size_t voice = 0, removed_voice = 0, sent = 0;
+    double background = 0;
+    for (size_t f = 0; f < frames; f++) {
+        voice += v->voiced[f];
+        removed_voice += v->voiced[f] && decisions[f] == 2;
+        sent += decisions[f] != 2;
+        if (!v->voiced[f]) background += v->energies[f];
+    }
+    size_t used = add(0, "v=1 duration_ms=%zu voice_ms=%zu sent_ms=%zu removed_voice_ms=%zu split=%d",
+                      frames * 20, voice * 20, sent * 20, removed_voice * 20, v->split);
+    if (voice < frames) used = add(used, " background_db=%.1f", dbfs(background / (double)(frames - voice)));
+    if (v->compared) {
+        double offset = 20 * log10(32768.0), deviation = sqrt((v->main_sd * v->main_sd + v->other_sd * v->other_sd) / 2);
+        used = add(used, " main_db=%.1f main_sd=%.2f other_db=%.1f other_sd=%.2f difference_db=%.2f separation=%.2f",
+                   v->main_mean - offset, v->main_sd, v->other_mean - offset, v->other_sd,
+                   v->main_mean - v->other_mean, (v->main_mean - v->other_mean) / deviation);
+    }
+    // Timeline: loudness/voice percent/sent percent, 1 second or longer steps.
+    size_t step = (frames + REPORT_STEPS - 1) / REPORT_STEPS;
+    if (step < 50) step = 50;
+    used = add(used, " step_ms=%zu timeline=", step * 20);
+    for (size_t from = 0; from < frames; from += step) {
+        size_t to = from + step < frames ? from + step : frames, heard = 0, kept = 0;
+        double power = 0;
+        for (size_t f = from; f < to; f++) {
+            power += v->energies[f]; heard += v->voiced[f]; kept += decisions[f] != 2;
+        }
+        used = add(used, "%s%.0f/%zu/%zu", from ? "," : "", dbfs(power / (double)(to - from)),
+                   heard * 100 / (to - from), kept * 100 / (to - from));
+    }
 }

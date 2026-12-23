@@ -139,6 +139,7 @@ try:
     logs = (pathlib.Path(log_dir.name) / 'debug.log').read_text()
     streamed_flags = re.findall(r'audio_prepare outcome=compressed .* streamed=(\d)', logs)
     assert streamed_flags[-2:] == ['1', '0'], streamed_flags
+    assert re.search(r'audio_voice v=1 duration_ms=\d+ voice_ms=\d+ sent_ms=\d+ .*timeline=', logs), logs[-2000:]
     events = re.findall(r'audio_prepare outcome=(\w+) original_bytes=(\d+) upload_bytes=(\d+) saved_bytes=(\d+) processing_ms=([\d.]+)', logs)
     assert {'compressed', 'no_speech'} <= {event[0] for event in events}, events
     for outcome, original, upload, saved, elapsed in events:

@@ -231,6 +231,7 @@ static int write_webm(GvUploadStream *s, size_t kept_samples, uint8_t **output, 
 int gv_stream_finish(GvUploadStream *s, uint8_t **output, size_t *output_size) {
     if (!output || !output_size) return -1;
     *output = NULL; *output_size = 0;
+    gv_report_clear();
     if (!s) return -1;
     // Keep sub-frame captures as WAV. Some decoders cannot apply pre-skip and
     // end padding to the same packet reliably; meaningful speech is longer.
