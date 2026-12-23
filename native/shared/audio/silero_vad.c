@@ -11,6 +11,10 @@
 enum { CHUNK = 512, CONTEXT = 64, WINDOW = 256, BINS = 129, HIDDEN = 128 };
 // Lower than upstream's 0.5: preserving quiet word onsets outranks removing noise.
 static const float SPEECH_THRESHOLD = 0.3f;
+// Nearby voices: 12 dB below the loudest voice (power ratio), judged on 300 ms
+// means. The reference needs 1 s of speech in total.
+static const float VOICE_POWER_RATIO = 0.0631f;
+enum { LEVEL_RADIUS = 7, REFERENCE_FRAMES = 50 };
 static const double TAU = 6.283185307179586;
 
 struct GvVad {
@@ -19,6 +23,8 @@ struct GvVad {
     int reverse[WINDOW];
     size_t filled, count, capacity;
     float *probabilities; // One per 512-sample chunk.
+    size_t frame_count, frame_capacity;
+    float *energies; // Mean power per 20 ms frame.
 };
 
 static float dot(const float *a, const float *b, int n) {
@@ -109,7 +115,7 @@ GvVad *gv_vad_new(void) {
     return v;
 }
 void gv_vad_free(GvVad *v) {
-    if (v) free(v->probabilities);
+    if (v) { free(v->probabilities); free(v->energies); }
     free(v);
 }
 static int finish_chunk(GvVad *v) {
@@ -125,12 +131,52 @@ static int finish_chunk(GvVad *v) {
 }
 int gv_analyze_frame(GvVad *v, const int16_t *frame, uint8_t *nonzero) {
     int any = 0;
+    if (v->frame_count == v->frame_capacity) {
+        size_t capacity = v->frame_capacity ? v->frame_capacity * 2 : 1024;
+        float *grown = realloc(v->energies, capacity * sizeof(*grown));
+        if (!grown) return -1;
+        v->energies = grown; v->frame_capacity = capacity;
+    }
+    double energy = 0;
+    for (size_t i = 0; i < GV_FRAME_SAMPLES; i++) energy += (double)frame[i] * frame[i];
+    v->energies[v->frame_count++] = (float)(energy / GV_FRAME_SAMPLES);
     for (size_t i = 0; i < GV_FRAME_SAMPLES; i++) {
         any |= frame[i] != 0;
         v->chunk[v->filled++] = frame[i] / 32768.f;
         if (v->filled == CHUNK && finish_chunk(v) < 0) return -1;
     }
     *nonzero = (uint8_t)any;
+    return 0;
+}
+static int descending(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return (x < y) - (x > y);
+}
+/* The microphone's owner is the loudest voice. Drop speech clearly below it,
+ * such as nearby conversations, by level alone. Trimming still pads each cut
+ * and keeps short gaps, so soft word endings survive. The reference is a level
+ * reached for one second in total, so a click cannot become it; with less
+ * speech nothing is dropped. */
+static int keep_loudest_voice(const GvVad *v, uint8_t *decisions, size_t frames) {
+    if (frames > v->frame_count) return -1;
+    size_t voiced = 0;
+    for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
+    if (voiced < REFERENCE_FRAMES) return 0;
+    float *levels = malloc(frames * sizeof(*levels)), *sorted = malloc(voiced * sizeof(*sorted));
+    if (!levels || !sorted) { free(levels); free(sorted); return -1; }
+    size_t count = 0;
+    for (size_t f = 0; f < frames; f++) { // Centered 300 ms mean power.
+        size_t from = f > LEVEL_RADIUS ? f - LEVEL_RADIUS : 0;
+        size_t to = f + LEVEL_RADIUS < frames ? f + LEVEL_RADIUS + 1 : frames;
+        double sum = 0;
+        for (size_t j = from; j < to; j++) sum += v->energies[j];
+        levels[f] = (float)(sum / (double)(to - from));
+        if (decisions[f]) sorted[count++] = levels[f];
+    }
+    qsort(sorted, count, sizeof(*sorted), descending);
+    float threshold = sorted[REFERENCE_FRAMES - 1] * VOICE_POWER_RATIO;
+    for (size_t f = 0; f < frames; f++) decisions[f] = decisions[f] && levels[f] >= threshold;
+    free(levels); free(sorted);
     return 0;
 }
 int gv_vad_speech(GvVad *v, uint8_t *decisions, size_t frames) {
@@ -149,5 +195,5 @@ int gv_vad_speech(GvVad *v, uint8_t *decisions, size_t frames) {
         // A frame is speech when any chunk it overlaps is; digital zero never is.
         decisions[f] = decisions[f] && best >= SPEECH_THRESHOLD;
     }
-    return 0;
+    return keep_loudest_voice(v, decisions, frames);
 }

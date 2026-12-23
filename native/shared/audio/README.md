@@ -13,7 +13,13 @@ overlapping speech.
   chunk, carrying the model's LSTM state through the recording. A 20 ms frame
   is speech when any chunk it overlaps reaches 0.3. Upstream's default is 0.5;
   the lower threshold keeps quiet word onsets. Digital-zero frames remain
-  non-speech. No volume/background gate is applied on top.
+  non-speech. No background-noise gate is applied on top.
+- Treat the loudest voice as the speaker: detected speech more than 12 dB below
+  it (300 ms mean power) counts as non-speech, so quieter nearby conversations
+  are trimmed. The reference is the level reached for 1 second in total, so a
+  click cannot set it; recordings with less than 1 second of speech skip this.
+  Voices of similar level, overlapping voices, quiet speech inside a gap under
+  1 second, and recordings with only nearby voices are still uploaded.
 - Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
 - Recordings shorter than 1 second pass through unchanged, protecting short
@@ -297,3 +303,25 @@ as before. The C port matched ONNX Runtime decisions on all ten recordings
 1 s for 300 s instead of 0.1 s, but streamed uploads decide only at stop. The
 public fixture cases all pass unchanged, including 0.03-gain speech in noise and
 loud/bursty backgrounds (retained 33% / 42% of those inputs).
+
+### 2026-12-23: drop voices clearly quieter than the speaker
+
+In cafes, Silero also kept other people's speech. In 2,256 local recordings,
+phrase levels relative to the loudest phrase formed two groups: 0-6 dB and
+around 14 dB, with the fewest near 6-8 dB. The groups were not labelled by
+listening; the speaker/bystander reading is an inference from level.
+Every fourth recording (581) was replayed locally with the same 1-second /
+300 ms trimming:
+
+| Margin | Retained | Recordings changed | Retained, recordings under 30 s |
+| --- | ---: | ---: | ---: |
+| none (previous) | 7,121 s | 0 | 2,832 s |
+| 10 dB | 6,020 s | 225 | 2,750 s |
+| 12 dB (adopted) | 6,208 s | 188 | 2,771 s |
+| 14 dB | 6,318 s | 144 | 2,789 s |
+| 16 dB | 6,442 s | 89 | 2,806 s |
+
+12 dB leaves room for the speaker's own softer phrases. Transcripts were not
+compared, and no recording left the machine. A remark the speaker makes 12 dB
+below their loudest voice, or a distant partner in a recorded conversation, can
+be cut; originals remain in the log directory.

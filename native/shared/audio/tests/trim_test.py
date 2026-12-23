@@ -142,6 +142,30 @@ status, result = trim(original)
 assert status == 1 and len(result) < len(original) * .7
 assert mixed_pcm[:protected_end] in result[44:]
 
+# A nearby voice clearly below the loudest one is dropped when it stands apart;
+# similar levels, soft speech beside loud speech, and quiet-only input stay.
+def at_gain(gain):
+    values = array.array('h', speech)
+    if sys.byteorder != 'little': values.byteswap()
+    values = array.array('h', [round(value * gain) for value in values])
+    if sys.byteorder != 'little': values.byteswap()
+    return values.tobytes()
+nearby, similar, gap = at_gain(.1), at_gain(.5), bytes(3 * 32000)
+status, result = trim(wav(nearby + gap + speech + gap + nearby))
+assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
+status, result = trim(wav(similar + gap + speech))
+assert status == 1 and speech in result[44:] and similar in result[44:]
+status, result = trim(wav(gap + nearby + gap))
+assert status == 1 and nearby in result[44:]
+ending = at_gain(.1)[32000:38400]  # 200 ms, directly after the loud voice.
+status, result = trim(wav(speech + ending + gap))
+assert status == 1 and speech + ending in result[44:]
+# A loud click must not become the reference and erase the actual speech.
+click = struct.pack('<h', 30000) * 1600
+status, result = trim(wav(click + gap + nearby + gap))
+assert status == 1 and nearby in result[44:]
+print('PASS: distant quieter voice removed; similar, adjacent and quiet-only speech kept')
+
 # RIFF chunk offsets, alignment and final partial frames.
 extra = wav(bytes(96000) + speech + bytes(96000))
 with_metadata = extra[:12] + b'JUNK' + struct.pack('<I', 3) + b'abc\0' + extra[12:]
