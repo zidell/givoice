@@ -17,11 +17,13 @@ overlapping speech.
 - Split detected speech into exactly two loudness groups and keep the louder
   one, the main speaker. Levels are 3-second means over speech frames only. The
   split applies only when the group means differ by at least 1.5 dB and five
-  pooled standard deviations, with 1 second or more of speech in each group;
+  pooled standard deviations, with 1 second or more of speech in each group, and
+  the quieter group lies nearer the recording's non-speech background than the
+  main speaker. In a quiet room a softer voice is the user trailing off;
   otherwise all speech is kept. Only loudness is judged: a similar or louder
   background voice, overlapping voices, quiet speech inside a gap under
   1 second, and recordings with only nearby voices are still uploaded. The
-  speaker's own much quieter mumbling can be dropped.
+  speaker's own mumbling can be dropped when it sinks toward the background.
 - Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
 - Recordings shorter than 1 second pass through unchanged, protecting short
@@ -378,3 +380,15 @@ recording the speaker talked only from 10 to 20 s and a neighbour followed until
 26 s. The groups were 6.0 deviations apart but just under 2 dB, so the neighbour
 was uploaded (15.2 s). At 1.5 dB the upload is 10.6 s and ends at 20.5 s. The
 speaker-only recordings changed rise from 23 to 30 of 384 (2,690 -> 2,677 s).
+
+### 2026-12-23: keep soft speech in quiet rooms
+
+Alone in a quiet room (-34 dB) the user started at -18 dB and continued at
+-22 dB; the split removed the last 5.9 s although it was 11 dB above the
+background. Now the quieter group is removed only when it is nearer the
+background than the main speaker (`audio_voice v=2`). In the latest 260 real
+recordings, splits fell from 30 to 13. All nine from the noisy cafe session
+(background above -26 dB) were unchanged; the 17 no longer split had
+backgrounds of -28.9 dB or lower. Who spoke in them was not labelled.
+The earlier 384-utterance level simulation predates this rule. A neighbour who
+is clearly audible in an otherwise quiet room is now uploaded.

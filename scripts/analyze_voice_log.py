@@ -20,7 +20,7 @@ def main(paths):
     rows = []
     for path in paths:
         for line in open(path, encoding="utf-8", errors="replace"):
-            match = re.match(r"(\d+) .*?audio_voice (v=1 .*)", line)
+            match = re.match(r"(\d+) .*?audio_voice (v=[12] .*)", line)
             if match:
                 row = dict(item.split("=", 1) for item in match[2].split() if "=" in item)
                 row.update(at=int(match[1]) / 1000, path=path)

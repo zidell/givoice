@@ -143,8 +143,8 @@ status, result = trim(original)
 assert status == 1 and len(result) < len(original) * .7
 assert mixed_pcm[:protected_end] in result[44:]
 
-# A nearby voice clearly below the loudest one is dropped when it stands apart;
-# similar levels, soft speech beside loud speech, and quiet-only input stay.
+# A nearby voice clearly below the loudest one is dropped when it stands apart
+# and sinks toward the background; in a quiet room, similar levels, soft speech beside loud speech, and quiet-only input stay.
 def at_gain(gain):
     values = array.array('h', speech)
     if sys.byteorder != 'little': values.byteswap()
@@ -152,14 +152,29 @@ def at_gain(gain):
     if sys.byteorder != 'little': values.byteswap()
     return values.tobytes()
 nearby, similar, gap = at_gain(.1), at_gain(.9), bytes(3 * 32000)
-status, result = trim(wav(nearby + gap + speech + gap + nearby))
+def noise_gap(gain):  # 3 seconds of background, 3 dB below speech at that gain.
+    values = array.array('h', at_gain(gain))
+    if sys.byteorder != 'little': values.byteswap()
+    limit = round(math.sqrt(3 * sum(value * value for value in values) / len(values)) * .7)
+    values = array.array('h', [rng.randint(-limit, limit) for _ in range(3 * 16000)])
+    if sys.byteorder != 'little': values.byteswap()
+    return values.tobytes()
+near_gap = noise_gap(.1)
+status, result = trim(wav(nearby + near_gap + speech + near_gap + nearby))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(similar + gap + speech))
 assert status == 1 and speech in result[44:] and similar in result[44:]
 # The line follows each recording: a 6 dB quieter voice is separated as well.
 closer = at_gain(.5)
-status, result = trim(wav(closer + gap + speech + gap + closer))
+close_gap = noise_gap(.5)
+status, result = trim(wav(closer + close_gap + speech + close_gap + closer))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
+# The same levels in a quiet room are one speaker trailing off: keep everything.
+status, result = trim(wav(speech + gap + closer))
+assert status == 1 and speech in result[44:] and closer in result[44:]
+quiet_gap = noise_gap(.02)
+status, result = trim(wav(speech + quiet_gap + closer))
+assert status == 1 and speech in result[44:] and closer in result[44:]
 status, result = trim(wav(gap + nearby + gap))
 assert status == 1 and nearby in result[44:]
 ending = at_gain(.1)[32000:38400]  # 200 ms, directly after the loud voice.
@@ -174,7 +189,7 @@ def report(pcm):
     status, result = trim(wav(pcm))
     fields = dict(item.split('=', 1) for item in library.gv_audio_report().decode().split())
     return status, result, fields
-status, result, fields = report(closer + gap + speech + gap + closer)
+status, result, fields = report(closer + close_gap + speech + close_gap + closer)
 assert fields['split'] == '1' and float(fields['separation']) >= 5 and 5 < float(fields['difference_db']) < 7
 assert int(fields['removed_voice_ms']) > 0 and int(fields['sent_ms']) == round((len(result) - 44) / 32)  , fields
 assert len(fields['timeline'].split(',')) == math.ceil(int(fields['duration_ms']) / int(fields['step_ms']))

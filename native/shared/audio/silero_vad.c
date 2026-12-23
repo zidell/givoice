@@ -160,7 +160,9 @@ static int descending(const void *a, const void *b) {
  * one, the main speaker. Levels are 3-second means over speech frames only, so
  * syllables and pauses barely move them. The split maximizes the variance
  * between groups; it applies only when the means differ by at least 1.5 dB and
- * five pooled standard deviations, otherwise there is just one speaker. */
+ * five pooled standard deviations, otherwise there is just one speaker. The
+ * quieter group must also lie nearer the recording's own background than the
+ * main speaker: a voice well above a quiet room is the user trailing off. */
 static int keep_main_speaker(GvVad *v, uint8_t *decisions, size_t frames) {
     if (frames > v->frame_count) return -1;
     size_t voiced = 0;
@@ -174,7 +176,9 @@ static int keep_main_speaker(GvVad *v, uint8_t *decisions, size_t frames) {
         return -1;
     }
     power[0] = 0; speech[0] = 0;
+    double background = 0;
     for (size_t f = 0; f < frames; f++) {
+        if (!decisions[f]) background += v->energies[f];
         power[f + 1] = power[f] + (decisions[f] ? v->energies[f] : 0);
         speech[f + 1] = speech[f] + (decisions[f] != 0);
     }
@@ -209,7 +213,10 @@ static int keep_main_speaker(GvVad *v, uint8_t *decisions, size_t frames) {
     v->main_mean = main_mean; v->other_mean = other_mean;
     v->main_sd = main_sd; v->other_sd = other_sd;
     v->compared = 1;
-    if (difference >= MIN_DIFFERENCE_DB && difference >= MIN_SEPARATION * deviation) {
+    // Without any pause there is no background to attribute the quieter voice to.
+    int distant = voiced < frames &&
+        other_mean - 10 * log10(background / (double)(frames - voiced) + 1e-3) < difference;
+    if (distant && difference >= MIN_DIFFERENCE_DB && difference >= MIN_SEPARATION * deviation) {
         v->split = 1;
         // Equally many standard deviations from both means.
         double line = (main_mean * other_sd + other_mean * main_sd) / (main_sd + other_sd);
@@ -268,7 +275,7 @@ void gv_vad_report(const GvVad *v, const uint8_t *decisions, size_t frames) {
         sent += decisions[f] != 2;
         if (!v->voiced[f]) background += v->energies[f];
     }
-    size_t used = add(0, "v=1 duration_ms=%zu voice_ms=%zu sent_ms=%zu removed_voice_ms=%zu split=%d",
+    size_t used = add(0, "v=2 duration_ms=%zu voice_ms=%zu sent_ms=%zu removed_voice_ms=%zu split=%d",
                       frames * 20, voice * 20, sent * 20, removed_voice * 20, v->split);
     if (voice < frames) used = add(used, " background_db=%.1f", dbfs(background / (double)(frames - voice)));
     if (v->compared) {
