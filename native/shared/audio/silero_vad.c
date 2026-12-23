@@ -11,10 +11,9 @@
 enum { CHUNK = 512, CONTEXT = 64, WINDOW = 256, BINS = 129, HIDDEN = 128 };
 // Lower than upstream's 0.5: preserving quiet word onsets outranks removing noise.
 static const float SPEECH_THRESHOLD = 0.3f;
-// Nearby voices: 12 dB below the loudest voice (power ratio), judged on 300 ms
-// means. The reference needs 1 s of speech in total.
-static const float VOICE_POWER_RATIO = 0.0631f;
-enum { LEVEL_RADIUS = 7, REFERENCE_FRAMES = 50 };
+// Loudness line between the speaker and the background, found per recording.
+enum { LEVEL_RADIUS = 7, REFERENCE_FRAMES = 50, PEAK_RADIUS = 25, EDGE_FRAMES = 15,
+       LEVEL_BINS = 41, MIN_DROP_DB = 6, MAX_DROP_DB = 30 };
 static const double TAU = 6.283185307179586;
 
 struct GvVad {
@@ -152,30 +151,80 @@ static int descending(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return (x < y) - (x > y);
 }
-/* The microphone's owner is the loudest voice. Drop speech clearly below it,
- * such as nearby conversations, by level alone. Trimming still pads each cut
- * and keeps short gaps, so soft word endings survive. The reference is a level
- * reached for one second in total, so a click cannot become it; with less
- * speech nothing is dropped. */
+/* Speech loudness falls into two groups when others talk nearby. Return the dB
+ * below the reference where the count dips deepest between them, to half of the
+ * smaller group or less; 0 when there is only one group. */
+static int quietest_gap(const float *levels, const uint8_t *decisions, size_t frames, float reference) {
+    int counts[LEVEL_BINS] = {0}, smooth[LEVEL_BINS] = {0};
+    for (size_t f = 0; f < frames; f++) {
+        if (!decisions[f]) continue;
+        // Weak syllables belong to the voice around them: use the local peak.
+        size_t from = f > PEAK_RADIUS ? f - PEAK_RADIUS : 0;
+        size_t to = f + PEAK_RADIUS < frames ? f + PEAK_RADIUS + 1 : frames;
+        float peak = levels[f];
+        for (size_t j = from; j < to; j++) if (decisions[j] && levels[j] > peak) peak = levels[j];
+        float drop = reference - peak + .5f;
+        counts[drop < 0 ? 0 : drop >= LEVEL_BINS ? LEVEL_BINS - 1 : (int)drop]++;
+    }
+    for (int b = 0; b < LEVEL_BINS; b++)
+        for (int j = -2; j <= 2; j++)
+            if (b + j >= 0 && b + j < LEVEL_BINS) smooth[b] += counts[b + j] * (3 - abs(j));
+    int gap = 0;
+    float shallowest = .5f;
+    for (int b = MIN_DROP_DB; b < MAX_DROP_DB; b++) {
+        int loud = 0, quiet = 0, quiet_frames = 0;
+        for (int j = 0; j < b; j++) if (smooth[j] > loud) loud = smooth[j];
+        for (int j = b + 1; j < LEVEL_BINS; j++) {
+            if (smooth[j] > quiet) quiet = smooth[j];
+            quiet_frames += counts[j];
+        }
+        int smaller = loud < quiet ? loud : quiet;
+        if (quiet_frames < REFERENCE_FRAMES || !smaller) continue;
+        float depth = (float)smooth[b] / (float)smaller;
+        if (depth < shallowest) { shallowest = depth; gap = b; }
+    }
+    return gap;
+}
+/* The speaker is assumed to be the loudest voice. Draw one line per recording
+ * and keep only speech above it: the higher of the background noise's upper
+ * bound and the gap between loud and quiet voices. The line stays at least 6 dB
+ * below the reference, a level reached for one second in total, so a click
+ * cannot set it. With less speech nothing is dropped. */
 static int keep_loudest_voice(const GvVad *v, uint8_t *decisions, size_t frames) {
     if (frames > v->frame_count) return -1;
     size_t voiced = 0;
     for (size_t f = 0; f < frames; f++) voiced += decisions[f] != 0;
     if (voiced < REFERENCE_FRAMES) return 0;
-    float *levels = malloc(frames * sizeof(*levels)), *sorted = malloc(voiced * sizeof(*sorted));
+    float *levels = malloc(frames * sizeof(*levels)), *sorted = malloc(frames * sizeof(*sorted));
     if (!levels || !sorted) { free(levels); free(sorted); return -1; }
     size_t count = 0;
-    for (size_t f = 0; f < frames; f++) { // Centered 300 ms mean power.
+    for (size_t f = 0; f < frames; f++) { // Centered 300 ms mean power, in dB.
         size_t from = f > LEVEL_RADIUS ? f - LEVEL_RADIUS : 0;
         size_t to = f + LEVEL_RADIUS < frames ? f + LEVEL_RADIUS + 1 : frames;
         double sum = 0;
         for (size_t j = from; j < to; j++) sum += v->energies[j];
-        levels[f] = (float)(sum / (double)(to - from));
+        levels[f] = (float)(10 * log10(sum / (double)(to - from) + 1e-3));
         if (decisions[f]) sorted[count++] = levels[f];
     }
     qsort(sorted, count, sizeof(*sorted), descending);
-    float threshold = sorted[REFERENCE_FRAMES - 1] * VOICE_POWER_RATIO;
-    for (size_t f = 0; f < frames; f++) decisions[f] = decisions[f] && levels[f] >= threshold;
+    float reference = sorted[REFERENCE_FRAMES - 1], line = -100;
+    count = 0;
+    size_t since = EDGE_FRAMES; // Frames since speech; the recording edge is not speech.
+    for (size_t f = 0, next = 0; f < frames; f++) { // Background away from speech edges.
+        if (decisions[f]) { since = 0; continue; }
+        since++;
+        if (next < f) next = f;
+        while (next < frames && !decisions[next]) next++;
+        if (since > EDGE_FRAMES && (next == frames || next - f > EDGE_FRAMES)) sorted[count++] = levels[f];
+    }
+    if (count >= REFERENCE_FRAMES) { // Upper bound, ignoring the loudest 5%.
+        qsort(sorted, count, sizeof(*sorted), descending);
+        line = sorted[count / 20];
+    }
+    int gap = quietest_gap(levels, decisions, frames, reference);
+    if (gap && reference - (float)gap > line) line = reference - (float)gap;
+    if (line > reference - MIN_DROP_DB) line = reference - MIN_DROP_DB;
+    for (size_t f = 0; f < frames; f++) decisions[f] = decisions[f] && levels[f] >= line;
     free(levels); free(sorted);
     return 0;
 }

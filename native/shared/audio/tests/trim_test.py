@@ -155,6 +155,10 @@ status, result = trim(wav(nearby + gap + speech + gap + nearby))
 assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(similar + gap + speech))
 assert status == 1 and speech in result[44:] and similar in result[44:]
+# The line follows each recording: a 12 dB quieter voice is separated as well.
+closer = at_gain(.25)
+status, result = trim(wav(closer + gap + speech + gap + closer))
+assert status == 1 and speech in result[44:] and len(result) < len(speech) + 3 * 32000
 status, result = trim(wav(gap + nearby + gap))
 assert status == 1 and nearby in result[44:]
 ending = at_gain(.1)[32000:38400]  # 200 ms, directly after the loud voice.

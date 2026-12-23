@@ -14,11 +14,14 @@ overlapping speech.
   is speech when any chunk it overlaps reaches 0.3. Upstream's default is 0.5;
   the lower threshold keeps quiet word onsets. Digital-zero frames remain
   non-speech. No background-noise gate is applied on top.
-- Treat the loudest voice as the speaker: detected speech more than 12 dB below
-  it (300 ms mean power) counts as non-speech, so quieter nearby conversations
-  are trimmed. The reference is the level reached for 1 second in total, so a
-  click cannot set it; recordings with less than 1 second of speech skip this.
-  Voices of similar level, overlapping voices, quiet speech inside a gap under
+- Treat the loudest voice as the speaker and draw one loudness line per
+  recording (300 ms mean power); detected speech below it counts as non-speech.
+  The line is the higher of the background's upper bound (95th percentile away
+  from speech) and the deepest dip between a loud and a quiet group of voices.
+  It stays at least 6 dB below the speaker's level, which must be reached for
+  1 second in total so a click cannot set it. Without a distinct quiet group
+  only the background bound applies. Only loudness is judged: similar or louder
+  background voices, overlapping voices, quiet speech inside a gap under
   1 second, and recordings with only nearby voices are still uploaded.
 - Remove only non-speech runs of at least 1 second, including leading/trailing
   waits. Preserve 300 ms beside each speech boundary and keep short pauses intact.
@@ -317,7 +320,7 @@ Every fourth recording (581) was replayed locally with the same 1-second /
 | --- | ---: | ---: | ---: |
 | none (previous) | 7,121 s | 0 | 2,832 s |
 | 10 dB | 6,020 s | 225 | 2,750 s |
-| 12 dB (adopted) | 6,208 s | 188 | 2,771 s |
+| 12 dB (used briefly) | 6,208 s | 188 | 2,771 s |
 | 14 dB | 6,318 s | 144 | 2,789 s |
 | 16 dB | 6,442 s | 89 | 2,806 s |
 
@@ -325,3 +328,21 @@ Every fourth recording (581) was replayed locally with the same 1-second /
 compared, and no recording left the machine. A remark the speaker makes 12 dB
 below their loudest voice, or a distant partner in a recorded conversation, can
 be cut; originals remain in the log directory.
+
+### 2026-12-23: replace the fixed margin with a line per recording
+
+A fixed 12 dB does not follow the surroundings. 384 local recordings under 30 s
+with one uninterrupted utterance were assumed to hold only the speaker. Another
+such utterance was inserted, scaled below the first, and the energies replayed:
+
+| Inserted voice | Its speech kept, fixed 12 dB | Per-recording line |
+| --- | ---: | ---: |
+| -6 dB | 99% | 98% |
+| -9 dB | 93% | 29% |
+| -12 dB | 59% | 4% |
+| -15 dB | 20% | 2% |
+
+The speaker's speech stayed at 99.46% or more, and the utterances alone went from
+2,763 s to 2,758 s. The background bound alone kept 93% at -12 dB, so the dip
+does most of the separation. This is a level simulation, not real cafe audio
+with known speakers, and transcripts were not compared.
