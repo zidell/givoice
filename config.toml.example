@@ -104,7 +104,7 @@ groq_model = "whisper-large-v3-turbo"
 # macOS와 Windows에서 동작합니다.
 mute_during_recording = true
 
-# 녹음 시작 효과음 음량: 0은 끔, 100은 기본, 최대 200 (%)
+# 녹음 효과음(시작·종료·Space) 음량: 0은 끔, 100은 기본, 최대 200 (%)
 recording_start_sound_volume = 100
 
 

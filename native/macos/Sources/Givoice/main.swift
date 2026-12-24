@@ -103,8 +103,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var lastResultItem: NSMenuItem!
     private var recorder: AVAudioRecorder?
     private var spectrumMeter: SpectrumMeter?
-    private var recordingStartSound: AVAudioPlayer?
-    private var preparedRecordingStartSound: AVAudioPlayer?
+    private var recordingCuePlayer: AVAudioPlayer?
+    private var preparedCues: [RecordingCue: AVAudioPlayer] = [:]
     private var recordingLimitSound: AVAudioPlayer?
     private var recordingLimitTimer: Timer?
     private var recordingURL: URL?
@@ -161,7 +161,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                                                    userDriverDelegate: nil)
         }
         setupMenu()
-        prepareRecordingStartSound()
+        prepareRecordingCues()
         installEventTap()
         installEscapeMonitor()
         installEscapeHotKey()
@@ -528,19 +528,25 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         keyCodes[settings.shortcut] ?? 54
     }
 
-    private func prepareRecordingStartSound() {
-        preparedRecordingStartSound = settings.recordingStartSoundVolume > 0
-            ? RecordingStartSound.make(volume: settings.recordingStartSoundVolume) : nil
-        preparedRecordingStartSound?.prepareToPlay()
+    private func prepareRecordingCues() {
+        preparedCues.removeAll()
+        guard settings.recordingStartSoundVolume > 0 else { return }
+        for cue in RecordingCue.allCases { prepareCue(cue) }
+    }
+
+    private func prepareCue(_ cue: RecordingCue) {
+        guard settings.recordingStartSoundVolume > 0 else { return }
+        let sound = cue.make(volume: settings.recordingStartSoundVolume)
+        sound?.prepareToPlay()
+        preparedCues[cue] = sound
     }
 
     @discardableResult
-    private func playRecordingStartSound() -> AVAudioPlayer? {
-        let sound = preparedRecordingStartSound
-        preparedRecordingStartSound = nil
-        recordingStartSound = sound
+    private func playRecordingCue(_ cue: RecordingCue) -> AVAudioPlayer? {
+        let sound = preparedCues.removeValue(forKey: cue)
+        recordingCuePlayer = sound
         sound?.play()
-        DispatchQueue.main.async { [weak self] in self?.prepareRecordingStartSound() }
+        DispatchQueue.main.async { [weak self] in self?.prepareCue(cue) }
         return sound
     }
 
@@ -601,7 +607,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         session = UUID()
         // Keep file loading and player preparation outside the shortcut path.
         // Each attempt gets its own player so a previous stop cannot cut it off.
-        let sound = playStartSound ? playRecordingStartSound() : recordingStartSound
+        let sound = playStartSound ? playRecordingCue(.start) : recordingCuePlayer
         let chimeEndsAt = sound?.isPlaying == true
             ? ProcessInfo.processInfo.systemUptime + max(0, (sound?.duration ?? 0) - (sound?.currentTime ?? 0)) : nil
         let url = DebugLog.shared.newRecordingURL()
@@ -654,8 +660,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             updateRecordingElapsed()
         } catch {
             DebugLog.shared.record("recording start failed type=\(type(of: error))")
-            recordingStartSound?.stop()
-            recordingStartSound = nil
+            recordingCuePlayer?.stop()
+            recordingCuePlayer = nil
             recorder = nil
             try? FileManager.default.removeItem(at: url)
             setStatus("녹음 오류: \(error.localizedDescription)")
@@ -678,11 +684,11 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         recordingStartedAt = nil
         recordingSecondsShown = nil
         DebugLog.shared.record("recording stop requested")
-        if let sound = recordingStartSound {
+        if let sound = recordingCuePlayer {
             let remaining = max(0, sound.duration - sound.currentTime)
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining + 0.02) { sound.stop() }
         }
-        recordingStartSound = nil
+        recordingCuePlayer = nil
         spectrumMeter?.stop()
         spectrumMeter = nil
         recorder?.stop()
@@ -690,7 +696,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         let upload = uploadStream
         uploadStream = nil
         restoreSystemAudio()
-        if continueTurn { playRecordingStartSound() }
+        if !limitReached { playRecordingCue(continueTurn ? .space : .stop) }
         DebugLog.shared.record("recording stopped; audio restore attempted; saved=\(url.lastPathComponent)")
         recordingURL = nil
         let job = TranscriptionJob()
@@ -803,8 +809,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         recordingLimitSound = nil
         recordingStartedAt = nil
         recordingSecondsShown = nil
-        recordingStartSound?.stop()
-        recordingStartSound = nil
+        recordingCuePlayer?.stop()
+        recordingCuePlayer = nil
         spectrumMeter?.stop()
         spectrumMeter = nil
         recorder?.stop()
@@ -1132,7 +1138,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         do {
             try updated.save()
             settings = updated
-            prepareRecordingStartSound()
+            prepareRecordingCues()
             DebugLog.shared.setRetention(hours: updated.logRetentionHours)
             keyDown = false
             pressStartedRecordingAt = nil

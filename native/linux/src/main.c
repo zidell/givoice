@@ -82,7 +82,8 @@ typedef struct {
     pa_stream *stream;
 } App;
 static App app;
-static void stop_recording(gboolean cancel);
+typedef enum { STOP_NORMAL, STOP_CANCEL, STOP_LIMIT } StopReason;
+static void stop_recording(StopReason reason);
 static void start_recording(gboolean shortcut);
 static void start_recording_with_sound(gboolean shortcut, gboolean play_start_sound);
 static void process_results(void);
@@ -191,7 +192,7 @@ static void toggle(GtkWidget *button, void *user) {
     app.continue_turn = app.restart_after_paste = FALSE;
     ++app.turn_generation;
     if (app.state == RECORDING || app.state == CONNECTING)
-        stop_recording(FALSE);
+        stop_recording(STOP_NORMAL);
     else if (app.state == IDLE || app.state == TRANSCRIBING) {
         start_recording(FALSE);
         app.toggle_recording = TRUE;
@@ -204,7 +205,7 @@ static void cancel_action(GtkWidget *button, void *user) {
     app.continue_turn = app.restart_after_paste = FALSE;
     ++app.turn_generation;
     if (app.state == RECORDING || app.state == CONNECTING)
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
     cancel_jobs();
     if (app.state != RECORDING && app.state != CONNECTING)
         set_status("취소했습니다. 녹음 원본은 보관됩니다.");
@@ -226,7 +227,7 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
         if (pressed && app.portal.submit_active) {
             ++app.turn_generation;
             app.continue_turn = TRUE;
-            stop_recording(FALSE);
+            stop_recording(STOP_NORMAL);
         }
         return;
     }
@@ -249,7 +250,7 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
             if (app.state == RECORDING || app.state == CONNECTING)
                 app.press_started_recording_at = g_get_monotonic_time();
         } else if (app.state == RECORDING || app.state == CONNECTING) {
-            stop_recording(FALSE);
+            stop_recording(STOP_NORMAL);
         }
         return;
     }
@@ -258,7 +259,7 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
     app.press_started_recording_at = 0;
     if (held_since && g_get_monotonic_time() - held_since >= HOLD_TO_TALK_US &&
         (app.state == RECORDING || app.state == CONNECTING))
-        stop_recording(FALSE);
+        stop_recording(STOP_NORMAL);
     else if (held_since && (app.state == RECORDING || app.state == CONNECTING)) {
         app.toggle_recording = TRUE;
         update_submit_capture();
@@ -732,10 +733,10 @@ static void chime_done(GObject *obj, GAsyncResult *result, void *user) {
     if ((app.state == RECORDING || app.state == CONNECTING) && app.settings.mute_during_recording)
         output_mute(&app.output);
 }
-static void play_recording_start_sound(void) {
+static void play_recording_sound(SoundCue cue) {
     if (app.settings.sound_volume <= 0) return;
     app.chime_pending = TRUE;
-    sound_play(FALSE, app.settings.sound_volume, chime_done,
+    sound_play(cue, app.settings.sound_volume, chime_done,
                GUINT_TO_POINTER(++app.chime_generation));
 }
 static void audio_clear(void) {
@@ -760,8 +761,7 @@ static gboolean recording_tick(void *user) {
     int seconds = (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC;
     if (seconds >= app.recording_settings.limit_minutes * 60) {
         app.timer = 0;
-        stop_recording(FALSE);
-        sound_play(TRUE, 100, NULL, NULL);
+        stop_recording(STOP_LIMIT);
         return G_SOURCE_REMOVE;
     }
     if (app.state == RECORDING) {
@@ -781,7 +781,7 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
     const void *data;
     size_t size;
     if (pa_stream_peek(stream, &data, &size) < 0) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("마이크 데이터를 읽지 못했습니다");
         return;
     }
@@ -811,7 +811,7 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
     }
     pa_stream_drop(stream);
     if (!ok) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("녹음 저장 실패. 디스크 여유 공간을 확인하세요.");
     }
 }
@@ -822,7 +822,7 @@ static void stream_state(pa_stream *stream, void *user) {
         set_state(RECORDING);
         set_status("녹음 중…");
     } else if (state == PA_STREAM_FAILED) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("마이크 녹음 연결 실패. 우분투 소리 설정을 확인하세요.");
     }
 }
@@ -835,7 +835,7 @@ static void context_state(pa_context *context, void *user) {
         pa_sample_spec spec = {PA_SAMPLE_S16LE, 16000, 1};
         app.stream = pa_stream_new(context, "Givoice microphone", &spec, NULL);
         if (!app.stream) {
-            stop_recording(TRUE);
+            stop_recording(STOP_CANCEL);
             set_status("녹음 스트림 생성 실패");
             return;
         }
@@ -847,11 +847,11 @@ static void context_state(pa_context *context, void *user) {
                                .minreq = (uint32_t)-1,
                                .fragsize = widget_minimal(app.settings.overlay_position) ? 640 : 3200};
         if (pa_stream_connect_record(app.stream, NULL, &attr, PA_STREAM_ADJUST_LATENCY) < 0) {
-            stop_recording(TRUE);
+            stop_recording(STOP_CANCEL);
             set_status("마이크 연결 실패");
         }
     } else if (state == PA_CONTEXT_FAILED) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("오디오 서버 연결 실패. PipeWire 또는 PulseAudio가 실행 중인지 확인하세요.");
     }
 }
@@ -906,7 +906,7 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     app.started = g_get_monotonic_time();
     debug_log("recording started");
     if (play_start_sound && app.settings.sound_volume > 0)
-        play_recording_start_sound();
+        play_recording_sound(SOUND_START);
     else if (!app.chime_pending && app.settings.mute_during_recording)
         output_mute(&app.output);
     app.from_shortcut = from_shortcut;
@@ -914,18 +914,19 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     set_status("마이크 연결 중…");
     app.context = pa_context_new(pa_glib_mainloop_get_api(app.audio_loop), "Givoice");
     if (!app.context) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("오디오 초기화 실패");
         return;
     }
     pa_context_set_state_callback(app.context, context_state, NULL);
     app.timer = g_timeout_add_seconds(1, recording_tick, NULL);
     if (pa_context_connect(app.context, NULL, PA_CONTEXT_NOFLAGS, NULL) < 0) {
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
         set_status("오디오 서버 연결 실패");
     }
 }
-static void stop_recording(gboolean cancel) {
+static void stop_recording(StopReason reason) {
+    gboolean cancel = reason == STOP_CANCEL;
     if (app.state != RECORDING && app.state != CONNECTING)
         return;
     app.press_started_recording_at = 0;
@@ -933,7 +934,10 @@ static void stop_recording(gboolean cancel) {
     output_restore(&app.output);
     // Acknowledge Space before file finalization or transcription. Automatic
     // next turns stay silent and wait for this cue before muting output again.
-    if (!cancel && app.continue_turn) play_recording_start_sound();
+    if (reason == STOP_LIMIT)
+        sound_play(SOUND_LIMIT, 100, NULL, NULL);
+    else if (!cancel)
+        play_recording_sound(app.continue_turn ? SOUND_SPACE : SOUND_STOP);
     app.input_level = 0;
     memset(app.bands, 0, sizeof(app.bands));
     debug_log(cancel ? "recording cancelled" : "recording stopped");
@@ -1447,7 +1451,7 @@ static gboolean preview_start_sound(GtkWidget *scale, GdkEvent *event, void *use
             return FALSE;
         }
     }
-    sound_play(FALSE, lrint(gtk_range_get_value(GTK_RANGE(scale))), NULL, NULL);
+    sound_play(SOUND_START, lrint(gtk_range_get_value(GTK_RANGE(scale))), NULL, NULL);
     return FALSE;
 }
 static void form_row(GtkWidget *grid, int row, const char *label, GtkWidget *widget) {
@@ -1624,7 +1628,7 @@ static void build_settings_window(GtkApplication *application) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.mute), app.settings.mute_during_recording);
     gtk_box_pack_start(GTK_BOX(settings), app.mute, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(settings),
-                       gtk_label_new("녹음 시작 효과음 음량 (0: 끔, 100: 기본, 200: 최대)"), FALSE,
+                       gtk_label_new("녹음 효과음 음량 (0: 끔, 100: 기본, 200: 최대)"), FALSE,
                        FALSE, 0);
     app.volume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 200, 1);
     gtk_range_set_value(GTK_RANGE(app.volume), app.settings.sound_volume);
@@ -1704,7 +1708,7 @@ static void build_settings_window(GtkApplication *application) {
     app.login_start = gtk_check_button_new_with_label("로그인 시 자동 실행");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.login_start), login_start_enabled());
     gtk_grid_attach(GTK_GRID(compact), app.login_start, 1, 8, 1, 1);
-    form_row(compact, 9, "녹음 시작 효과음", app.volume);
+    form_row(compact, 9, "녹음 효과음", app.volume);
     GtkWidget *save_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(save_row, GTK_ALIGN_END);
     // 버튼 순서는 Qt 대화상자처럼 데스크톱 관례를 따른다: KDE는 저장·취소, GNOME 등은 취소·저장.
@@ -1886,7 +1890,7 @@ int main(int argc, char **argv) {
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     app.closing = TRUE;
     if (app.state == RECORDING || app.state == CONNECTING)
-        stop_recording(TRUE);
+        stop_recording(STOP_CANCEL);
     if (app.cancel)
         g_cancellable_cancel(app.cancel);
     if (app.models_cancel)

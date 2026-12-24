@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
     g_assert_cmpint(app.bytes, >, 32000);
     g_assert_true(app.output.held);
     gboolean original_mute = app.output.prior_muted;
-    stop_recording(TRUE);
+    stop_recording(STOP_CANCEL);
     gint64 restore_deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
     while (app.output.held && g_get_monotonic_time() < restore_deadline) {
         while (g_main_context_iteration(NULL, FALSE)) {

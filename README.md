@@ -13,7 +13,7 @@ Givoice is a voice-input app that transcribes microphone recordings and pastes t
 ## Features
 
 - One key does both: tap it to keep recording until you press it again, or hold it for more than a second and recording stops when you let go. Escape cancels, and recordings have a time limit.
-- During toggle recording with the widget visible, press Space to immediately play the same start sound and transcribe/paste the current turn. The next recording starts automatically without another sound. The automatic Enter setting controls whether it also sends. Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval. Enter and modified Space keep their normal behavior.
+- During toggle recording with the widget visible, press Space to immediately play a single tone and transcribe/paste the current turn. The next recording starts automatically without another sound. The automatic Enter setting controls whether it also sends. Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval. Enter and modified Space keep their normal behavior.
 - Trims long non-speech waits from upload copies automatically while preserving speech margins and the original recordings. Empty continuous-input results skip input and keep the next turn recording.
 - Shows recording and transcription status plus live input level in a small widget, placed at the bottom center of the screen by default, or hidden entirely.
 - Even with the widget hidden, the menu bar (tray) icon turns red while recording and orange while transcribing.
@@ -69,7 +69,7 @@ global shortcuts and automatic paste on supported GNOME and KDE Plasma desktops.
 2. On macOS, allow Microphone and **System Settings → Privacy & Security → Accessibility** permissions. On Windows, allow desktop-app microphone access under **Settings → Privacy & security → Microphone**. On Ubuntu, register the global shortcut and allow keyboard control (automatic paste) in the Shortcuts / Permissions tab when the system dialog asks.
 3. Put the cursor in the field where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to paste the transcription.
 
-In Settings you can change the shortcut, recording-stop method, recording time limit (10, 20, 30, or 60 minutes; 30 by default), recognition language, recording-start sound volume, and automatic sending. With automatic sending enabled, Givoice presses Enter after pasting. To automatically type into a Windows app running as administrator, Givoice may also need to run as administrator.
+In Settings you can change the shortcut, recording-stop method, recording time limit (10, 20, 30, or 60 minutes; 30 by default), recognition language, cue volume for start, stop and Space, and automatic sending. With automatic sending enabled, Givoice presses Enter after pasting. To automatically type into a Windows app running as administrator, Givoice may also need to run as administrator.
 
 ## Configure with an AI agent
 

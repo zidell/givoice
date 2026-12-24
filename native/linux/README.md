@@ -111,8 +111,7 @@ Previously granted keyboard access is restored from the desktop-specific token.
 During toggle recording with a visible widget, plain Space
 finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
-`auto_send=false` keeps appending without sending. Pressing Space immediately plays the same
-start sound and volume as the initial recording; automatic next turns start silently.
+`auto_send=false` keeps appending without sending. Pressing Space plays a single tone immediately. The next turn starts silently.
 Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
 Enter, modified Space, and hold-to-record are unaffected. Escape cancels
 continuation. Empty/whitespace-only results skip input and start the next turn;
@@ -138,7 +137,7 @@ Escape press, repeats and release during recording/transcription, including whil
 the recording key or other modifiers are held. Idle Escape reaches the focused app.
 Other desktops require the app/tray cancel action or Escape in the main app.
 
-The default recording-start sound volume is 100%. It uses the current output
+The default volume for start, stop and Space cues is 100%. It uses the current output
 route and respects system speaker mute. If the volume is nonzero but the chime is
 silent, check the desktop's output mute and selected speaker first. Recording
 output mute starts after the chime and restores the previous output state.
@@ -192,7 +191,7 @@ This port follows the existing macOS/Windows implementation:
 - Model selector with asynchronous provider model-list loading, refresh, and a
   separately remembered selection for each provider; language selector.
 - Hold-or-tap recording on one shortcut, cancellation, 10/20/30/60-minute limits, and original
-  start/limit sounds with the same 0–200% gain and limiter.
+  start, stop, Space and limit sounds with the same 0–200% gain and limiter.
 - Original 260×52 dark rounded recording widget, five animated input-level bars,
   elapsed time, all eight positions, and the original tray icon in idle/red/orange.
 - Output mute while recording and restoration of the previous mute state.

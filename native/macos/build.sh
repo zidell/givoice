@@ -41,8 +41,9 @@ cp "$mac_root/.build/release/Givoice" "$staged_app/Contents/MacOS/Givoice"
 cp "$mac_root/Info.plist" "$staged_app/Contents/Info.plist"
 cp "$project_root/assets/givoice-menu.png" "$staged_app/Contents/Resources/givoice-menu.png"
 cp "$project_root/assets/givoice.icns" "$staged_app/Contents/Resources/givoice.icns"
-cp "$project_root/assets/recording-start.wav" "$staged_app/Contents/Resources/recording-start.wav"
-cp "$project_root/assets/recording-limit.wav" "$staged_app/Contents/Resources/recording-limit.wav"
+for cue in start stop space limit; do
+  cp "$project_root/assets/recording-$cue.wav" "$staged_app/Contents/Resources/"
+done
 cp "$project_root/docs/readme.txt" "$staged_app/Contents/Resources/readme.txt"
 cp "$project_root/native/shared/audio/THIRD_PARTY_NOTICES.txt" "$staged_app/Contents/Resources/audio-licenses.txt"
 cp "$project_root/config.toml.example" "$staged_app/Contents/Resources/config.toml.example"

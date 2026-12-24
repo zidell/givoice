@@ -141,15 +141,21 @@ void output_close(Output *out) {
     }
 }
 typedef struct {
-    gboolean limit;
+    SoundCue cue;
     int volume;
 } Sound;
 static void play_worker(GTask *task, void *source, void *data, GCancellable *cancel) {
     (void)source;
     (void)cancel;
     Sound *sound = data;
-    const unsigned char *wav = sound->limit ? recording_limit : recording_start;
-    size_t length = sound->limit ? sizeof(recording_limit) : sizeof(recording_start);
+    static const struct { const unsigned char *wav; size_t length; } clips[] = {
+        [SOUND_START] = { recording_start, sizeof(recording_start) },
+        [SOUND_STOP] = { recording_stop, sizeof(recording_stop) },
+        [SOUND_SPACE] = { recording_space, sizeof(recording_space) },
+        [SOUND_LIMIT] = { recording_limit, sizeof(recording_limit) },
+    };
+    const unsigned char *wav = clips[sound->cue].wav;
+    size_t length = clips[sound->cue].length;
     unsigned char *pcm = g_memdup2(wav + 44, length - 44);
     double gain = CLAMP(sound->volume, 0, 200) / 100.0;
     for (size_t i = 0; i + 1 < length - 44; i += 2) {
@@ -173,11 +179,11 @@ static void play_worker(GTask *task, void *source, void *data, GCancellable *can
     g_free(pcm);
     g_task_return_boolean(task, ok);
 }
-void sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
+void sound_play(SoundCue cue, int volume, GAsyncReadyCallback done, gpointer user) {
     if (volume <= 0)
         return;
     Sound *sound = g_new0(Sound, 1);
-    sound->limit = limit;
+    sound->cue = cue;
     sound->volume = volume;
     GTask *task = g_task_new(NULL, NULL, done, user);
     g_task_set_task_data(task, sound, g_free);

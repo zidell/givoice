@@ -1,5 +1,6 @@
 use crate::{
     audio::Recording,
+    chime::Cue,
     keys, login_item, mute, overlay,
     settings::{self, Engine, Provider, Settings},
     transcriber,
@@ -1318,7 +1319,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     // should delay the cue, and playback must not block microphone capture.
     app(hwnd).generation += 1;
     let volume = if play_start_sound { app(hwnd).settings.recording_start_sound_volume } else { 0 };
-    if volume > 0 { play_recording_start_sound(hwnd); }
+    if volume > 0 { play_recording_cue(hwnd, Cue::Start); }
     match Recording::start() {
         Ok(recording) => {
             app(hwnd).recording = Some(recording);
@@ -1354,33 +1355,12 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     }
 }
 
-pub(crate) fn recording_start_sound(volume: u16) -> Vec<u8> {
-    let mut sound = include_bytes!("../../../assets/recording-start.wav").to_vec();
-    if volume != 100 {
-        let gain = f64::from(volume.min(200)) / 100.0;
-        for sample in sound[44..].chunks_exact_mut(2) {
-            let original = i16::from_le_bytes([sample[0], sample[1]]);
-            let scaled = f64::from(original) / 32768.0 * gain;
-            let magnitude = scaled.abs();
-            let limited = if magnitude <= 0.8 {
-                magnitude
-            } else {
-                0.8 + 0.2 * (1.0 - (-(magnitude - 0.8) / 0.2).exp())
-            };
-            let adjusted =
-                ((if scaled < 0.0 { -limited } else { limited }) * 32767.0).round() as i16;
-            sample.copy_from_slice(&adjusted.to_le_bytes());
-        }
-    }
-    sound
-}
-
-unsafe fn play_recording_start_sound(hwnd: HWND) {
+unsafe fn play_recording_cue(hwnd: HWND, cue: Cue) {
     let volume = app(hwnd).settings.recording_start_sound_volume;
     if volume == 0 { return; }
     app(hwnd).chime_generation += 1;
     app(hwnd).chime_pending = true;
-    app(hwnd).chime.play(volume, hwnd, CHIME_FINISHED_MESSAGE, app(hwnd).chime_generation);
+    app(hwnd).chime.play(cue, volume, hwnd, CHIME_FINISHED_MESSAGE, app(hwnd).chime_generation);
 }
 
 unsafe fn play_recording_limit_sound(hwnd: HWND) {
@@ -1408,10 +1388,12 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     app(hwnd).recording_deadline = None;
     app(hwnd).recording_seconds_shown = None;
     mute::restore(app(hwnd).mute_before.take());
-    if app(hwnd).continue_turn { play_recording_start_sound(hwnd); }
+    if !limit_reached && app(hwnd).continue_turn { play_recording_cue(hwnd, Cue::Space); }
     let stopped = recording.stop();
     if limit_reached {
         play_recording_limit_sound(hwnd);
+    } else if !app(hwnd).continue_turn {
+        play_recording_cue(hwnd, Cue::Stop);
     }
     crate::debug_log::log(|| {
         format!(
@@ -2205,7 +2187,7 @@ unsafe fn show_settings(root: HWND) {
         0,
     );
     SendMessageW(login_start, BM_SETCHECK, usize::from(login_item::enabled()), 0);
-    label("녹음 시작 효과음", 638);
+    label("녹음 효과음", 638);
     let recording_start_sound_volume = control(
         dialog,
         "msctls_trackbar32",
@@ -2666,7 +2648,7 @@ unsafe extern "system" fn dialog_proc(
                 if loword(wparam) == TRACKBAR_END_TRACK && volume > 0 {
                     let volume = volume as u16;
                     std::thread::spawn(move || {
-                        let sound = recording_start_sound(volume);
+                        let sound = Cue::Start.sound(volume);
                         unsafe {
                             PlaySoundW(
                                 sound.as_ptr().cast(),

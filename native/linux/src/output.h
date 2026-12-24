@@ -13,4 +13,5 @@ void output_init(Output *out, pa_glib_mainloop *loop);
 void output_mute(Output *out);
 void output_restore(Output *out);
 void output_close(Output *out);
-void sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user);
+typedef enum { SOUND_START, SOUND_STOP, SOUND_SPACE, SOUND_LIMIT } SoundCue;
+void sound_play(SoundCue cue, int volume, GAsyncReadyCallback done, gpointer user);

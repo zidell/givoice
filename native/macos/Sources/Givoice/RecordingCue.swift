@@ -1,11 +1,14 @@
 import AVFoundation
 import Foundation
 
-/// 녹음 시작 효과음. 녹음 시작과 설정 화면의 미리 듣기가 같은 소리를 낸다.
-enum RecordingStartSound {
+enum RecordingCue: String, CaseIterable {
+    case start = "recording-start"
+    case stop = "recording-stop"
+    case space = "recording-space"
+
     /// 100% 이하는 플레이어 볼륨으로 줄이고, 그보다 크면 샘플을 키우되 끝을 부드럽게 눌러 찢어지지 않게 한다.
-    static func make(volume: Int) -> AVAudioPlayer? {
-        guard let url = Bundle.main.url(forResource: "recording-start", withExtension: "wav") else { return nil }
+    func make(volume: Int) -> AVAudioPlayer? {
+        guard let url = Bundle.main.url(forResource: rawValue, withExtension: "wav") else { return nil }
         if volume <= 100 {
             guard let sound = try? AVAudioPlayer(contentsOf: url) else { return nil }
             sound.volume = Float(volume) / 100

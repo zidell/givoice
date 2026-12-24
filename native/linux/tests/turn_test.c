@@ -15,7 +15,8 @@
 #undef main
 
 static int sent_enters, sent_texts;
-static int start_sounds, mute_requests, last_sound_volume;
+static SoundCue last_cue;
+static int cue_count, mute_requests, last_sound_volume;
 static GAsyncReadyCallback pending_chime;
 static gpointer pending_chime_user;
 static gboolean watch_continuous_overlay;
@@ -30,13 +31,12 @@ void fixture_overlay_update(Overlay *overlay, const char *position, const char *
     }
 }
 static gboolean fail_transcription, empty_transcription, whitespace_transcription;
-void fixture_sound_play(gboolean limit, int volume, GAsyncReadyCallback done, gpointer user) {
-    if (!limit) {
-        start_sounds++;
-        last_sound_volume = volume;
-        pending_chime = done;
-        pending_chime_user = user;
-    }
+void fixture_sound_play(SoundCue cue, int volume, GAsyncReadyCallback done, gpointer user) {
+    last_cue = cue;
+    cue_count++;
+    last_sound_volume = volume;
+    pending_chime = done;
+    pending_chime_user = user;
 }
 void fixture_output_mute(Output *output) {
     (void)output;
@@ -109,7 +109,7 @@ static void reset(void) {
     app.portal.submit_down = FALSE;
     fail_transcription = empty_transcription = whitespace_transcription = FALSE;
     sent_enters = sent_texts = 0;
-    start_sounds = mute_requests = last_sound_volume = 0;
+    cue_count = mute_requests = last_sound_volume = 0;
     pending_chime = NULL;
     pending_chime_user = NULL;
     app.chime_pending = FALSE;
@@ -137,7 +137,8 @@ int main(int argc, char **argv) {
     app.audio_loop = pa_glib_mainloop_new(NULL);
 
     start_recording(TRUE);
-    g_assert_cmpint(start_sounds, ==, 1); // A user-started session still plays its cue.
+    g_assert_cmpint(cue_count, ==, 1); // A user-started session still plays its cue.
+    g_assert_cmpint(last_cue, ==, SOUND_START);
     GAsyncReadyCallback old_chime = pending_chime;
     gpointer old_chime_user = pending_chime_user;
     reset();
@@ -163,13 +164,14 @@ int main(int argc, char **argv) {
         saw_input_overlay = saw_connecting_overlay = FALSE;
         g_assert_true(app.portal.submit_active);
         shortcut("submit", TRUE, NULL);
-        g_assert_cmpint(start_sounds, ==, 1); // Feedback is immediate, before awaiting STT.
+        g_assert_cmpint(cue_count, ==, 1); // Feedback is immediate, before awaiting STT.
+        g_assert_cmpint(last_cue, ==, SOUND_SPACE);
         g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
         complete_chime(old_chime, old_chime_user); // A stale cue cannot mute this turn.
         g_assert_true(app.chime_pending);
         g_assert_cmpint(mute_requests, ==, 0);
         shortcut("submit", TRUE, NULL); // A repeat cannot create another job or cue.
-        g_assert_cmpint(start_sounds, ==, 1);
+        g_assert_cmpint(cue_count, ==, 1);
         if (turn % 2 == 0) {
             complete_chime(pending_chime, pending_chime_user); // Slow STT: cue ends first.
             g_assert_false(app.chime_pending);
@@ -186,7 +188,8 @@ int main(int argc, char **argv) {
         drain_paste();
         g_assert_cmpint(sent_texts, ==, 1);
         g_assert_cmpint(sent_enters, ==, app.settings.auto_send ? 1 : 0);
-        g_assert_cmpint(start_sounds, ==, 1);
+        g_assert_cmpint(cue_count, ==, 1);
+        g_assert_cmpint(last_cue, ==, SOUND_SPACE);
         g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
         if (turn % 2 != 0) {
             g_assert_cmpint(mute_requests, ==, 0); // Fast STT: do not mute an unfinished cue.
@@ -267,7 +270,7 @@ int main(int argc, char **argv) {
         g_assert_null(app.paste_steps);
         g_assert_cmpint(sent_texts, ==, 0);
         g_assert_cmpint(sent_enters, ==, 0);
-        g_assert_cmpint(start_sounds, ==, 1);
+        g_assert_cmpint(cue_count, ==, 1);
         reset();
     }
     g_free(app.settings.replacements);
@@ -279,13 +282,27 @@ int main(int argc, char **argv) {
     g_assert_cmpint(app.state, ==, CONNECTING);
     g_assert_true(g_queue_is_empty(&app.jobs));
     g_assert_cmpint(sent_enters, ==, 0);
-    g_assert_cmpint(start_sounds, ==, 0);
+    g_assert_cmpint(cue_count, ==, 0);
     g_assert_cmpint(mute_requests, ==, 1);
     app.settings.sound_volume = 100;
     reset();
     empty_transcription = TRUE;
     recording(TRUE);
-    stop_recording(FALSE); // An ordinary stopped recording must not start continuous input.
+    stop_recording(STOP_NORMAL);
+    g_assert_cmpint(cue_count, ==, 1);
+    g_assert_cmpint(last_cue, ==, SOUND_STOP);
+    wait_for_result();
+    g_assert_cmpint(app.state, ==, IDLE);
+    reset();
+    recording(TRUE);
+    stop_recording(STOP_CANCEL);
+    g_assert_cmpint(cue_count, ==, 0);
+    reset();
+    empty_transcription = TRUE;
+    recording(TRUE);
+    stop_recording(STOP_LIMIT);
+    g_assert_cmpint(cue_count, ==, 1);
+    g_assert_cmpint(last_cue, ==, SOUND_LIMIT);
     wait_for_result();
     g_assert_cmpint(app.state, ==, IDLE);
     reset();

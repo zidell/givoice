@@ -94,7 +94,7 @@ template can supply different values; keep those unless the user requests a chan
 | Log and recording retention | `log_retention_hours` | Integer hours: `1`, `24`, `168`, `720`; default `168` |
 | Press Enter after pasting | `auto_send` | Boolean; default `true` |
 | Mute system output while recording | `mute_during_recording` | Boolean; default `true` |
-| Recording start sound volume | `recording_start_sound_volume` | Integer percent, `0`–`200`; `0` disables it; default `100`; Linux sound follows system output mute |
+| Start, stop and Space cue volume | `recording_start_sound_volume` | Integer percent, `0`–`200`; `0` disables it; default `100`; Linux sound follows system output mute |
 | Recording widget placement | `overlay_position` | `hidden`, or `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`; prefix any of the seven positions with `minimal_` for a compact time/volume widget near the edge; default `bottom_center` |
 | Remove filler words | `no_verbatim` | Boolean; default `true`; sent only to ElevenLabs `scribe_v3` / `scribe_v2` / `scribe_v2_medical` |
 | OpenAI model | `openai_model` | String; code default `gpt-transcribe` on macOS/Windows, `gpt-4o-mini-transcribe` on Linux |
@@ -164,7 +164,7 @@ During toggle recording with the widget visible, plain Space
 ends the current turn, transcribes and pastes it, then
 starts the next toggle recording after input finishes. auto_send controls whether
 Enter is sent after pasting: false keeps appending text without sending. Pressing
-Space immediately plays the same recording-start sound at the configured volume; automatic next turns start silently.
+The start cue rises and the stop cue falls. Space plays a single tone at the same volume. The next turn starts silently.
 Output muting waits until the cue ends, even if the next recording starts earlier.
 Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
 Hold-to-record, a hidden widget, Enter, and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels

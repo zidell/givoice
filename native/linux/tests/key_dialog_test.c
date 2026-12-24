@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     g_assert_cmpstr(app.settings.api_key, ==, new_key);
     g_assert_cmpint(app.state, ==, RECORDING);
     app.bytes = 16000;
-    stop_recording(FALSE);
+    stop_recording(STOP_NORMAL);
     Job *job = g_queue_peek_head(&app.jobs);
     g_assert_nonnull(job);
     g_assert_cmpstr(job->settings.api_key, ==, initial);
@@ -135,7 +135,7 @@ int main(int argc, char **argv) {
     g_unlink(app.wav);
     start_recording(FALSE);
     g_assert_cmpstr(app.recording_settings.api_key, ==, new_key);
-    stop_recording(TRUE);
+    stop_recording(STOP_CANCEL);
     g_unlink(app.wav);
     g_autofree char *config = settings_path(app.config_dir);
     g_autofree char *user = g_build_filename(app.config_dir, "user_config.json", NULL);

@@ -264,7 +264,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         mute.frame = NSRect(x: 125, y: 116, width: 350, height: 25)
         mute.state = original.muteDuringRecording ? .on : .off
         form.addSubview(mute)
-        addLabel("녹음 시작 효과음", y: 40)
+        addLabel("녹음 효과음", y: 40)
         recordingStartSoundVolume.frame = NSRect(x: 125, y: 40, width: 280, height: 25)
         recordingStartSoundVolume.minValue = 0
         recordingStartSoundVolume.maxValue = 200
@@ -297,7 +297,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         // 드래그 중에는 숫자만 바꾸고, 손을 떼거나 키보드로 한 칸 옮겼을 때 그 볼륨으로 들려준다.
         guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .keyDown else { return }
         recordingStartSoundPreview?.stop()
-        recordingStartSoundPreview = volume > 0 ? RecordingStartSound.make(volume: volume) : nil
+        recordingStartSoundPreview = volume > 0 ? RecordingCue.start.make(volume: volume) : nil
         recordingStartSoundPreview?.play()
     }
 

@@ -11,8 +11,47 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::PostMessageW,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cue {
+    Start,
+    Stop,
+    Space,
+}
+
+impl Cue {
+    fn wav(self) -> &'static [u8] {
+        match self {
+            Self::Start => include_bytes!("../../../assets/recording-start.wav"),
+            Self::Stop => include_bytes!("../../../assets/recording-stop.wav"),
+            Self::Space => include_bytes!("../../../assets/recording-space.wav"),
+        }
+    }
+
+    pub fn sound(self, volume: u16) -> Vec<u8> {
+        let mut sound = self.wav().to_vec();
+        if volume != 100 {
+            let gain = f64::from(volume.min(200)) / 100.0;
+            for sample in sound[44..].chunks_exact_mut(2) {
+                let original = i16::from_le_bytes([sample[0], sample[1]]);
+                let scaled = f64::from(original) / 32768.0 * gain;
+                let magnitude = scaled.abs();
+                let limited = if magnitude <= 0.8 {
+                    magnitude
+                } else {
+                    0.8 + 0.2 * (1.0 - (-(magnitude - 0.8) / 0.2).exp())
+                };
+                let adjusted =
+                    ((if scaled < 0.0 { -limited } else { limited }) * 32767.0).round() as i16;
+                sample.copy_from_slice(&adjusted.to_le_bytes());
+            }
+        }
+        sound
+    }
+}
+
 pub struct Chime(mpsc::Sender<Request>);
 struct Request {
+    cue: Cue,
     volume: u16,
     window: isize,
     message: u32,
@@ -29,23 +68,23 @@ impl Chime {
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
             }
             let mut output = Output::open().ok();
-            let mut cached_volume = volume;
-            let mut sound = crate::ui::recording_start_sound(volume);
+            let mut cached = (Cue::Start, volume);
+            let mut sound = Cue::Start.sound(volume);
             while let Ok(mut request) = receiver.recv() {
                 // Rapid stop/start must not build a backlog of old cues.
                 for newer in receiver.try_iter() {
                     request = newer;
                 }
-                if cached_volume != request.volume {
-                    sound = crate::ui::recording_start_sound(request.volume);
-                    cached_volume = request.volume;
+                if cached != (request.cue, request.volume) {
+                    sound = request.cue.sound(request.volume);
+                    cached = (request.cue, request.volume);
                 }
                 if output.is_none() {
                     output = Output::open().ok();
                 }
                 if let Some(device) = output.as_mut() {
                     if let Err(error) = device.play(&mut sound[44..]) {
-                        crate::debug_log::log(|| format!("start chime failed: {error}"));
+                        crate::debug_log::log(|| format!("recording chime failed: {error}"));
                         output = None;
                     }
                 }
@@ -62,8 +101,9 @@ impl Chime {
         Self(sender)
     }
 
-    pub fn play(&self, volume: u16, window: HWND, message: u32, generation: u64) {
+    pub fn play(&self, cue: Cue, volume: u16, window: HWND, message: u32, generation: u64) {
         let request = Request {
+            cue,
             volume,
             window: window as isize,
             message,
@@ -95,7 +135,7 @@ impl Output {
             if event.is_null() {
                 return Err(1);
             }
-            let wav = include_bytes!("../../../assets/recording-start.wav");
+            let wav = Cue::Start.wav();
             let channels = u16::from_le_bytes(wav[22..24].try_into().unwrap());
             let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap());
             let bits = u16::from_le_bytes(wav[34..36].try_into().unwrap());
@@ -181,7 +221,12 @@ mod tests {
 
     #[test]
     fn embedded_cue_has_the_pcm_layout_used_by_output() {
-        let wav = include_bytes!("../../../assets/recording-start.wav");
+        for cue in [Cue::Start, Cue::Stop, Cue::Space] {
+            check_layout(cue.wav());
+        }
+    }
+
+    fn check_layout(wav: &[u8]) {
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..16], b"WAVEfmt ");
         assert_eq!(u32::from_le_bytes(wav[16..20].try_into().unwrap()), 16);
@@ -201,7 +246,7 @@ mod tests {
     #[ignore = "requires a Windows output device; plays two quiet cues"]
     fn reuses_output_and_waits_for_each_buffer_to_finish() {
         let mut output = Output::open().expect("open audio output");
-        let mut sound = crate::ui::recording_start_sound(10);
+        let mut sound = Cue::Start.sound(10);
         for _ in 0..2 {
             let started = std::time::Instant::now();
             output.play(&mut sound[44..]).expect("play and drain cue");
