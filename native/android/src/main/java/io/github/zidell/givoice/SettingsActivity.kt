@@ -175,7 +175,7 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(if (size > 16) 14 else 6), 0, dp(6))
             if (size > 16) {
                 setTextColor(accent)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                typeface = android.graphics.Typeface.create(typeface, 700, false)
             }
         })
         fun button(title: String, action: () -> Unit) = Button(this).apply {

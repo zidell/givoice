@@ -28,7 +28,7 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
     private val title = TextView(activity).apply {
         textSize = 22f
         setTextColor(accent)
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        typeface = android.graphics.Typeface.create(typeface, 700, false)
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setPadding(0, gap, 0, gap)
     }
