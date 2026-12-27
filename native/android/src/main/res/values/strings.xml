@@ -1,4 +1,6 @@
 <resources>
+    <string name="copy_diagnostics">내용 복사</string>
+    <string name="compose_mail">메일 작성</string>
     <string name="include_diagnostics">최근 24시간 진단 기록 포함</string>
     <string name="cue_volume">녹음 효과음 %1$d%%</string>
     <string name="key_saved">%1$s · 저장됨</string>

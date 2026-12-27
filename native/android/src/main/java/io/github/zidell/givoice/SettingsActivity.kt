@@ -68,6 +68,33 @@ class SettingsActivity : Activity() {
     private lateinit var guide: SetupGuide
     private var updateTyping: (() -> Unit)? = null
 
+    private var up = false
+    private var unregisterBack: (() -> Unit)? = null
+
+    fun showTitle(value: String, showUp: Boolean) {
+        actionBar?.title = value
+        if (up == showUp) return
+        up = showUp
+        actionBar?.setDisplayHomeAsUpEnabled(up)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            unregisterBack?.invoke()
+            unregisterBack = null
+            if (up) {
+                val callback = android.window.OnBackInvokedCallback { guide.back() }
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+                unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+            }
+        }
+    }
+
+    override fun onNavigateUp() = guide.back()
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (!guide.back()) super.onBackPressed()
+    }
+
     override fun onStart() {
         super.onStart()
         guide.start()
@@ -91,11 +118,13 @@ class SettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterBack?.invoke()
         if (::catalog.isInitialized) catalog.close()
         super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("settings_page", guide.page)
         outState.putString("draft_provider", catalog.provider.name)
         super.onSaveInstanceState(outState)
     }
@@ -111,15 +140,31 @@ class SettingsActivity : Activity() {
         var column = LinearLayout(this).apply {
             isFocusableInTouchMode = true
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 40, 40, 40)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+        }
+        val toolbar = Toolbar(this)
+        val menu = ListView(this)
+        val scroll = ScrollView(this).apply { addView(column) }
+        val content = ViewAnimator(this).apply {
+            animateFirstView = false
+            scroll.setBackgroundColor(android.graphics.Color.WHITE)
+            menu.setBackgroundColor(android.graphics.Color.WHITE)
+            addView(menu)
+            addView(scroll)
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.WHITE)
+            addView(toolbar)
+            addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
-                view.setPadding(dp(20) + bars.left, bars.top + dp(12), dp(20) + bars.right, bars.bottom + dp(16))
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                    android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
-        }
-        val scroll = ScrollView(this).apply { setBackgroundColor(android.graphics.Color.rgb(244, 247, 248)); addView(column) }
-        setContentView(scroll)
+        })
+        setActionBar(toolbar)
         window.insetsController?.setSystemBarsAppearance(
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
@@ -143,9 +188,7 @@ class SettingsActivity : Activity() {
             setOnClickListener { action() }
             column.addView(this)
         }
-        label("Givoice 설정", 27f)
-        val root = column
-        guide = SetupGuide(this, prefs, scroll, column)
+        guide = SetupGuide(this, prefs, scroll, column, menu)
         column = guide.service.body
         label("선택한 서비스에 음성을 보냅니다. 요금이 발생할 수 있어요.")
         val initial = savedInstanceState?.getString("draft_provider")?.let { Provider.valueOf(it) } ?: prefs.provider
@@ -314,8 +357,6 @@ class SettingsActivity : Activity() {
         terms.watch(updateWords)
         rules.watch(updateWords)
         updateWords()
-        column = root
-        button("오류 신고하기   ›") { Support.show(this) }
-        label("최근 24시간 진단 기록을 확인한 뒤 직접 보낼 수 있습니다.", 14f)
+        savedInstanceState?.let { guide.restorePage(it.getInt("settings_page", -2)) }
     }
 }

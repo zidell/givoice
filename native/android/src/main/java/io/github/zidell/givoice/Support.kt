@@ -1,7 +1,6 @@
 package io.github.zidell.givoice
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -13,12 +12,8 @@ internal object Support {
     const val ADDRESS = "support@gitools.net"
     const val SUBJECT = "[givoice android] 진단정보 보고"
 
-    fun show(activity: Activity) = with(activity) {
+    fun populate(activity: Activity, form: LinearLayout) = with(activity) {
         val pad = (20 * resources.displayMetrics.density).toInt()
-        val form = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad)
-        }
         fun note(value: String) = TextView(activity).apply {
             text = value
             textSize = 15f
@@ -40,19 +35,20 @@ internal object Support {
             form.addView(this)
         }
         note("기종, 버전, 동작과 오류 종류만 포함합니다. 음성, 입력한 글, 사용한 앱 이름, API 키는 기록하지 않습니다.")
+        val buttons = LinearLayout(activity)
+        val copy = Button(activity).apply { setText(R.string.copy_diagnostics) }
+        val mail = Button(activity).apply {
+            setText(R.string.compose_mail)
+            setTextColor(android.graphics.Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(teal)
+        }
+        buttons.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        buttons.addView(mail, LinearLayout.LayoutParams(0, -2, 1f))
+        form.addView(buttons)
         val preview = note("기록 불러오는 중…")
         var report: String? = null
         fun body() = "문제 유형  ${category.selectedItem}\n발생 상황  \n" +
             if (include.isChecked) "\n${report.orEmpty()}" else ""
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("오류 신고하기")
-            .setView(ScrollView(activity).apply { addView(form) })
-            .setNegativeButton("닫기", null)
-            .setNeutralButton("복사", null)
-            .setPositiveButton("메일 작성", null)
-            .show()
-        val mail = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        val copy = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         fun refresh() {
             preview.visibility = if (include.isChecked) android.view.View.VISIBLE else android.view.View.GONE
             mail.isEnabled = !include.isChecked || report != null
@@ -61,7 +57,7 @@ internal object Support {
         include.setOnCheckedChangeListener { _, _ -> refresh() }
         refresh()
         Diagnostics.preview(activity) {
-            if (dialog.isShowing && !isDestroyed) {
+            if (!isDestroyed && preview.parent == form) {
                 report = it
                 preview.text = it
                 refresh()

@@ -2,9 +2,8 @@ package io.github.zidell.givoice
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.view.View
 import android.widget.*
 
@@ -14,62 +13,52 @@ internal val muted = Color.rgb(80, 98, 108)
 internal val amber = Color.rgb(150, 76, 9)
 internal fun Context.px(dp: Int) = (dp * resources.displayMetrics.density).toInt()
 
-internal class SettingsSection(context: Context, name: String, open: (SettingsSection) -> Unit) :
-    LinearLayout(context) {
-    val body = LinearLayout(context).apply { orientation = VERTICAL }
-    private val summary = TextView(context).apply { textSize = 14f }
-    private val arrow = TextView(context).apply { textSize = 22f; setTextColor(teal) }
-    private val header = LinearLayout(context)
-    var expanded = false
+internal class SettingsSection(context: Context, val name: String, private val changed: () -> Unit) {
+    val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    var summary = ""
+        private set
+    var color = muted
         private set
 
-    init {
-        orientation = VERTICAL
-        layoutParams = LayoutParams(-1, -2).apply { bottomMargin = context.px(10) }
-        background = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = context.px(16).toFloat()
-            setStroke(context.px(1), Color.rgb(222, 230, 232))
-        }
-        val pad = context.px(16)
-        header.apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, pad, pad, pad)
-            val attrs = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
-            foreground = attrs.getDrawable(0)
-            attrs.recycle()
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                addView(TextView(context).apply {
-                    text = name
-                    textSize = 18f
-                    setTextColor(ink)
-                    setTypeface(typeface, Typeface.BOLD)
-                })
-                summary.setPadding(0, context.px(4), context.px(6), 0)
-                addView(summary)
-            }, LayoutParams(0, -2, 1f))
-            addView(arrow)
-            setOnClickListener { open(this@SettingsSection) }
-        }
-        addView(header)
-        body.setPadding(pad, 0, pad, pad)
-        addView(body)
-        expand(false)
-    }
-
     fun describe(value: String, color: Int = muted) {
-        summary.text = value
-        summary.setTextColor(color)
+        if (summary == value && this.color == color) return
+        summary = value
+        this.color = color
+        changed()
     }
+}
 
-    fun expand(show: Boolean, onboarding: Boolean = false) {
-        expanded = show
-        header.visibility = if (onboarding) View.GONE else View.VISIBLE
-        body.visibility = if (show) View.VISIBLE else View.GONE
-        body.setPadding(body.paddingLeft, if (onboarding) context.px(12) else 0, body.paddingRight, body.paddingBottom)
-        arrow.text = if (show) "−" else "+"
-        header.stateDescription = if (show) "펼쳐짐" else "접힘"
+internal class SettingsMenu(private val pages: List<SettingsSection>) : BaseAdapter() {
+    override fun getCount() = pages.size
+    override fun getItem(position: Int) = pages[position]
+    override fun getItemId(position: Int) = position.toLong()
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        val row = convertView ?: LinearLayout(parent.context).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            val labels = LayoutInflater.from(context).inflate(android.R.layout.simple_list_item_2, this, false)
+            labels.setPadding(0, 0, context.px(12), 0)
+            addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.chevron_right)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+        }
+        val page = getItem(position)
+        val pad = parent.context.px(20)
+        row.setPadding(pad, pad / 2, pad, pad / 2)
+        row.minimumHeight = parent.context.px(76)
+        row.findViewById<TextView>(android.R.id.text1).apply {
+            text = page.name
+            textSize = 18f
+            setTextColor(ink)
+        }
+        row.findViewById<TextView>(android.R.id.text2).apply {
+            text = page.summary
+            textSize = 14f
+            setTextColor(page.color)
+            setSingleLine(false)
+        }
+        return row
     }
 }
 

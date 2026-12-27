@@ -1,7 +1,6 @@
 package io.github.zidell.givoice
 
 import android.Manifest
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
@@ -14,11 +13,13 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
+import android.view.animation.Animation
+import android.view.animation.TranslateAnimation
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
-internal class SetupGuide(private val activity: Activity, private val prefs: Preferences,
-                          private val scroll: ScrollView, root: LinearLayout) {
+internal class SetupGuide(private val activity: SettingsActivity, private val prefs: Preferences,
+                          private val scroll: ScrollView, root: LinearLayout, private val menu: ListView) {
     private val imm = requireNotNull(activity.getSystemService(InputMethodManager::class.java))
     private val ime = ComponentName(activity, VoiceIme::class.java)
     private val accent = Color.rgb(15, 112, 101)
@@ -62,11 +63,14 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
                 .show()
         }
     }
-    val service = SettingsSection(activity, "음성 인식 서비스", ::toggleSection)
-    val keyboard = SettingsSection(activity, "입력기 설정", ::toggleSection)
-    val sound = SettingsSection(activity, "음성 입력", ::toggleSection)
-    val words = SettingsSection(activity, "단어 및 치환", ::toggleSection)
-    private val sections = listOf(service, keyboard, sound, words)
+    val service = SettingsSection(activity, "외부 서비스 키 설정", ::updateMenu)
+    val keyboard = SettingsSection(activity, "권한 설정", ::updateMenu)
+    val sound = SettingsSection(activity, "입력기 설정", ::updateMenu)
+    val words = SettingsSection(activity, "단어 및 치환 설정", ::updateMenu)
+    private val support = SettingsSection(activity, "오류 신고", ::updateMenu)
+    private val sections = listOf(service, keyboard, sound, words, support)
+    private val adapter = SettingsMenu(sections)
+    private fun updateMenu() { adapter.notifyDataSetChanged() }
     private val checklist = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val steps = listOf("서비스 키 저장", "마이크 허용", "키보드 활성화", "기본 키보드 선택")
     private val checks = steps.map {
@@ -85,23 +89,73 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         keyboard.body.addView(optional)
         keyboard.body.addView(returnButton)
     }
-    private fun toggleSection(section: SettingsSection) {
-        val open = !section.expanded
-        activity.currentFocus?.clearFocus()
-        imm.hideSoftInputFromWindow(scroll.windowToken, 0)
-        for (item in sections) {
-            if (item != service || step != SetupStep.SERVICE) item.expand(open && item == section)
-        }
-        if (open) scroll.post {
-            scroll.smoothScrollTo(0, (section.top - scroll.getChildAt(0).paddingTop).coerceAtLeast(0))
-        }
-    }
-    private val toggle = Button(activity).apply {
+    private val allSettings = Button(activity).apply {
+        text = "전체 설정 보기"
         setTextColor(accent)
         backgroundTintList = ColorStateList.valueOf(Color.rgb(225, 242, 238))
-        setOnClickListener { expanded = !expanded; refresh() }
+        setOnClickListener { navigate(MENU) }
     }
-    private var expanded = false
+    private companion object {
+        const val GUIDE = -2
+        const val MENU = -1
+    }
+    var page = GUIDE
+        private set
+    private var menuFromGuide = false
+    private val pages = scroll.parent as ViewAnimator
+    private val easing = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    private fun slide(from: Float, to: Float, foreground: Boolean): Animation {
+        val direction = if (menu.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+        val relative = Animation.RELATIVE_TO_PARENT
+        return TranslateAnimation(relative, from * direction, relative, to * direction,
+            relative, 0f, relative, 0f).apply {
+            duration = 220
+            interpolator = easing
+            zAdjustment = if (foreground) Animation.ZORDER_TOP else Animation.ZORDER_NORMAL
+        }
+    }
+
+    private fun display(onMenu: Boolean, previous: Int) {
+        val next = if (onMenu) 0 else 1
+        if (pages.displayedChild == next) return
+        val forward = page > previous
+        val motion = pages.isLaidOut
+        pages.inAnimation = if (!motion) null else slide(if (forward) 1f else -0.25f, 0f, forward)
+        pages.outAnimation = if (!motion) null else slide(0f, if (forward) -0.25f else 1f, !forward)
+        pages.displayedChild = next
+    }
+
+    private fun navigate(target: Int) {
+        activity.currentFocus?.clearFocus()
+        imm.hideSoftInputFromWindow(scroll.windowToken, 0)
+        if (page == GUIDE && target == MENU) {
+            menuFromGuide = step != SetupStep.READY
+            practice = false
+        }
+        val previous = page
+        page = target
+        if (sections.getOrNull(page) == support) {
+            support.body.removeAllViews()
+            Support.populate(activity, support.body)
+        }
+        if (target != MENU) scroll.scrollTo(0, 0)
+        refresh(previous)
+    }
+
+    fun back(): Boolean {
+        when {
+            page >= 0 -> navigate(MENU)
+            page == MENU && menuFromGuide -> navigate(GUIDE)
+            else -> return false
+        }
+        return true
+    }
+
+    fun restorePage(index: Int) {
+        if (index in sections.indices || index == MENU) navigate(index)
+    }
+
     private var step: SetupStep? = null
     private var wasReady = false
     private var practice = false
@@ -111,7 +165,12 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
 
     init {
         keyboard.body.addView(checklist)
-        listOf(progress, title, detail, action, test, service, toggle, keyboard, sound, words).forEach { root.addView(it) }
+        menu.adapter = adapter
+        menu.setOnItemClickListener { _, _, position, _ -> navigate(position) }
+        support.describe("진단 기록 확인 및 이메일 작성")
+        listOf(progress, title, detail, action, test).forEach { root.addView(it) }
+        sections.forEach { root.addView(it.body) }
+        root.addView(allSettings)
         action.setOnClickListener {
             when (step) {
                 SetupStep.MICROPHONE -> microphone()
@@ -177,7 +236,6 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
     fun saved(secret: EditText) {
         secret.clearFocus()
         imm.hideSoftInputFromWindow(secret.windowToken, 0)
-        service.expand(false)
         refresh()
     }
 
@@ -188,7 +246,7 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         action.visibility = if (button.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    fun refresh() {
+    fun refresh(previous: Int = page) {
         val selected = Settings.Secure.getString(activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val selectedHere = selected?.let(ComponentName::unflattenFromString) == ime
         val permissions = listOf(prefs.data.contains(prefs.provider.name), granted(), enabled(), selectedHere)
@@ -215,11 +273,8 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         val returning = wasReady && current == SetupStep.SELECT
         val configured = ready || returning
         if (step != current) {
-            if (step == SetupStep.SERVICE || current == SetupStep.SERVICE)
-                service.expand(current == SetupStep.SERVICE, current == SetupStep.SERVICE)
             if (!returning && !restoring) scroll.scrollTo(0, 0)
             step = current
-            expanded = false
         }
         progress.text = when {
             configured -> "필수 설정 완료"
@@ -242,19 +297,32 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
             SetupStep.READY -> show("음성 입력 해보기",
                 "아래 칸을 누른 뒤 ‘녹음’을 누르세요. 말한 뒤 ‘완료’를 누르면 여기에 글자가 나타납니다.\n${prefs.provider.name} · API 키 저장됨")
         }
-        val header = if (ready && !practice) View.GONE else View.VISIBLE
-        progress.visibility = header
-        title.visibility = header
-        detail.visibility = header
-        test.visibility = if (configured && practice) View.VISIBLE else View.GONE
-        returnButton.visibility = if (configured || expanded) View.VISIBLE else View.GONE
-        refreshReturnButton()
-        toggle.visibility = if (configured) View.GONE else View.VISIBLE
-        toggle.text = if (expanded) "전체 설정 접기" else "전체 설정 보기"
-        for (item in sections) {
-            item.visibility = if (configured || expanded || (item == service && current == SetupStep.SERVICE))
-                View.VISIBLE else View.GONE
+        if (ready) {
+            menuFromGuide = false
+            if (page == GUIDE && !practice) page = MENU
         }
+        val inGuide = page == GUIDE
+        val currentSection = sections.getOrNull(page)
+        val onMenu = page == MENU
+        activity.showTitle(currentSection?.name ?: "Givoice 설정", page >= 0 || (onMenu && menuFromGuide))
+        if (onMenu) {
+            display(true, previous)
+            return
+        }
+        for (v in listOf(progress, title, detail, action, test, allSettings)) {
+            v.visibility = when {
+                !inGuide -> View.GONE
+                v == action && action.text.isEmpty() -> View.GONE
+                v == test && (!configured || !practice) -> View.GONE
+                else -> View.VISIBLE
+            }
+        }
+        sections.forEach { section ->
+            val show = section == currentSection || (inGuide && section == service && current == SetupStep.SERVICE)
+            section.body.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        refreshReturnButton()
+        display(false, previous)
     }
 
     private fun refreshReturnButton() {
