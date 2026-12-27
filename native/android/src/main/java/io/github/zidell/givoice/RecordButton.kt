@@ -29,7 +29,20 @@ internal class RecordButton(context: Context) : Button(context) {
         setAutoSizeTextTypeUniformWithConfiguration(12, 18, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
     }
 
+    fun style(running: Boolean, retry: Boolean = false, busy: Boolean = false) {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 26 * dp
+            setColor(when {
+                running -> Color.rgb(180, 38, 59)
+                retry -> Color.rgb(151, 73, 12)
+                busy -> Color.rgb(66, 78, 96)
+                else -> Color.rgb(15, 112, 101)
+            })
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (begin == null) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 down = if (begin?.invoke() == true) event.eventTime else null
@@ -62,7 +75,7 @@ internal class RecordButton(context: Context) : Button(context) {
         val now = SystemClock.elapsedRealtime()
         if (started == 0L) {
             started = now
-            setPadding(inset + (32 * dp).toInt(), 0, inset, 0)
+            setPadding(inset + (38 * dp).toInt(), 0, inset, 0)
         }
         val seconds = (now - started) / 1000
         if (seconds != displayedSeconds) {
@@ -97,7 +110,7 @@ internal class RecordButton(context: Context) : Button(context) {
         }
         if (started == 0L) return
         bars.forEachIndexed { i, value ->
-            val x = inset + 5 * i * dp
+            val x = inset + (7 + 5 * i) * dp
             val h = (1.5f + 13 * value) * dp
             canvas.drawRoundRect(x, height / 2f - h, x + 3 * dp, height / 2f + h, dp, dp, paint)
         }

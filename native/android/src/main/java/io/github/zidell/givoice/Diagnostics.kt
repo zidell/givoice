@@ -18,12 +18,17 @@ internal enum class Event(val description: String) {
     MIC_DENIED("마이크 권한 없음"), NO_KEY("키 미설정"), START("녹음 시작"), STOP("녹음 종료"),
     TIME_LIMIT("최대 녹음 시간 도달"),
     SCREEN_OFF("화면 꺼짐으로 취소"),
+    DELETE_SELECTION("선택 영역 삭제 요청"), DELETE_TEXT("커서 앞 문자 삭제 요청"),
+    DELETE_KEY("백스페이스 키 요청"), DELETE_DISCONNECTED("삭제 시 입력 연결 없음"),
     CANCEL("진행 중 작업 취소"), AUDIO_ERROR("녹음 처리 실패"), QUIET("말소리 없음"),
     REQUEST("인식 요청"), AUTH("인증 또는 권한 오류"), LIMIT("사용 한도 초과"),
     SERVER("서비스 서버 오류"), NETWORK("통신 오류"), FAILED("인식 실패"),
     EMPTY("인식 결과 없음"), INPUT("입력 요청 수락"), INPUT_FAILED("입력 요청 실패"),
     SEND("표준 전송 요청 수락"), SEND_FAILED("전송 요청 거절"), HOLD("전송 보류"),
     BUTTON("전송 버튼 요청 수락"), ENTER("엔터 키 요청"),
+    EDITOR_ACTION("앱 기본 입력 동작 요청"), ENTER_BUSY("처리 중 엔터 보류"),
+    ENTER_MISSING("엔터 시 입력 연결 없음"), PICKER("키보드 선택창 표시 요청"),
+    RETURN_FAILED("복귀 요청 거절"), RETURN_EXPIRED("복귀 후 입력칸 연결 지연"),
     SWITCH("일반 키보드 전환 요청"), RETURN("마이크 복귀 요청"),
     FOCUS("입력칸 확인"), LOST("입력칸 확인 실패"),
     CRASH("앱 비정상 종료"), NATIVE("네이티브 비정상 종료"),
@@ -31,6 +36,16 @@ internal enum class Event(val description: String) {
 }
 
 internal data class Entry(val time: Long, val event: Event)
+
+// Check before queuing disk work, including during held-key repeats.
+internal class EventThrottle {
+    private val nextAllowed = java.util.EnumMap<Event, Long>(Event::class.java)
+    fun accept(event: Event, now: Long): Boolean {
+        if (now < (nextAllowed[event] ?: 0L)) return false
+        nextAllowed[event] = now + 5 * 60_000L
+        return true
+    }
+}
 
 internal object Diagnostics {
     const val DAY = 86_400_000L

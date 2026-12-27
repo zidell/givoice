@@ -22,6 +22,9 @@ class Preferences(context: Context) {
         private const val LIMIT_KEY = "recording_time_limit_minutes"
     }
     val data = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    var returnOnLeft: Boolean
+        get() = data.getBoolean("return_on_left", false)
+        set(value) { data.edit().putBoolean("return_on_left", value).apply() }
     var recordingMinutes: Int
         get() = data.getInt(LIMIT_KEY, 30).takeIf { it in recordingLimits } ?: 30
         set(value) {
@@ -277,6 +280,32 @@ class SettingsActivity : Activity() {
             guide.sound.describe("최대 ${prefs.recordingMinutes}분  ·  자동 엔터 $state  ·  효과음 $level%")
         }
         soundSummary()
+        label("버튼 배치", 18f)
+        label("버튼을 원하는 자리로 끌거나 두 자리를 차례로 누르세요. 가운데 녹음 버튼은 고정됩니다.")
+        label("기본 상태")
+        val idleBar = BarEditor(column, prefs, BarMode.IDLE)
+        label("녹음 중")
+        val recordingBar = BarEditor(column, prefs, BarMode.RECORDING)
+        button("두 줄 모두 기본 배치로 복원") {
+            idleBar.reset()
+            recordingBar.reset()
+        }
+        label("일반 키보드의 복귀 마이크 위치", 18f)
+        column.addView(RadioGroup(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            listOf("왼쪽 위", "오른쪽 위").forEachIndexed { index, title ->
+                val left = index == 0
+                addView(RadioButton(context).apply {
+                    id = android.view.View.generateViewId()
+                    text = title
+                    isChecked = prefs.returnOnLeft == left
+                    setOnClickListener {
+                        prefs.returnOnLeft = left
+                        ReturnService.refreshPosition()
+                    }
+                }, RadioGroup.LayoutParams(0, dp(48), 1f))
+            }
+        })
         label("최대 녹음 시간")
         column.addView(Spinner(this).apply {
             contentDescription = "최대 녹음 시간"

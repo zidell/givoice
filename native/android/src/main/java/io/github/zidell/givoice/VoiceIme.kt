@@ -19,7 +19,6 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.Toast
 import java.util.concurrent.Future
 
@@ -38,6 +37,11 @@ internal fun password(type: Int): Boolean {
         else -> false
     }
 }
+
+internal fun usesEditorAction(type: Int, options: Int): Boolean =
+    type and InputType.TYPE_MASK_CLASS != InputType.TYPE_NULL &&
+        options and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 &&
+        (options and EditorInfo.IME_MASK_ACTION) in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS
 
 class VoiceIme : InputMethodService() {
     private val main = Handler(Looper.getMainLooper())
@@ -67,9 +71,12 @@ class VoiceIme : InputMethodService() {
     }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
     private lateinit var mic: RecordButton
+    private lateinit var bar: VoiceBar
+    private lateinit var controls: Map<BarKey, Button>
     private lateinit var cancel: Button
     private lateinit var enter: Button
     private lateinit var backspace: BackspaceButton
+    private val keyLog = EventThrottle()
     private var recorder: AudioCapture? = null
     private var busy = false
     private var offline = false
@@ -106,9 +113,7 @@ class VoiceIme : InputMethodService() {
     override fun onCreateInputView(): View {
         val gap = (6 * resources.displayMetrics.density).toInt()
         val vertical = (12 * resources.displayMetrics.density).toInt()
-        val bar = LinearLayout(this).apply {
-            setBackgroundColor(Color.rgb(26, 32, 43))
-            setPadding(gap, vertical, gap, vertical)
+        bar = VoiceBar(this).apply {
             setOnApplyWindowInsetsListener { view, insets ->
                 val nav = (view.rootWindowInsets ?: insets)
                     .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
@@ -116,10 +121,8 @@ class VoiceIme : InputMethodService() {
                 insets
             }
         }
-        fun key(title: String, description: String, weight: Float = 1f, control: Button = Button(this), action: () -> Unit): Button {
-            val button = control.apply {
-                text = title
-                contentDescription = description
+        fun key(control: Button = Button(this), action: () -> Unit): Button =
+            control.apply {
                 textSize = 18f
                 setTextColor(Color.WHITE)
                 setPadding(0, 0, 0, 0)
@@ -129,16 +132,12 @@ class VoiceIme : InputMethodService() {
                     action()
                 }
             }
-            val params = LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), weight)
-            if (button is RecordButton) params.setMargins(gap, 0, gap, 0)
-            bar.addView(button, params)
-            return button
-        }
-        key("⌨", "일반 키보드") { switchKeyboard() }.setOnLongClickListener {
+        val keyboard = key { switchKeyboard() }.apply { showKey(BarKey.KEYBOARD) }
+        keyboard.setOnLongClickListener {
             imm.showInputMethodPicker()
             true
         }
-        cancel = key("⚙", "설정") {
+        cancel = key {
             if (recorder != null || busy || pending != null) {
                 abort()
             } else {
@@ -147,9 +146,9 @@ class VoiceIme : InputMethodService() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             }
         }
-        mic = RecordButton(this)
+        mic = bar.mic
         mic.isSoundEffectsEnabled = false
-        key("녹음", "녹음", 3f, mic) {
+        key(mic) {
             cancelReturn()
             val retry = pending
             when {
@@ -161,19 +160,43 @@ class VoiceIme : InputMethodService() {
         }
         mic.begin = { mic.performClick(); recorder != null }
         mic.cancelRecording = ::abort
-        backspace = BackspaceButton(this)
-        key("⌫", "지우기", control = backspace) {
-            val input = currentInputConnection ?: return@key
-            if (input.getSelectedText(0).isNullOrEmpty()) input.deleteSurroundingTextInCodePoints(1, 0)
-            else input.commitText("", 1)
+        backspace = BackspaceButton(this).apply { showKey(BarKey.DELETE) }
+        key(backspace) {
+            logKey(deleteOne())
         }
-        enter = key("", "입력") {
+        enter = key {
             if (recorder != null) {
                 finishRecording(continuous = true)
-            } else if (!busy) pressEnter(automatic = false)
+            } else if (busy) {
+                logKey(Event.ENTER_BUSY)
+                message("처리 중이라 엔터를 보내지 않았습니다")
+            } else pressEnter(automatic = false)
         }
+        controls = mapOf(BarKey.KEYBOARD to keyboard, BarKey.DELETE to backspace,
+            BarKey.SETTINGS to cancel, BarKey.ENTER to enter, BarKey.CANCEL to cancel, BarKey.SEND to enter)
         render()
         return bar
+    }
+
+    private fun logKey(event: Event) {
+        if (keyLog.accept(event, android.os.SystemClock.elapsedRealtime())) Diagnostics.record(this, event)
+    }
+
+    private fun deleteOne(): Event {
+        val input = currentInputConnection ?: return Event.DELETE_DISCONNECTED
+        if (!input.getSelectedText(0).isNullOrEmpty()) {
+            input.commitText("", 1)
+            return Event.DELETE_SELECTION
+        }
+        // Terminals can keep the visible line outside the IME's editable buffer.
+        val before = input.getTextBeforeCursor(2, 0)
+        if (before.isNullOrEmpty()) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            return Event.DELETE_KEY
+        }
+        val units = Character.charCount(Character.codePointBefore(before, before.length))
+        input.deleteSurroundingText(units, 0)
+        return Event.DELETE_TEXT
     }
 
     private fun supportsSend(): Boolean =
@@ -191,6 +214,12 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun pressEnter(automatic: Boolean) {
+        val info = currentInputEditorInfo
+        if (info == null || currentInputConnection == null) {
+            logKey(Event.ENTER_MISSING)
+            message("입력칸을 다시 선택하세요")
+            return
+        }
         val chat = if (!automatic && prefs.data.getBoolean("auto_send", false)) chatPackage() else null
         if (chat != null) {
             val result = runCatching {
@@ -209,8 +238,10 @@ class VoiceIme : InputMethodService() {
                 if (!accepted)
                     message("전송 요청 실패 · 앱의 전송 버튼을 사용하세요")
             }
-            automatic || !sendDefaultEditorAction(true) -> {
-                Diagnostics.record(this, Event.ENTER)
+            !automatic && usesEditorAction(info.inputType, info.imeOptions) && sendDefaultEditorAction(true) ->
+                logKey(Event.EDITOR_ACTION)
+            else -> {
+                if (automatic) Diagnostics.record(this, Event.ENTER) else logKey(Event.ENTER)
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
             }
         }
@@ -227,18 +258,11 @@ class VoiceIme : InputMethodService() {
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
-        enter.text = ""
+        val mode = if (running) BarMode.RECORDING else BarMode.IDLE
+        bar.arrange(mode.read(prefs), controls)
         val send = supportsSend()
-        enter.setBackgroundResource(when {
-            running || send -> R.drawable.send_key
-            else -> R.drawable.enter_key
-        })
-        enter.textSize = 14f
-        enter.contentDescription = when {
-            running -> "전송하고 녹음 계속"
-            send -> "전송"
-            else -> "엔터"
-        }
+        enter.showKey(if (running || send) BarKey.SEND else BarKey.ENTER)
+        if (send && !running) enter.contentDescription = "전송"
         if (!running) mic.reset()
         mic.text = when {
             password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
@@ -248,18 +272,9 @@ class VoiceIme : InputMethodService() {
             else -> "●  녹음"
         }
         mic.contentDescription = if (running) "녹음 완료" else mic.text
-        mic.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 22f * resources.displayMetrics.density
-            setColor(when {
-                running -> Color.rgb(180, 38, 59)
-                pending != null -> Color.rgb(151, 73, 12)
-                busy -> Color.rgb(66, 78, 96)
-                else -> Color.rgb(15, 112, 101)
-            })
-        }
+        mic.style(running, pending != null, busy)
         val cancelling = running || busy || pending != null
-        cancel.text = if (cancelling) "" else "⚙"
-        cancel.setBackgroundResource(if (cancelling) R.drawable.cancel_key else 0)
+        cancel.showKey(if (cancelling) BarKey.CANCEL else BarKey.SETTINGS)
         cancel.contentDescription = when {
             running -> "녹음 취소"
             busy -> "전송 취소"
@@ -318,6 +333,7 @@ class VoiceIme : InputMethodService() {
         val previous = prefs.data.getString("keyboard", null)
         val target = choices.firstOrNull { it.id == previous } ?: choices.firstOrNull()
         if (target == null) {
+            logKey(Event.PICKER)
             imm.showInputMethodPicker()
             return
         }

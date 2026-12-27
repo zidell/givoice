@@ -47,7 +47,8 @@ internal object Support {
         form.addView(buttons)
         val preview = note("기록 불러오는 중…")
         var report: String? = null
-        fun body() = "문제 유형  ${category.selectedItem}\n발생 상황  \n" +
+        fun body() = "문제 유형  ${category.selectedItem}\n" +
+            "앱 이름과 화면 (선택)  \n누른 버튼이나 동작  \n기대한 결과와 실제 결과  \n" +
             if (include.isChecked) "\n${report.orEmpty()}" else ""
         fun refresh() {
             preview.visibility = if (include.isChecked) android.view.View.VISIBLE else android.view.View.GONE

@@ -6,6 +6,15 @@ import org.junit.Test
 import java.io.IOException
 
 class DiagnosticsTest {
+    @Test fun limitsRepeatedDeletionEventsBeforeWriting() {
+        val throttle = EventThrottle()
+        assertTrue(throttle.accept(Event.DELETE_KEY, 0))
+        repeat(100) { assertFalse(throttle.accept(Event.DELETE_KEY, it * 75L)) }
+        assertTrue(throttle.accept(Event.DELETE_TEXT, 10000))
+        assertFalse(throttle.accept(Event.DELETE_KEY, 299999))
+        assertTrue(throttle.accept(Event.DELETE_KEY, 300000))
+    }
+
     @Test fun rejectsExpiredFutureAndUnrecognizedValues() {
         val now = Diagnostics.DAY + 100
         val raw = "99 START\n100 START\n101 STOP\n102 unrelated\n103 START extra\n${now + 1} FAILED"

@@ -22,6 +22,7 @@ class ReturnService : AccessibilityService() {
         private var active = WeakReference<ReturnService>(null)
         private val listeners = java.util.WeakHashMap<() -> Unit, Unit>()
         fun connected() = active.get() != null
+        fun refreshPosition() = active.get()?.scheduleRefresh()
         fun observe(listener: () -> Unit) { listeners[listener] = Unit }
         fun removeObserver(listener: () -> Unit) { listeners.remove(listener) }
         fun activeRoot() = active.get()?.rootInActiveWindow
@@ -40,6 +41,7 @@ class ReturnService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { Preferences(this) }
     private val wm by lazy { requireNotNull(getSystemService(WindowManager::class.java)) }
     private var target: String? = null
     private var seenKeyboard = false
@@ -93,7 +95,10 @@ class ReturnService : AccessibilityService() {
     }
 
     private var tappedField: Node? = null
-    private val expire = Runnable { tappedField = null }
+    private val expire = Runnable {
+        if (tappedField != null) Diagnostics.record(this, Event.RETURN_EXPIRED)
+        tappedField = null
+    }
 
     private fun consume(pkg: String): Node? {
         val field = tappedField
@@ -133,11 +138,14 @@ class ReturnService : AccessibilityService() {
             handler.postDelayed(expire, 1500)
         }
         if (!softKeyboardController.switchToInputMethod(voiceId)) {
+            Diagnostics.record(this, Event.RETURN_FAILED)
             clear()
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showInputMethodPicker()
         }
     }
 
+    // The preference names physical screen edges regardless of text direction.
+    @android.annotation.SuppressLint("RtlHardcoded")
     private fun show(top: Int) {
         val size = (52 * resources.displayMetrics.density).toInt()
         // Inset the artwork to 46dp without shrinking the 52dp touch target.
@@ -148,7 +156,7 @@ class ReturnService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             alpha = 0.5f
-            gravity = Gravity.TOP or Gravity.END
+            gravity = Gravity.TOP or (if (prefs.returnOnLeft) Gravity.LEFT else Gravity.RIGHT)
             x = gap
             y = (top - size - gap - wm.currentWindowMetrics.windowInsets
                 .getInsets(android.view.WindowInsets.Type.statusBars()).top).coerceAtLeast(0)
@@ -171,7 +179,7 @@ class ReturnService : AccessibilityService() {
                 setOnLongClickListener { clear(); dismissed = true; true }
                 wm.addView(this, layout)
             }
-        } else if ((existing.layoutParams as WindowManager.LayoutParams).y != layout.y) {
+        } else if ((existing.layoutParams as WindowManager.LayoutParams).let { it.y != layout.y || it.gravity != layout.gravity }) {
             wm.updateViewLayout(existing, layout)
         }
     }

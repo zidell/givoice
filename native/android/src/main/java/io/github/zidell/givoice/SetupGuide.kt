@@ -293,9 +293,9 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
             SetupStep.SELECT -> if (returning) show("일반 키보드 사용 중",
                 "음성 입력을 다시 쓰려면 목록에서 Givoice를 선택하세요.", "Givoice로 돌아가기")
             else show("기본 키보드 선택",
-                "목록에서 Givoice를 누르세요. 일반 키보드가 필요할 때는 녹음 바 왼쪽의 ⌨ 버튼을 누르면 됩니다.", "Givoice 선택하기")
+                "목록에서 Givoice를 누르세요. 일반 키보드가 필요할 때는 녹음 전에 ⌨ 버튼을 누르세요.", "Givoice 선택하기")
             SetupStep.READY -> show("음성 입력 해보기",
-                "아래 칸을 누른 뒤 ‘녹음’을 누르세요. 말한 뒤 ‘완료’를 누르면 여기에 글자가 나타납니다.\n${prefs.provider.name} · API 키 저장됨")
+                "아래 칸을 누른 뒤 ‘녹음’을 누르세요. 말한 뒤 빨간 버튼을 다시 누르면 여기에 글자가 나타납니다.\n${prefs.provider.name} · API 키 저장됨")
         }
         if (ready) {
             menuFromGuide = false

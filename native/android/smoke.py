@@ -100,19 +100,19 @@ def field_value(name):
 
 tap_field("Send")
 shell("input", "text", "hello")
-tap(990, 2100)
+tap(845, 2100)
 wait_for(lambda: field_value("Sent 1") in ("", "Send"), "Manual send failed")
 tap_field("Other")
 shell("input", "text", "12345678901234567890")
-tap(845, 2100)
+tap(230, 2100)
 if field_value("Other") != "1234567890123456789":
     raise RuntimeError("A tap must delete exactly one character")
-shell("input", "swipe", "845", "2100", "845", "2100", "950")
+shell("input", "swipe", "230", "2100", "230", "2100", "950")
 time.sleep(0.3)
 remaining = field_value("Other")
 if not 1 <= len(remaining) < 18 or remaining != field_value("Other"):
     raise RuntimeError("Backspace did not repeat and stop on release")
-shell("input", "swipe", "845", "2100", "540", "2100", "500")
+shell("input", "swipe", "230", "2100", "540", "2100", "500")
 if field_value("Other") != remaining[:-1]:
     raise RuntimeError("Dragging outside backspace must stop repeats")
 print("PASS: manual send, backspace tap, hold, release and drag-out")
@@ -190,7 +190,7 @@ tap_field("Send")
 time.sleep(1)
 tap(535, 2135)
 time.sleep(1)
-tap(995, 2135)
+tap(845, 2135)
 time.sleep(1.5)
 tap(535, 2135)
 time.sleep(1)
@@ -221,7 +221,7 @@ for ambiguous in ((False, True) if auto_send else ()):
     tap_field("Chat")
     window("INPUT_METHOD")
     shell("input", "text", "hello")
-    tap(990, 2100)
+    tap(845, 2100)
     time.sleep(0.5)
     if ambiguous:
         if field_value("Chat") != "hello":
@@ -246,7 +246,7 @@ if auto_send:
     window("INPUT_METHOD")
     tap(535, 2135)
     time.sleep(1)
-    tap(995, 2135)
+    tap(845, 2135)
     time.sleep(1.5)
     tap(535, 2135)
     time.sleep(1)
@@ -262,7 +262,7 @@ for keep_recording in (False, True):
     wait_for(recording, "The microphone never started")
     if keep_recording:
         time.sleep(0.6)
-        tap(995, 2135)
+        tap(845, 2135)
         time.sleep(1)
         wait_for(recording, "The next recording never started")
     shell("input", "keyevent", "KEYCODE_SLEEP")
@@ -281,7 +281,7 @@ shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
 tap_field("Message")
 wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), "Keyboard hidden after wake")
 window("INPUT_METHOD")
-tap(230, 2135)
+tap(995, 2135)
 wait_for(lambda: any("mCurrentFocus=" in line and "givoice.SettingsActivity" in line
                      for line in shell("dumpsys", "window").splitlines()),
          "The gear should open settings")

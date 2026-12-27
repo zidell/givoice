@@ -1,6 +1,7 @@
 package io.github.zidell.givoice
 
 import android.text.InputType.*
+import android.view.inputmethod.EditorInfo.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -11,6 +12,28 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun rawAndUnspecifiedEditorsUseEnterInsteadOfAnUnspecifiedAction() {
+        assertFalse(usesEditorAction(TYPE_NULL, IME_FLAG_NO_FULLSCREEN))
+        assertFalse(usesEditorAction(TYPE_NULL, IME_ACTION_DONE))
+        assertFalse(usesEditorAction(TYPE_CLASS_TEXT, IME_ACTION_UNSPECIFIED))
+        assertFalse(usesEditorAction(TYPE_CLASS_TEXT, IME_ACTION_NONE))
+        assertFalse(usesEditorAction(TYPE_CLASS_TEXT, IME_ACTION_NEXT or IME_FLAG_NO_ENTER_ACTION))
+        assertTrue(usesEditorAction(TYPE_CLASS_TEXT, IME_ACTION_SEARCH))
+        assertTrue(usesEditorAction(TYPE_CLASS_TEXT, IME_ACTION_NEXT))
+    }
+
+    @Test fun toolbarPreservesOnlyValidOrdersForEachMode() {
+        val idle = BarMode.IDLE
+        val recording = BarMode.RECORDING
+        assertEquals(listOf(BarKey.KEYBOARD, BarKey.DELETE, BarKey.ENTER, BarKey.SETTINGS), idle.decode(null))
+        assertEquals(listOf(BarKey.EMPTY, BarKey.CANCEL, BarKey.SEND, BarKey.EMPTY), recording.decode(null))
+        assertEquals(idle.defaults.reversed(), idle.decode("SETTINGS,ENTER,DELETE,KEYBOARD"))
+        assertEquals(BarKey.SEND, recording.decode("SEND,EMPTY,EMPTY,CANCEL").first())
+        assertEquals(idle.defaults, idle.decode("KEYBOARD,DELETE,DELETE,UNKNOWN"))
+        assertEquals(recording.defaults, recording.decode("SEND,CANCEL,KEYBOARD,EMPTY"))
+        assertEquals(recording.defaults, recording.decode("EMPTY,CANCEL,SEND"))
+    }
+
     @Test fun setupSkipsCompletedStepsAndHandlesRevocation() {
         assertEquals(SetupStep.SERVICE, SetupStep.next(false, false, false, false))
         assertEquals(SetupStep.MICROPHONE, SetupStep.next(false, false, true, false))
