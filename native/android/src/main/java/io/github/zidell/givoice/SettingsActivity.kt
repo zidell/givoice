@@ -247,10 +247,14 @@ class SettingsActivity : Activity() {
         saveService.gravity = android.view.Gravity.CENTER
         catalog.onStateChange = {
             val stored = prefs.provider
-            val active = if (prefs.data.contains(stored.name)) "${stored.name} · ${prefs.model(stored).id} · 키 저장됨" else "API 키 필요"
             val pending = catalog.changed
-            guide.service.describe(if (pending) "저장 전 변경 있음  ·  $active" else active,
-                if (pending) amber else muted)
+            val hasSavedKey = prefs.data.contains(stored.name)
+            val active = if (hasSavedKey) "${stored.name} · ${prefs.model(stored).id}" else "API 키 필요"
+            when {
+                pending -> guide.service.describe("저장 전 변경 있음  ·  $active", amber)
+                hasSavedKey -> guide.service.describe("✓ 키 저장됨  ·  $active", teal)
+                else -> guide.service.describe(active, amber)
+            }
             saveService.saveState(pending && catalog.hasKey, "서비스 설정 저장",
                 if (!catalog.hasKey) "API 키를 입력하세요" else "✓ 서비스 설정 저장됨")
         }
