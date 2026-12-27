@@ -1,13 +1,13 @@
 package io.github.zidell.givoice
 
 internal enum class SetupStep {
-    MICROPHONE, ENABLE, SERVICE, SELECT, READY;
+    SERVICE, MICROPHONE, ENABLE, SELECT, READY;
 
     companion object {
         fun next(microphone: Boolean, enabled: Boolean, keySaved: Boolean, selected: Boolean) = when {
+            !keySaved -> SERVICE
             !microphone -> MICROPHONE
             !enabled -> ENABLE
-            !keySaved -> SERVICE
             !selected -> SELECT
             else -> READY
         }

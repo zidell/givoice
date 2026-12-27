@@ -11,7 +11,7 @@ import android.widget.*
 internal class ModelPicker(
     private val activity: Activity,
     private val prefs: Preferences,
-    private val providers: Spinner,
+    initial: Provider,
     private val secret: EditText,
     column: LinearLayout,
     private val saved: () -> Unit
@@ -27,7 +27,8 @@ internal class ModelPicker(
     private val main = Handler(Looper.getMainLooper())
     private val drafts = mutableMapOf<Provider, String>()
     private var revision = 0
-    private var provider = prefs.provider
+    var provider = initial
+        private set
     private var placeholder = false
     private val selected get() = models.selectedItem as? String
     private val delayed = Runnable { refresh() }
@@ -45,15 +46,6 @@ internal class ModelPicker(
             clean.visibility = if (provider == Provider.ElevenLabs &&
                 ModelChoice(selected.orEmpty()).supportsNoVerbatim) View.VISIBLE else View.GONE
         }
-        providers.onItemSelectedListener = listener { index ->
-            val next = Provider.entries[index]
-            if (provider != next) {
-                choice()?.let { drafts[provider] = it }
-                provider = next
-                secret.text.clear()
-                showStored()
-            }
-        }
         secret.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -65,6 +57,15 @@ internal class ModelPicker(
                 main.postDelayed(delayed, 700)
             }
         })
+        showStored()
+    }
+
+    fun select(next: Provider) {
+        if (provider == next) return
+        choice()?.let { drafts[provider] = it }
+        provider = next
+        secret.text.clear()
+        secret.error = null
         showStored()
     }
 

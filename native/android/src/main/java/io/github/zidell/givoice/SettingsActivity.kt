@@ -93,6 +93,11 @@ class SettingsActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("draft_provider", catalog.provider.name)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -136,26 +141,57 @@ class SettingsActivity : Activity() {
         label("Givoice", 30f)
         guide = SetupGuide(this, prefs, scroll, column)
         column = guide.service
-        label("음성 인식 서비스", 20f)
-        label("녹음한 음성은 선택한 서비스로 전송됩니다. 서비스에 따라 요금이 발생할 수 있습니다.")
-        val providers = Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item,
-                Provider.entries.map { it.name })
-            setSelection(prefs.provider.ordinal)
+        column.addView(guide.serviceHeading)
+        label("선택한 서비스에 음성을 보냅니다. 요금이 발생할 수 있어요.")
+        val initial = savedInstanceState?.getString("draft_provider")?.let { Provider.valueOf(it) } ?: prefs.provider
+        val providers = RadioGroup(this)
+        for (provider in Provider.entries) {
+            providers.addView(RadioButton(this).apply {
+                id = android.view.View.generateViewId()
+                text = if (provider == Provider.Groq) "Groq  ·  추천  ·  무료 플랜 (사용량 제한)" else provider.name
+                minHeight = dp(48)
+                tag = provider
+                isChecked = provider == initial
+            }, RadioGroup.LayoutParams(RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT))
         }
         column.addView(providers)
-        button("선택한 서비스에서 API 키 발급하기 ↗") {
-            guide.issueKey(Provider.entries[providers.selectedItemPosition])
+        val instructions = TextView(this).apply {
+            textSize = 15f
+            setLineSpacing(dp(3).toFloat(), 1f)
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        column.addView(instructions)
+        val issue = Button(this).apply {
+            isAllCaps = false
+            setTextColor(accent)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(225, 242, 238))
+        }
+        column.addView(issue)
         val secret = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         column.addView(secret)
-        catalog = ModelPicker(this, prefs, providers, secret, column) { guide.saved(secret) }
-        button("모델 새로고침") { catalog.refresh() }
+        catalog = ModelPicker(this, prefs, initial, secret, column) { guide.saved(secret) }
+        fun showProvider(provider: Provider) {
+            instructions.text = if (provider == Provider.Groq)
+                "1. 아래 버튼으로 Groq에 가입하거나 로그인하세요.\n" +
+                "2. 프로젝트를 묻는다면 기본 프로젝트를 선택하세요.\n" +
+                "3. ‘Create API Key’를 누르고 이름에 Givoice를 적어 키를 만드세요.\n" +
+                "4. gsk_로 시작하는 키 전체를 복사한 뒤 이 앱에 붙여 넣고 저장하세요."
+            else "아래 버튼으로 ${provider.name}에 로그인해 API 키를 만드세요. 키 전체를 복사한 뒤 이 앱에 붙여 넣고 저장하세요."
+            issue.text = getString(R.string.issue_key, provider.name)
+            issue.setOnClickListener { guide.issueKey(provider) }
+        }
+        showProvider(initial)
+        providers.setOnCheckedChangeListener { group, id ->
+            val provider = group.findViewById<RadioButton>(id).tag as Provider
+            catalog.select(provider)
+            showProvider(provider)
+        }
         button("서비스 · 모델 · 키 저장") { catalog.save() }
+        button("모델 새로고침") { catalog.refresh() }
         column = guide.options
         label("음성 입력", 22f)
         val volume = TextView(this)

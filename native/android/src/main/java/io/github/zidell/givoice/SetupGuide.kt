@@ -63,6 +63,13 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         }
     }
     val service = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    val serviceHeading = TextView(activity).apply {
+        text = "음성 인식 서비스"
+        textSize = 20f
+        setTextColor(accent)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, gap, 0, gap / 2)
+    }
     val options = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val toggle = Button(activity).apply {
         setTextColor(accent)
@@ -176,11 +183,11 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
             SetupStep.MICROPHONE -> if (blocked()) show("마이크 권한 다시 켜기",
                 "앱 정보에서 ‘권한’ → ‘마이크’ → ‘앱 사용 중에만 허용’을 선택하고 돌아오세요.", "앱 정보 열기")
             else show("마이크 사용 허용",
-                "녹음 버튼을 누를 때만 마이크를 사용합니다. 다음 화면에서 ‘앱 사용 중에만 허용’을 선택하세요.\n\n음성 인식에는 서비스 API 키가 필요합니다. 3단계에서 발급 방법을 안내합니다.", "마이크 허용하기")
+                "녹음 버튼을 누를 때만 마이크를 사용합니다. 다음 화면에서 ‘앱 사용 중에만 허용’을 선택하세요.", "마이크 허용하기")
             SetupStep.ENABLE -> show("키보드 목록에 추가",
                 "기존 키보드는 켜 두고 Givoice 스위치를 켜세요. 키보드가 입력 내용을 볼 수 있다는 안내를 읽고 동의하면 확인을 누르세요. 추가 안내가 뜨면 확인한 뒤 뒤로 가기로 돌아오세요.", "키보드 목록 열기")
-            SetupStep.SERVICE -> show("서비스 연결",
-                "API 키는 음성 인식 서비스의 개인 인증 코드입니다. 아래에서 서비스 하나를 고르고 발급 페이지에 로그인하세요. 새 키를 만들어 복사한 뒤 여기로 돌아와 붙여 넣고 저장하세요. 모델은 기본값으로 시작해도 됩니다.")
+            SetupStep.SERVICE -> show("어떤 음성 인식 서비스를 쓸까요?",
+                "API 키는 서비스의 개인 인증 코드예요. 이미 키가 있다면 서비스를 고르고 바로 붙여 넣으세요.")
             SetupStep.SELECT -> if (returning) show("일반 키보드 사용 중",
                 "음성 입력을 다시 쓰려면 목록에서 Givoice를 선택하세요.", "Givoice로 돌아가기")
             else show("기본 키보드 선택",
@@ -195,6 +202,7 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         toggle.visibility = if (configured) View.GONE else View.VISIBLE
         toggle.text = if (expanded) "전체 설정 접기" else "전체 설정 보기"
         service.visibility = if (configured || expanded || current == SetupStep.SERVICE) View.VISIBLE else View.GONE
+        serviceHeading.visibility = if (current == SetupStep.SERVICE) View.GONE else View.VISIBLE
         options.visibility = if (configured || expanded) View.VISIBLE else View.GONE
     }
 
