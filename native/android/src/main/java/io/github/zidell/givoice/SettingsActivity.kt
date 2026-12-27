@@ -67,9 +67,6 @@ class SettingsActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val accent = android.graphics.Color.rgb(15, 112, 101)
-        window.insetsController?.setSystemBarsAppearance(
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 40, 40, 40)
@@ -80,6 +77,9 @@ class SettingsActivity : Activity() {
             }
         }
         setContentView(ScrollView(this).apply { addView(column) })
+        window.insetsController?.setSystemBarsAppearance(
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
         fun label(title: String, size: Float = 15f) = column.addView(TextView(this).apply {
             text = title
             textSize = size
