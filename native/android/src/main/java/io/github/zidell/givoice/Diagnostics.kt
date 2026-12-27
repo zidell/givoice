@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 // Only these codes can reach disk. Never accept user strings, exception messages or editor data.
 internal enum class Event(val description: String) {
     MIC_DENIED("마이크 권한 없음"), NO_KEY("키 미설정"), START("녹음 시작"), STOP("녹음 종료"),
+    TIME_LIMIT("최대 녹음 시간 도달"),
+    SCREEN_OFF("화면 꺼짐으로 취소"),
     CANCEL("진행 중 작업 취소"), AUDIO_ERROR("녹음 처리 실패"), QUIET("말소리 없음"),
     REQUEST("인식 요청"), AUTH("인증 또는 권한 오류"), LIMIT("사용 한도 초과"),
     SERVER("서비스 서버 오류"), NETWORK("통신 오류"), FAILED("인식 실패"),

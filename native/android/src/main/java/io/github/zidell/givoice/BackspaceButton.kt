@@ -17,10 +17,7 @@ internal class BackspaceButton(context: Context) : Button(context) {
         isSoundEffectsEnabled = false
     }
 
-    override fun performClick(): Boolean {
-        lightTick()
-        return super.performClick()
-    }
+    override fun performClick(): Boolean = super.performClick()
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {

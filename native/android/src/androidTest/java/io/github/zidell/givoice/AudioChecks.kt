@@ -115,8 +115,10 @@ class AudioChecks : Instrumentation() {
         val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         fun exact(size: Int) = android.view.View.MeasureSpec.makeMeasureSpec(size, android.view.View.MeasureSpec.EXACTLY)
         val offsets = mutableListOf<Float>()
-        for (label in listOf("●  녹음", "■  완료", "■ 00:00")) {
-            if (label.endsWith("00")) button.sample(DoubleArray(5)) else button.text = label
+        for (label in listOf("●  녹음", "00:00")) {
+            val recording = label == "00:00"
+            if (recording) button.sample(DoubleArray(5)) else button.text = label
+            check(button.text.toString() == label)
             button.measure(exact(w), exact(h))
             button.layout(0, 0, w, h)
             button.draw(android.graphics.Canvas(bitmap))
@@ -132,9 +134,9 @@ class AudioChecks : Instrumentation() {
                     top[part] = minOf(top[part], y)
                     bottom[part] = maxOf(bottom[part], y)
                 }
-                if (!ink && bottom[0] >= 0) part = 1
+                if (!recording && !ink && bottom[0] >= 0) part = 1
             }
-            for (i in 0..1) {
+            for (i in 0..(if (recording) 0 else 1)) {
                 check(bottom[i] >= top[i])
                 offsets.add((top[i] + bottom[i] + 1 - h) / 2f)
             }

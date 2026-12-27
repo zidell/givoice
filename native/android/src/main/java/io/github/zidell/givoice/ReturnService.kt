@@ -167,7 +167,7 @@ class ReturnService : AccessibilityService() {
                 background = android.graphics.drawable.InsetDrawable(circle, inset)
                 contentDescription = "Givoice로 돌아가 녹음 시작"
                 setPadding(0, 0, 0, 0)
-                setOnClickListener { returnNow(tapped = true) }
+                setOnClickListener { lightTick(); returnNow(tapped = true) }
                 setOnLongClickListener { clear(); dismissed = true; true }
                 wm.addView(this, layout)
             }

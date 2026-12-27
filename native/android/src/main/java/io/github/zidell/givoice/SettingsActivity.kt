@@ -17,7 +17,17 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class Preferences(context: Context) {
+    companion object {
+        val recordingLimits = listOf(10, 20, 30, 60)
+        private const val LIMIT_KEY = "recording_time_limit_minutes"
+    }
     val data = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    var recordingMinutes: Int
+        get() = data.getInt(LIMIT_KEY, 30).takeIf { it in recordingLimits } ?: 30
+        set(value) {
+            require(value in recordingLimits)
+            data.edit().putInt(LIMIT_KEY, value).apply()
+        }
     val provider get() = Provider.valueOf(data.getString("provider", Provider.Groq.name)!!)
     internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty())
     private fun key(): SecretKey {
@@ -264,9 +274,25 @@ class SettingsActivity : Activity() {
         fun soundSummary() {
             val state = if (prefs.data.getBoolean("auto_send", false)) "켜짐" else "꺼짐"
             val level = prefs.data.getInt("cue_volume", RecordingCues.DEFAULT_VOLUME)
-            guide.sound.describe("자동 엔터 $state  ·  효과음 $level%")
+            guide.sound.describe("최대 ${prefs.recordingMinutes}분  ·  자동 엔터 $state  ·  효과음 $level%")
         }
         soundSummary()
+        label("최대 녹음 시간")
+        column.addView(Spinner(this).apply {
+            contentDescription = "최대 녹음 시간"
+            val limits = Preferences.recordingLimits
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, limits.map { "${it}분" })
+            setSelection(limits.indexOf(prefs.recordingMinutes))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
+                    if (limits[position] == prefs.recordingMinutes) return
+                    prefs.recordingMinutes = limits[position]
+                    soundSummary()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>) = Unit
+            }
+        }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        label("시간이 되면 녹음을 마치고 음성을 인식합니다.")
         val volume = TextView(this)
         column.addView(volume)
         column.addView(SeekBar(this).apply {

@@ -20,7 +20,8 @@ internal class RecordButton(context: Context) : Button(context) {
     private val bars = FloatArray(5)
     private var started = 0L
     private var displayedSeconds = -1L
-    private var timer = ""
+    var elapsedLabel = "00:00"
+        private set
     private val inset = (12 * dp).toInt()
 
     init {
@@ -52,6 +53,7 @@ internal class RecordButton(context: Context) : Button(context) {
         down = null
         started = 0L
         displayedSeconds = -1L
+        elapsedLabel = "00:00"
         bars.fill(0f)
         setPadding(inset, 0, inset, 0)
     }
@@ -65,9 +67,9 @@ internal class RecordButton(context: Context) : Button(context) {
         val seconds = (now - started) / 1000
         if (seconds != displayedSeconds) {
             displayedSeconds = seconds
-            timer = String.format(Locale.ROOT, "■ %02d:%02d", seconds / 60, seconds % 60)
+            elapsedLabel = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
         }
-        if (text != timer) text = timer
+        if (text != elapsedLabel) text = elapsedLabel
         for (i in bars.indices) bars[i] = levels[i].toFloat()
         invalidate()
     }
@@ -81,12 +83,15 @@ internal class RecordButton(context: Context) : Button(context) {
     override fun onDraw(canvas: Canvas) {
         val label = text.toString()
         // Symbols, Hangul and digits have different visible centers on the same baseline.
-        if (label.startsWith("● ") || label.startsWith("■ ")) {
+        if (label.startsWith("● ") || label == elapsedLabel) {
             val font = getPaint()
             font.color = currentTextColor
             val x = (width + paddingLeft - paddingRight - font.measureText(label)) / 2f
-            drawCentered(canvas, label, 0, 1, x)
-            drawCentered(canvas, label, 1, label.length, x + font.measureText(label, 0, 1))
+            if (label == elapsedLabel) drawCentered(canvas, label, 0, label.length, x)
+            else {
+                drawCentered(canvas, label, 0, 1, x)
+                drawCentered(canvas, label, 1, label.length, x + font.measureText(label, 0, 1))
+            }
         } else {
             super.onDraw(canvas)
         }

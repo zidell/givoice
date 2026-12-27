@@ -80,7 +80,13 @@ class VoiceIme : InputMethodService() {
     private val waiting = ArrayDeque<Request>()
     private var pending: Request? = null
     @Volatile private var generation = 0
-    private val timeout = Runnable { finishRecording() }
+    private val timeout = Runnable {
+        if (recorder != null && power.isInteractive) {
+            Diagnostics.record(this, Event.TIME_LIMIT)
+            message("최대 녹음 시간에 도달해 녹음을 마쳤습니다")
+        }
+        finishRecording()
+    }
     private val meter = object : Runnable {
         override fun run() {
             val active = recorder ?: return
@@ -118,7 +124,10 @@ class VoiceIme : InputMethodService() {
                 setTextColor(Color.WHITE)
                 setPadding(0, 0, 0, 0)
                 setBackgroundColor(Color.TRANSPARENT)
-                setOnClickListener { action() }
+                setOnClickListener {
+                    lightTick()
+                    action()
+                }
             }
             val params = LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), weight)
             if (button is RecordButton) params.setMargins(gap, 0, gap, 0)
@@ -131,7 +140,6 @@ class VoiceIme : InputMethodService() {
         }
         cancel = key("⚙", "설정") {
             if (recorder != null || busy || pending != null) {
-                cancel.lightTick()
                 abort()
             } else {
                 cancelReturn()
@@ -161,7 +169,6 @@ class VoiceIme : InputMethodService() {
         }
         enter = key("", "입력") {
             if (recorder != null) {
-                enter.lightTick()
                 finishRecording(continuous = true)
             } else if (!busy) pressEnter(automatic = false)
         }
@@ -235,12 +242,12 @@ class VoiceIme : InputMethodService() {
         if (!running) mic.reset()
         mic.text = when {
             password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
-            running -> "■  완료"
+            running -> mic.elapsedLabel
             busy -> "인식 중…"
             pending != null -> "↻ 다시 전송"
             else -> "●  녹음"
         }
-        mic.contentDescription = mic.text
+        mic.contentDescription = if (running) "녹음 완료" else mic.text
         mic.background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 22f * resources.displayMetrics.density
             setColor(when {
@@ -340,7 +347,7 @@ class VoiceIme : InputMethodService() {
             recorder = AudioCapture().apply { start() }
             if (!continuous) cues.started()
             main.post(meter)
-            main.postDelayed(timeout, 120000)
+            main.postDelayed(timeout, prefs.recordingMinutes * 60_000L)
             render()
         } catch (_: Exception) {
             Diagnostics.record(this, Event.AUDIO_ERROR)
@@ -502,7 +509,9 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun abort() {
-        if (recorder != null || busy || pending != null) Diagnostics.record(this, Event.CANCEL)
+        if (recorder != null || busy || pending != null) {
+            Diagnostics.record(this, if (power.isInteractive) Event.CANCEL else Event.SCREEN_OFF)
+        }
         cancelReturn()
         if (::backspace.isInitialized) backspace.stopRepeating()
         generation++
