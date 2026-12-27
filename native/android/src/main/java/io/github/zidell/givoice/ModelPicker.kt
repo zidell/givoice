@@ -17,6 +17,7 @@ internal class ModelPicker(
     column: LinearLayout
 ) {
     private val models = Spinner(activity)
+    private val defaultHintColors = secret.hintTextColors
     private val status = TextView(activity)
     private val clean = CheckBox(activity).apply {
         text = "군더더기 말 제거"
@@ -75,7 +76,19 @@ internal class ModelPicker(
         models.setSelection(entries.indexOf(wanted).coerceAtLeast(0))
     }
 
+    private fun updateKeyHint() {
+        // Only the service prefix is public. Never put a stored credential into the editor.
+        if (prefs.data.contains(provider.name)) {
+            secret.hint = activity.getString(R.string.key_saved, provider.keyMask)
+            secret.setHintTextColor(android.graphics.Color.rgb(15, 112, 101))
+        } else {
+            secret.setHint(R.string.key_missing)
+            secret.setHintTextColor(defaultHintColors)
+        }
+    }
+
     private fun showStored() {
+        updateKeyHint()
         val wanted = drafts[provider] ?: prefs.model(provider).id
         display(listOf(wanted), wanted)
         refresh()
@@ -125,8 +138,9 @@ internal class ModelPicker(
             return toast("저장 실패")
         }
         secret.text.clear()
+        updateKeyHint()
         refresh()
-        toast("저장했습니다")
+        toast(if (prefs.data.contains(provider.name)) "저장했습니다" else "서비스와 모델 저장됨 · API 키 미설정")
     }
 
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()

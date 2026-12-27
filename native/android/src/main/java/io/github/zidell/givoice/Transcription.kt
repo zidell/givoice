@@ -51,6 +51,7 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
     ElevenLabs("https://api.elevenlabs.io/v1/speech-to-text", "scribe_v3", "sk_");
 
     fun matches(token: String) = token.startsWith(prefix) && token.length >= 8 && token.none { it.isWhitespace() }
+    val keyMask get() = prefix + "••••••••"
 
     internal fun writeBody(out: OutputStream, boundary: String, audio: File, words: Vocabulary, model: ModelChoice) {
         fun line(value: String) = out.write((value + "\r\n").toByteArray())

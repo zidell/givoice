@@ -11,6 +11,11 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun savedKeyMasksOnlyUsePublicPrefixes() {
+        assertEquals("sk-••••••••", Provider.OpenAI.keyMask)
+        assertEquals("sk_••••••••", Provider.ElevenLabs.keyMask)
+        assertEquals("gsk_••••••••", Provider.Groq.keyMask)
+    }
     @Test fun discoverLiveCatalogWithoutAddingStaticModels() {
         val catalog = JSONObject("""{"data":[{"id":"whisper-1"},{"id":"gpt-transcribe"},
             {"id":"gpt-transcribe-2026-01-01"},{"id":"gpt-transcribe"},{"id":"tts"},

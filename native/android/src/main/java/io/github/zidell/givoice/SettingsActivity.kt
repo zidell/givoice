@@ -122,7 +122,6 @@ class SettingsActivity : Activity() {
         }
         column.addView(providers)
         val secret = EditText(this).apply {
-            hint = "API 키 · 비워 두면 기존 키 유지"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
