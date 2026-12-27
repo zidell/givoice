@@ -1,8 +1,6 @@
 package io.github.zidell.givoice
 
 import android.content.Context
-import android.os.Build
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.widget.Button
 
@@ -20,9 +18,7 @@ internal class BackspaceButton(context: Context) : Button(context) {
     }
 
     override fun performClick(): Boolean {
-        val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
-            else HapticFeedbackConstants.CLOCK_TICK
-        performHapticFeedback(tick)
+        lightTick()
         return super.performClick()
     }
 

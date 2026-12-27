@@ -6,9 +6,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -18,6 +20,12 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import java.io.File
 import java.util.concurrent.Executors
+
+internal fun View.lightTick() {
+    val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        else HapticFeedbackConstants.CLOCK_TICK
+    performHapticFeedback(tick)
+}
 
 internal fun password(type: Int): Boolean {
     val variant = type and InputType.TYPE_MASK_VARIATION
@@ -99,8 +107,10 @@ class VoiceIme : InputMethodService() {
             true
         }
         cancel = key("⚙", "설정") {
-            if (recorder != null || busy || pending != null) abort()
-            else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            if (recorder != null || busy || pending != null) {
+                cancel.lightTick()
+                abort()
+            } else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         mic = RecordButton(this)
         mic.isSoundEffectsEnabled = false
@@ -123,6 +133,7 @@ class VoiceIme : InputMethodService() {
         }
         enter = key("", "입력") {
             if (recorder != null && prefs.data.getBoolean("continuous", false)) {
+                enter.lightTick()
                 finishRecording(continuous = true)
             } else pressEnter(automatic = false)
         }
