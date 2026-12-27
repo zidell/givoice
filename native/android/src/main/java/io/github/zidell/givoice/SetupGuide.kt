@@ -62,15 +62,40 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
                 .show()
         }
     }
-    val service = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    val serviceHeading = TextView(activity).apply {
-        text = "음성 인식 서비스"
-        textSize = 20f
-        setTextColor(accent)
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
+    val service = SettingsSection(activity, "음성 인식 서비스", ::toggleSection)
+    val keyboard = SettingsSection(activity, "입력기 설정", ::toggleSection)
+    val sound = SettingsSection(activity, "음성 입력", ::toggleSection)
+    val words = SettingsSection(activity, "단어 및 치환", ::toggleSection)
+    private val sections = listOf(service, keyboard, sound, words)
+    private val checklist = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val steps = listOf("서비스 키 저장", "마이크 허용", "키보드 활성화", "기본 키보드 선택")
+    private val checks = steps.map {
+        TextView(activity).apply {
+            textSize = 15f
+            setPadding(0, gap / 2, 0, gap / 2)
+            checklist.addView(this)
+        }
+    }
+    private val optional = TextView(activity).apply {
+        text = "선택 사항"
+        setTextColor(muted)
         setPadding(0, gap, 0, gap / 2)
     }
-    val options = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    fun addKeyboardOptions() {
+        keyboard.body.addView(optional)
+        keyboard.body.addView(returnButton)
+    }
+    private fun toggleSection(section: SettingsSection) {
+        val open = !section.expanded
+        activity.currentFocus?.clearFocus()
+        imm.hideSoftInputFromWindow(scroll.windowToken, 0)
+        for (item in sections) {
+            if (item != service || step != SetupStep.SERVICE) item.expand(open && item == section)
+        }
+        if (open) scroll.post {
+            scroll.smoothScrollTo(0, (section.top - scroll.getChildAt(0).paddingTop).coerceAtLeast(0))
+        }
+    }
     private val toggle = Button(activity).apply {
         setTextColor(accent)
         backgroundTintList = ColorStateList.valueOf(Color.rgb(225, 242, 238))
@@ -85,7 +110,8 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
     }
 
     init {
-        listOf(progress, title, detail, action, test, returnButton, service, toggle, options).forEach { root.addView(it) }
+        keyboard.body.addView(checklist)
+        listOf(progress, title, detail, action, test, service, toggle, keyboard, sound, words).forEach { root.addView(it) }
         action.setOnClickListener {
             when (step) {
                 SetupStep.MICROPHONE -> microphone()
@@ -149,10 +175,9 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
     }
 
     fun saved(secret: EditText) {
-        if (step == SetupStep.SERVICE) {
-            secret.clearFocus()
-            imm.hideSoftInputFromWindow(secret.windowToken, 0)
-        }
+        secret.clearFocus()
+        imm.hideSoftInputFromWindow(secret.windowToken, 0)
+        service.expand(false)
         refresh()
     }
 
@@ -165,8 +190,21 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
 
     fun refresh() {
         val selected = Settings.Secure.getString(activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        val current = SetupStep.next(granted(), enabled(), prefs.data.contains(prefs.provider.name),
-            selected?.let(ComponentName::unflattenFromString) == ime)
+        val selectedHere = selected?.let(ComponentName::unflattenFromString) == ime
+        val permissions = listOf(prefs.data.contains(prefs.provider.name), granted(), enabled(), selectedHere)
+        val current = SetupStep.next(permissions[1], permissions[2], permissions[0], selectedHere)
+        checks.forEachIndexed { i, row ->
+            val state = when {
+                permissions[i] -> "✓ 완료"
+                current.ordinal == i -> "지금 설정"
+                else -> "대기"
+            }
+            row.text = listOf("${i + 1}. ${steps[i]}", state).joinToString("    ")
+            row.setTextColor(if (permissions[i]) teal else if (current.ordinal == i) amber else muted)
+        }
+        val count = permissions.count { it }
+        keyboard.describe(if (count == 4) "✓ 필수 설정 4개 완료" else "필수 설정 $count / 4  ·  ${steps[current.ordinal]} 필요",
+            if (count == 4) teal else amber)
         val ready = current == SetupStep.READY
         val restoring = wasReady && step == SetupStep.SELECT && ready
         if (ready && !wasReady) {
@@ -177,11 +215,17 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         val returning = wasReady && current == SetupStep.SELECT
         val configured = ready || returning
         if (step != current) {
+            if (step == SetupStep.SERVICE || current == SetupStep.SERVICE)
+                service.expand(current == SetupStep.SERVICE, current == SetupStep.SERVICE)
             if (!returning && !restoring) scroll.scrollTo(0, 0)
             step = current
             expanded = false
         }
-        progress.text = if (configured) "필수 설정 완료" else "필수 설정 · ${current.ordinal + 1} / 4"
+        progress.text = when {
+            configured -> "필수 설정 완료"
+            count == 0 -> "필수 설정 · 1 / 4"
+            else -> "필수 설정 $count / 4 완료  ·  지금 할 일"
+        }
         when (current) {
             SetupStep.MICROPHONE -> if (blocked()) show("마이크 권한 다시 켜기",
                 "앱 정보에서 ‘권한’ → ‘마이크’ → ‘앱 사용 중에만 허용’을 선택하고 돌아오세요.", "앱 정보 열기")
@@ -207,9 +251,10 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         refreshReturnButton()
         toggle.visibility = if (configured) View.GONE else View.VISIBLE
         toggle.text = if (expanded) "전체 설정 접기" else "전체 설정 보기"
-        service.visibility = if (configured || expanded || current == SetupStep.SERVICE) View.VISIBLE else View.GONE
-        serviceHeading.visibility = if (current == SetupStep.SERVICE) View.GONE else View.VISIBLE
-        options.visibility = if (configured || expanded) View.VISIBLE else View.GONE
+        for (item in sections) {
+            item.visibility = if (configured || expanded || (item == service && current == SetupStep.SERVICE))
+                View.VISIBLE else View.GONE
+        }
     }
 
     private fun refreshReturnButton() {
@@ -218,9 +263,9 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
             ComponentName.unflattenFromString(it) == ComponentName(activity, ReturnService::class.java)
         }
         returnButton.text = when {
-            ReturnService.connected() -> "Givoice 복귀 연결됨 · 설정"
-            allowed -> "Givoice 복귀 연결 안 됨 · 해결 방법"
-            else -> "일반 키보드에서 한 번에 복귀 · 선택"
+            ReturnService.connected() -> "복귀 마이크  ·  연결됨   ›"
+            allowed -> "복귀 마이크  ·  연결 확인   ›"
+            else -> "복귀 마이크  ·  설정 안 함   ›"
         }
     }
 }

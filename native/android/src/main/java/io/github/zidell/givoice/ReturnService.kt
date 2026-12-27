@@ -122,6 +122,10 @@ class ReturnService : AccessibilityService() {
 
     private fun returnNow(tapped: Boolean = false) {
         val field = if (tapped) rootInActiveWindow?.packageName?.let { ChatSend.focused(it.toString()) } else null
+        if (tapped) {
+            Diagnostics.record(this, Event.RETURN)
+            if (field == null) Diagnostics.record(this, Event.LOST)
+        }
         clear()
         if (selected() == voiceId) return
         if (field != null) {

@@ -182,6 +182,7 @@ class VoiceTest {
             }
             assertTrue(body.contains("name=\"$model\"\r\n\r\n" + expected + "\r\n"))
             assertEquals(provider == Provider.ElevenLabs, body.contains("name=\"no_verbatim\"\r\n\r\ntrue"))
+            assertEquals(provider == Provider.ElevenLabs, body.contains("name=\"tag_audio_events\"\r\n\r\nfalse"))
             assertTrue(body.contains("name=\"$language\"\r\n\r\nko\r\n"))
             if (provider == Provider.ElevenLabs) {
                 assertEquals(2, body.split("name=\"keyterms\"").size - 1)

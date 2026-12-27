@@ -1,0 +1,38 @@
+package io.github.zidell.givoice
+
+import android.app.ApplicationExitInfo
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+
+class DiagnosticsTest {
+    @Test fun rejectsExpiredFutureAndUnrecognizedValues() {
+        val now = Diagnostics.DAY + 100
+        val raw = "99 START\n100 START\n101 STOP\n102 unrelated\n103 START extra\n${now + 1} FAILED"
+        assertEquals(listOf(Entry(101, Event.STOP)), Diagnostics.recent(raw, now))
+    }
+
+    @Test fun keepsOnlyLatestEvents() {
+        val raw = (1..300).joinToString("\n") { "$it INPUT" }
+        val items = Diagnostics.recent(raw, 300)
+        assertEquals(128, items.size)
+        assertEquals(173L, items.first().time)
+        assertEquals(300L, items.last().time)
+    }
+
+    @Test fun reportsOnlyCategorizedFailures() {
+        assertEquals(Event.AUTH, Diagnostics.failure(ServiceFailure(401)))
+        assertEquals(Event.LIMIT, Diagnostics.failure(ServiceFailure(429)))
+        assertEquals(Event.SERVER, Diagnostics.failure(ServiceFailure(503)))
+        assertEquals(Event.NETWORK, Diagnostics.failure(IOException("arbitrary private detail")))
+        assertEquals(Event.FAILED, Diagnostics.failure(IllegalArgumentException("arbitrary private detail")))
+    }
+
+    @Test fun distinguishesAbnormalExitFromNormalStop() {
+        assertEquals(Event.CRASH, Diagnostics.exit(ApplicationExitInfo.REASON_CRASH))
+        assertEquals(Event.NATIVE, Diagnostics.exit(ApplicationExitInfo.REASON_CRASH_NATIVE))
+        assertEquals(Event.ANR, Diagnostics.exit(ApplicationExitInfo.REASON_ANR))
+        assertEquals(Event.MEMORY, Diagnostics.exit(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertNull(Diagnostics.exit(ApplicationExitInfo.REASON_USER_REQUESTED))
+    }
+}

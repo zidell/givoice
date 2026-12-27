@@ -32,6 +32,12 @@ internal class ModelPicker(
     private var placeholder = false
     private val selected get() = models.selectedItem as? String
     private val delayed = Runnable { refresh() }
+    var onStateChange: () -> Unit = {}
+    val keyStored get() = prefs.data.contains(provider.name)
+    val hasKey get() = secret.text.isNotBlank() || keyStored
+    val changed get() = secret.text.isNotBlank() || provider != prefs.provider ||
+        choice() != prefs.model(provider).id ||
+        (provider == Provider.ElevenLabs && prefs.model(provider).noVerbatim != clean.isChecked)
 
     private fun listener(action: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
         override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) = action(pos)
@@ -42,9 +48,11 @@ internal class ModelPicker(
         column.addView(models)
         column.addView(status)
         column.addView(clean)
+        clean.setOnCheckedChangeListener { _, _ -> onStateChange() }
         models.onItemSelectedListener = listener {
             clean.visibility = if (provider == Provider.ElevenLabs &&
                 ModelChoice(selected.orEmpty()).supportsNoVerbatim) View.VISIBLE else View.GONE
+            onStateChange()
         }
         secret.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -55,6 +63,7 @@ internal class ModelPicker(
                 main.removeCallbacks(delayed)
                 status.text = "키 변경 후 모델을 확인합니다."
                 main.postDelayed(delayed, 700)
+                onStateChange()
             }
         })
         showStored()
@@ -67,6 +76,7 @@ internal class ModelPicker(
         secret.text.clear()
         secret.error = null
         showStored()
+        onStateChange()
     }
 
     private fun choice() = selected?.takeUnless { placeholder && models.selectedItemPosition == 0 }
@@ -76,6 +86,7 @@ internal class ModelPicker(
         val entries = if (placeholder) listOf("모델을 선택하세요") + ids else ids
         models.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, entries)
         models.setSelection(entries.indexOf(wanted).coerceAtLeast(0))
+        onStateChange()
     }
 
     private fun updateKeyHint() {
@@ -150,6 +161,7 @@ internal class ModelPicker(
         updateKeyHint()
         refresh()
         saved()
+        onStateChange()
         toast("저장했습니다")
     }
 

@@ -1,4 +1,5 @@
 <resources>
+    <string name="include_diagnostics">최근 24시간 진단 기록 포함</string>
     <string name="cue_volume">녹음 효과음 %1$d%%</string>
     <string name="key_saved">%1$s · 저장됨</string>
     <string name="issue_key">%1$s 가입 및 API 키 발급 ↗</string>

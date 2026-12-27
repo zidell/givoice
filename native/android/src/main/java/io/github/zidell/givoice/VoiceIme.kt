@@ -53,6 +53,7 @@ class VoiceIme : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.record(this)
         cues = RecordingCues(this)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -84,6 +85,7 @@ class VoiceIme : InputMethodService() {
         override fun run() {
             val active = recorder ?: return
             if (active.failed) {
+                Diagnostics.record(this@VoiceIme, Event.AUDIO_ERROR)
                 abort()
                 message("녹음 처리 실패 · 음성을 전송하지 않았습니다")
                 return
@@ -158,7 +160,7 @@ class VoiceIme : InputMethodService() {
             else input.commitText("", 1)
         }
         enter = key("", "입력") {
-            if (recorder != null && prefs.data.getBoolean("continuous", false)) {
+            if (recorder != null) {
                 enter.lightTick()
                 finishRecording(continuous = true)
             } else if (!busy) pressEnter(automatic = false)
@@ -188,32 +190,45 @@ class VoiceIme : InputMethodService() {
                 val field = ChatSend.focused(chat) ?: return@runCatching ChatSend.Result.NO_BUTTON
                 ChatSend.click(chat, field, null)
             }.getOrDefault(ChatSend.Result.HOLD)
+            trackSend(result)
             if (result == ChatSend.Result.HOLD) message("전송 보류 · 앱에서 직접 보내세요")
             if (result != ChatSend.Result.NO_BUTTON) return
         }
         when {
             supportsSend() -> {
                 // Dispatch once. An accepted command does not confirm delivery.
-                if (currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_SEND) != true)
+                val accepted = currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_SEND) == true
+                Diagnostics.record(this, if (accepted) Event.SEND else Event.SEND_FAILED)
+                if (!accepted)
                     message("전송 요청 실패 · 앱의 전송 버튼을 사용하세요")
             }
-            automatic || !sendDefaultEditorAction(true) -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            automatic || !sendDefaultEditorAction(true) -> {
+                Diagnostics.record(this, Event.ENTER)
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            }
+        }
+    }
+
+    private fun trackSend(result: ChatSend.Result) {
+        when (result) {
+            ChatSend.Result.REQUESTED -> Diagnostics.record(this, Event.BUTTON)
+            ChatSend.Result.HOLD -> Diagnostics.record(this, Event.HOLD)
+            ChatSend.Result.NO_BUTTON -> Unit
         }
     }
 
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
-        val next = running && prefs.data.getBoolean("continuous", false)
         enter.text = ""
         val send = supportsSend()
         enter.setBackgroundResource(when {
-            next || send -> R.drawable.send_key
+            running || send -> R.drawable.send_key
             else -> R.drawable.enter_key
         })
         enter.textSize = 14f
         enter.contentDescription = when {
-            next -> "전송하고 녹음 계속"
+            running -> "전송하고 녹음 계속"
             send -> "전송"
             else -> "엔터"
         }
@@ -274,7 +289,10 @@ class VoiceIme : InputMethodService() {
                     currentInputConnection === input && currentInputEditorInfo?.packageName == pkg &&
                     currentInputEditorInfo?.fieldId == id && !busy && pending == null &&
                     recorder == null && ReturnService.restore(field) && generation == session &&
-                    currentInputConnection === input) startRecording()
+                    currentInputConnection === input) {
+                    Diagnostics.record(this, Event.FOCUS)
+                    startRecording()
+                } else Diagnostics.record(this, Event.LOST)
             }
             returnTask = task
             main.postDelayed(task, 350)
@@ -297,6 +315,7 @@ class VoiceIme : InputMethodService() {
             return
         }
         ReturnService.followSwitch(target.id, currentInputEditorInfo?.packageName.orEmpty())
+        Diagnostics.record(this, Event.SWITCH)
         switchInputMethod(target.id)
     }
 
@@ -305,22 +324,26 @@ class VoiceIme : InputMethodService() {
     private fun startRecording(continuous: Boolean = false) {
         if (!power.isInteractive || (busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Diagnostics.record(this, Event.MIC_DENIED)
             message("Givoice 설정에서 마이크를 허용하세요")
             return
         }
         offline = BuildConfig.DEBUG && currentInputEditorInfo?.packageName == packageName &&
             currentInputEditorInfo?.privateImeOptions in setOf("Givoice.offline", "Givoice.simulate503")
         if (!offline && !prefs.data.contains(prefs.provider.name)) {
+            Diagnostics.record(this, Event.NO_KEY)
             message("Givoice 설정에서 API 키를 저장하세요")
             return
         }
         try {
+            Diagnostics.record(this, Event.START)
             recorder = AudioCapture().apply { start() }
             if (!continuous) cues.started()
             main.post(meter)
             main.postDelayed(timeout, 120000)
             render()
         } catch (_: Exception) {
+            Diagnostics.record(this, Event.AUDIO_ERROR)
             abort()
             message("녹음을 시작하지 못했습니다")
         }
@@ -331,10 +354,12 @@ class VoiceIme : InputMethodService() {
         if (!power.isInteractive) return abort()
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)
+        Diagnostics.record(this, Event.STOP)
         val encoded = runCatching { device.stop() }.getOrNull()
         cues.finished(continuous)
         recorder = null
         if (encoded == null) {
+            Diagnostics.record(this, Event.AUDIO_ERROR)
             render()
             message("녹음이 너무 짧거나 중단되었습니다")
             return
@@ -367,6 +392,7 @@ class VoiceIme : InputMethodService() {
                 // Offline UI tests intentionally simulate transcription even on a silent emulator.
                 if (!local && bytes.isEmpty()) return@runCatching null
                 check(power.isInteractive && !exchange.cancelled)
+                Diagnostics.record(this, Event.REQUEST)
                 if (simulateFailure) throw ServiceFailure(503)
                 val raw = if (local) "Givoice 테스트"
                     else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
@@ -386,6 +412,11 @@ class VoiceIme : InputMethodService() {
                     return@post
                 }
                 val text = result.getOrNull()
+                when {
+                    error != null -> Diagnostics.record(this, Diagnostics.failure(error))
+                    text == null -> Diagnostics.record(this, Event.QUIET)
+                    text.isBlank() -> Diagnostics.record(this, Event.EMPTY)
+                }
                 val input = currentInputConnection
                 val chat = if (request.autoSend && !text.isNullOrBlank()) chatPackage() else null
                 val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
@@ -396,7 +427,12 @@ class VoiceIme : InputMethodService() {
                     error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
                     text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
-                    input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
+                    input?.commitText(text, 1)?.also {
+                        Diagnostics.record(this, if (it) Event.INPUT else Event.INPUT_FAILED)
+                    } != true -> {
+                        if (input == null) Diagnostics.record(this, Event.INPUT_FAILED)
+                        message("입력하지 못했습니다")
+                    }
                     request.autoSend && supportsSend() && generation == session && currentInputConnection === input -> {
                         // Some editors accept SEND immediately but enable their send action
                         // only after the next layout. Never dispatch twice.
@@ -415,7 +451,10 @@ class VoiceIme : InputMethodService() {
                                 input.getSelectedText(0).isNullOrEmpty() &&
                                 generation == session && currentInputConnection === input && power.isInteractive
                             if (ready) pressEnter(automatic = true)
-                            else message("전송 보류 · 입력 내용을 확인하고 직접 보내세요")
+                            else {
+                                Diagnostics.record(this, Event.HOLD)
+                                message("전송 보류 · 입력 내용을 확인하고 직접 보내세요")
+                            }
                             if (generation != session) return@postDelayed
                             busy = false
                             render()
@@ -434,6 +473,7 @@ class VoiceIme : InputMethodService() {
                                     isInputViewShown && chatPackage() == chat) runCatching {
                                         ChatSend.click(chat, field, text)
                                     }.getOrDefault(ChatSend.Result.HOLD) else ChatSend.Result.HOLD
+                                trackSend(outcome)
                                 when (outcome) {
                                     ChatSend.Result.NO_BUTTON -> if (!last) {
                                         main.postDelayed({ attempt(true) }, 220)
@@ -462,6 +502,7 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun abort() {
+        if (recorder != null || busy || pending != null) Diagnostics.record(this, Event.CANCEL)
         cancelReturn()
         if (::backspace.isInitialized) backspace.stopRepeating()
         generation++

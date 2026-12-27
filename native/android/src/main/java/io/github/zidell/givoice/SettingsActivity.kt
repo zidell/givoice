@@ -66,6 +66,7 @@ internal fun Context.typingKeyboards() =
 class SettingsActivity : Activity() {
     private lateinit var catalog: ModelPicker
     private lateinit var guide: SetupGuide
+    private var updateTyping: (() -> Unit)? = null
 
     override fun onStart() {
         super.onStart()
@@ -80,6 +81,7 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         guide.refresh()
+        updateTyping?.invoke()
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
@@ -100,6 +102,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.record(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val prefs = Preferences(this)
         val density = resources.displayMetrics.density
@@ -115,7 +118,7 @@ class SettingsActivity : Activity() {
                 insets
             }
         }
-        val scroll = ScrollView(this).apply { addView(column) }
+        val scroll = ScrollView(this).apply { setBackgroundColor(android.graphics.Color.rgb(244, 247, 248)); addView(column) }
         setContentView(scroll)
         window.insetsController?.setSystemBarsAppearance(
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
@@ -123,25 +126,27 @@ class SettingsActivity : Activity() {
         fun label(title: String, size: Float = 15f) = column.addView(TextView(this).apply {
             text = title
             textSize = size
+            setTextColor(muted)
             setPadding(0, dp(if (size > 16) 14 else 6), 0, dp(6))
             if (size > 16) {
                 setTextColor(accent)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
         })
-        fun button(title: String, action: () -> Unit) = column.addView(Button(this).apply {
+        fun button(title: String, action: () -> Unit) = Button(this).apply {
             text = title
             isAllCaps = false
-            val save = title.endsWith("저장")
-            setTextColor(if (save) android.graphics.Color.WHITE else accent)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (save) accent else android.graphics.Color.rgb(225, 242, 238))
+            setTextColor(ink)
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(234, 240, 242))
             setOnClickListener { action() }
-        })
-        label("Givoice", 30f)
+            column.addView(this)
+        }
+        label("Givoice 설정", 27f)
+        val root = column
         guide = SetupGuide(this, prefs, scroll, column)
-        column = guide.service
-        column.addView(guide.serviceHeading)
+        column = guide.service.body
         label("선택한 서비스에 음성을 보냅니다. 요금이 발생할 수 있어요.")
         val initial = savedInstanceState?.getString("draft_provider")?.let { Provider.valueOf(it) } ?: prefs.provider
         val providers = RadioGroup(this)
@@ -161,10 +166,13 @@ class SettingsActivity : Activity() {
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         column.addView(instructions)
-        val issue = Button(this).apply {
-            isAllCaps = false
-            setTextColor(accent)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(225, 242, 238))
+        val issue = TextView(this).apply {
+            textSize = 16f
+            setTextColor(android.graphics.Color.rgb(22, 85, 174))
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            minHeight = dp(48)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isFocusable = true
         }
         column.addView(issue)
         val secret = EditText(this).apply {
@@ -173,14 +181,15 @@ class SettingsActivity : Activity() {
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         column.addView(secret)
+        label("음성 인식 모델")
         catalog = ModelPicker(this, prefs, initial, secret, column) { guide.saved(secret) }
         fun showProvider(provider: Provider) {
             instructions.text = if (provider == Provider.Groq)
-                "1. 아래 버튼으로 Groq에 가입하거나 로그인하세요.\n" +
+                "1. 아래 링크에서 Groq에 가입하거나 로그인하세요.\n" +
                 "2. 프로젝트를 묻는다면 기본 프로젝트를 선택하세요.\n" +
                 "3. ‘Create API Key’를 누르고 이름에 Givoice를 적어 키를 만드세요.\n" +
                 "4. gsk_로 시작하는 키 전체를 복사한 뒤 이 앱에 붙여 넣고 저장하세요."
-            else "아래 버튼으로 ${provider.name}에 로그인해 API 키를 만드세요. 키 전체를 복사한 뒤 이 앱에 붙여 넣고 저장하세요."
+            else "아래 링크에서 ${provider.name}에 로그인해 API 키를 만드세요. 키 전체를 복사한 뒤 이 앱에 붙여 넣고 저장하세요."
             issue.text = getString(R.string.issue_key, provider.name)
             issue.setOnClickListener { guide.issueKey(provider) }
         }
@@ -190,10 +199,27 @@ class SettingsActivity : Activity() {
             catalog.select(provider)
             showProvider(provider)
         }
-        button("서비스 · 모델 · 키 저장") { catalog.save() }
-        button("모델 새로고침") { catalog.refresh() }
-        column = guide.options
-        label("음성 입력", 22f)
+        button("모델 목록 새로고침  ↻") { catalog.refresh() }
+        val saveService = button("서비스 설정 저장") { catalog.save() }
+        saveService.gravity = android.view.Gravity.CENTER
+        catalog.onStateChange = {
+            val stored = prefs.provider
+            val active = if (prefs.data.contains(stored.name)) "${stored.name} · ${prefs.model(stored).id} · 키 저장됨" else "API 키 필요"
+            val pending = catalog.changed
+            guide.service.describe(if (pending) "저장 전 변경 있음  ·  $active" else active,
+                if (pending) amber else muted)
+            saveService.saveState(pending && catalog.hasKey, "서비스 설정 저장",
+                if (!catalog.hasKey) "API 키를 입력하세요" else "✓ 서비스 설정 저장됨")
+        }
+        catalog.onStateChange()
+        column = guide.sound.body
+        label("변경 즉시 적용됩니다.")
+        fun soundSummary() {
+            val state = if (prefs.data.getBoolean("auto_send", false)) "켜짐" else "꺼짐"
+            val level = prefs.data.getInt("cue_volume", RecordingCues.DEFAULT_VOLUME)
+            guide.sound.describe("자동 엔터 $state  ·  효과음 $level%")
+        }
+        soundSummary()
         val volume = TextView(this)
         column.addView(volume)
         column.addView(SeekBar(this).apply {
@@ -205,29 +231,34 @@ class SettingsActivity : Activity() {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     volume.text = getString(R.string.cue_volume, value)
                     bar.contentDescription = volume.text
-                    if (fromUser) prefs.data.edit().putInt("cue_volume", value).apply()
+                    if (fromUser) {
+                        prefs.data.edit().putInt("cue_volume", value).apply()
+                        soundSummary()
+                    }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
-        fun option(name: String, title: String) {
-            column.addView(CheckBox(this).apply {
-                text = title
-                isChecked = prefs.data.getBoolean(name, false)
-                setOnCheckedChangeListener { _, checked -> prefs.data.edit().putBoolean(name, checked).apply() }
-            })
-        }
-        option("auto_send", "인식 후 자동 엔터")
-        label("표준 전송을 우선합니다. Givoice 복귀 접근성 서비스를 켜면 여러 줄 또는 메시지 입력칸 옆의 전송 버튼도 사용할 수 있습니다. 이때 입력 내용이 인식한 문장과 일치해야 합니다. 일반 입력칸은 Enter로 동작합니다.")
-        option("continuous", "녹음 중 ‘전송하고 계속’ 버튼 표시")
-        label("종이비행기를 누르면 자동 엔터가 꺼져 있어도 이번 문장을 전송하고 다음 녹음을 시작합니다. 앱에 따라 줄이 바뀔 수 있습니다.")
-        label("입력기 설정", 22f)
+        column.addView(Switch(this).apply {
+            text = "인식 후 자동 엔터"
+            minHeight = dp(48)
+            isChecked = prefs.data.getBoolean("auto_send", false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.data.edit().putBoolean("auto_send", checked).apply()
+                soundSummary()
+            }
+        })
+        label("켜면 인식한 글을 입력한 뒤 전송하거나 줄을 바꿉니다. 보내기 전에 검토하려면 꺼 두세요.")
+        label("녹음 중 종이비행기를 누르면 이 설정과 관계없이 이번 문장을 전송하고 다음 녹음을 시작합니다.")
         label("×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 이미 서버에 도착한 음성은 회수할 수 없습니다.")
-        button("마이크 권한 관리") { guide.microphone() }
-        button("키보드 목록 열기") { guide.keyboards() }
-        button("기본 키보드 선택") { guide.choose() }
-        button("⌨ 버튼으로 열 키보드 지정") {
+        column = guide.keyboard.body
+        label("기기 설정 변경")
+        button("마이크 권한 관리   ›") { guide.microphone() }
+        button("키보드 목록 열기   ›") { guide.keyboards() }
+        button("기본 키보드 선택   ›") { guide.choose() }
+        guide.addKeyboardOptions()
+        val typing = button("일반 키보드 선택   ›") {
             val choices = typingKeyboards()
             if (choices.isEmpty()) {
                 Toast.makeText(this, "먼저 일반 키보드를 활성화하세요", Toast.LENGTH_SHORT).show()
@@ -235,10 +266,16 @@ class SettingsActivity : Activity() {
                 android.app.AlertDialog.Builder(this)
                     .setItems(choices.map { it.loadLabel(packageManager) }.toTypedArray()) { _, index ->
                         prefs.data.edit().putString("keyboard", choices[index].id).apply()
+                        updateTyping?.invoke()
                     }.show()
             }
         }
-        label("단어 설정", 22f)
+        updateTyping = {
+            val selected = prefs.data.getString("keyboard", null)
+            val name = typingKeyboards().firstOrNull { it.id == selected }?.loadLabel(packageManager) ?: "자동 선택"
+            typing.text = listOf("일반 키보드", "$name   ›").joinToString("  ·  ")
+        }
+        column = guide.words.body
         label("인식 단어는 녹음과 함께 서비스로 보냅니다. 치환 규칙은 이 기기에서만 적용합니다.")
         fun editor(name: String, example: String) = EditText(this).apply {
             hint = example
@@ -249,17 +286,36 @@ class SettingsActivity : Activity() {
             setText(prefs.data.getString(name, ""))
             column.addView(this)
         }
-        val terms = editor("terms", "인식 단어 · 한 줄에 하나씩")
-        val rules = editor("rules", "치환 단어 · 한 줄에 하나씩\n지보이스 => Givoice")
-        button("단어 저장") {
+        label("인식 단어")
+        val terms = editor("terms", "한 줄에 하나씩 입력하세요")
+        label("치환 규칙")
+        val rules = editor("rules", "지보이스 => Givoice")
+        lateinit var updateWords: () -> Unit
+        val saveWords = button("단어 및 치환 저장") {
             val names = terms.text.toString()
             val replacements = rules.text.toString()
             if (runCatching { Vocabulary(names, replacements) }.isFailure) {
                 rules.error = "각 줄을 원문 => 바꿀 말 형식으로 입력하세요"
             } else {
                 prefs.data.edit().putString("terms", names).putString("rules", replacements).apply()
+                updateWords()
                 Toast.makeText(this, "단어를 저장했습니다", Toast.LENGTH_SHORT).show()
             }
         }
+        saveWords.gravity = android.view.Gravity.CENTER
+        updateWords = {
+            val a = prefs.data.getString("terms", "").orEmpty()
+            val b = prefs.data.getString("rules", "").orEmpty()
+            val dirty = terms.text.toString() != a || rules.text.toString() != b
+            val counts = "인식 단어 ${a.lines().count { it.isNotBlank() }}개  ·  치환 ${b.lines().count { it.isNotBlank() }}개"
+            guide.words.describe(if (dirty) "저장 전 변경 있음" else counts, if (dirty) amber else muted)
+            saveWords.saveState(dirty, "단어 및 치환 저장", if (a.isEmpty() && b.isEmpty()) "등록된 단어 없음" else "✓ 저장됨")
+        }
+        terms.watch(updateWords)
+        rules.watch(updateWords)
+        updateWords()
+        column = root
+        button("오류 신고하기   ›") { Support.show(this) }
+        label("최근 24시간 진단 기록을 확인한 뒤 직접 보낼 수 있습니다.", 14f)
     }
 }

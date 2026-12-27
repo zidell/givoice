@@ -62,6 +62,7 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
             line(value)
         }
         field(if (this == ElevenLabs) "model_id" else "model", model.id)
+        if (this == ElevenLabs) field("tag_audio_events", "false")
         if (this == ElevenLabs && model.supportsNoVerbatim) field("no_verbatim", model.noVerbatim.toString())
         field(if (this == ElevenLabs) "language_code" else "language", "ko")
         if (this == ElevenLabs) words.terms.forEach { field("keyterms", it) }

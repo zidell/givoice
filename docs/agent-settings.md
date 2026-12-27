@@ -3,9 +3,8 @@
 The [Android prototype](../native/android/README.md) uses its own settings
 activity and Android Keystore. Do not copy desktop credentials or TOML files
 to a device. Refresh models in the app and save the selected service, model
-and key together. The app stores the model per provider. Auto Enter and the
-continuous recording button are separate opt-in switches that take effect
-immediately. During continuous recording, the paper plane requests a send for
+and key together. The app stores the model per provider. Auto Enter and cue
+volume apply immediately. The paper plane always appears during recording and requests a send for
 that segment even with Auto Enter off. The center button follows Auto Enter.
 Tapping the floating microphone starts recording on return to the same field.
 Closing the typing keyboard never starts recording.
