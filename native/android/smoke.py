@@ -1,4 +1,4 @@
-"""Exercise only the dedicated API 35 Pixel 5 AVD with offline mode enabled."""
+"""Exercise the offline debug editor on the dedicated API 35 Pixel 5 AVD."""
 import subprocess
 import re
 import time
@@ -77,9 +77,6 @@ if "1080x2340" not in shell("wm", "size"):
     raise RuntimeError("Use the Pixel 5 profile")
 if APP + "/.ReturnService" not in shell("settings", "get", "secure", "enabled_accessibility_services"):
     raise RuntimeError("Enable Givoice return first")
-# Read only the offline flag inside the debug sandbox. Never print preferences.
-if shell("run-as", APP, "grep", "-c", "'name=\"offline\" value=\"true\"'", "shared_prefs/voice.xml") != "1":
-    raise RuntimeError("Enable offline testing first")
 def enabled(name):
     return shell("run-as", APP, "grep", "-c", f"'name=\"{name}\" value=\"true\"'", "shared_prefs/voice.xml", "||", "true") == "1"
 
@@ -134,17 +131,23 @@ tap(180, 220)
 window("ACCESSIBILITY_OVERLAY")
 tap_return()
 selected(VOICE)
-time.sleep(1)
+wait_for(recording, "An explicit microphone tap must start recording")
+tap(230, 2135)
+wait_for(lambda: not recording(), "Cancel after return failed")
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")
 tap_return()
 selected(VOICE)
-time.sleep(1)
+wait_for(recording, "Return from a typing keyboard must start recording")
+tap(230, 2135)
+wait_for(lambda: not recording(), "Cancel after return failed")
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")
 close_keyboard()
+if recording():
+    raise RuntimeError("Automatic return must never record")
 tap(180, 345)
 window("INPUT_METHOD")
 selected(VOICE)
@@ -198,9 +201,15 @@ retried = next(n for n in root.iter("node") if n.get("content-desc") == "Retry")
 if retried.get("text") != expected:
     raise RuntimeError("Expected exactly one result after retry")
 if continuous:
-    send = next(n for n in root.iter("node") if n.get("content-desc") == ("Sent 2" if auto_send else "Send"))
-    if not auto_send and send.get("text") != "Givoice 테스트" * 2:
-        raise RuntimeError("Expected two turns without auto-send")
+    send = next(n for n in root.iter("node") if n.get("content-desc") == ("Sent 2" if auto_send else "Sent 1"))
+    if not auto_send and send.get("text") != "Givoice 테스트":
+        raise RuntimeError("Only the explicit send should dispatch when auto-send is off")
+    if auto_send:
+        shell("input", "text", "draft")
+        shell("input", "swipe", "535", "2135", "535", "2135", "1400")
+        time.sleep(1)
+        if field_value("Sent 2") != "draftGivoice 테스트":
+            raise RuntimeError("A delayed SEND must not submit an existing draft")
     print("PASS: continuous recording, auto-send =", auto_send)
 print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")
 
@@ -267,3 +276,14 @@ for keep_recording in ([False, True] if continuous else [False]):
     if recording():
         raise RuntimeError("Wake must not restart capture")
 print("PASS: screen off cancels capture and wake leaves microphone off")
+shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
+tap_field("Message")
+wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), "Keyboard hidden after wake")
+window("INPUT_METHOD")
+tap(230, 2135)
+wait_for(lambda: any("mCurrentFocus=" in line and "givoice.SettingsActivity" in line
+                     for line in shell("dumpsys", "window").splitlines()),
+         "The gear should open settings")
+if any(n.get("content-desc") == "Retry" for n in editor().iter("node")):
+    raise RuntimeError("Gear reopened the test editor")
+print("PASS: gear opens settings")

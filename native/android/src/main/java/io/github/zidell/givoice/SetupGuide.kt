@@ -52,7 +52,7 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
         setOnClickListener {
             android.app.AlertDialog.Builder(activity)
                 .setTitle("일반 키보드에서 돌아오기 · 선택")
-                .setMessage("일반 키보드 위에 마이크 버튼을 띄워 한 번에 돌아올 수 있습니다. 자동 엔터를 켜면 전송할 때 현재 입력 내용과 주변 버튼도 확인합니다.\n\n" +
+                .setMessage("일반 키보드 위의 마이크 버튼을 누르면 입력칸을 확인하고 녹음을 시작합니다. 키보드를 닫아 돌아올 때는 녹음하지 않습니다. 전송 시 현재 입력 내용과 주변 버튼도 확인합니다.\n\n" +
                     "1. 접근성에서 ‘설치된 앱’ 또는 ‘다운로드한 앱’을 찾으세요.\n" +
                     "2. ‘Givoice 복귀’를 누르고 맨 위의 사용 스위치를 켜세요. 이미 켜져 있는데 연결되지 않으면 껐다 켜세요. 바로가기는 필요 없습니다.\n" +
                     "3. 화면 읽기와 조작에 관한 안내를 확인하고 동의할 때만 허용하세요.\n\n" +
@@ -79,6 +79,7 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
     private var expanded = false
     private var step: SetupStep? = null
     private var wasReady = false
+    private var practice = false
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = refresh()
     }
@@ -163,13 +164,15 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
     }
 
     fun refresh() {
-        val offline = BuildConfig.DEBUG && prefs.data.getBoolean("offline", false)
         val selected = Settings.Secure.getString(activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        val current = SetupStep.next(granted(), enabled(), offline || prefs.data.contains(prefs.provider.name),
+        val current = SetupStep.next(granted(), enabled(), prefs.data.contains(prefs.provider.name),
             selected?.let(ComponentName::unflattenFromString) == ime)
         val ready = current == SetupStep.READY
         val restoring = wasReady && step == SetupStep.SELECT && ready
-        if (ready) wasReady = true
+        if (ready && !wasReady) {
+            practice = step != null
+            wasReady = true
+        }
         // Switching to a typing keyboard for a password or a correction keeps the editor visible.
         val returning = wasReady && current == SetupStep.SELECT
         val configured = ready || returning
@@ -193,10 +196,13 @@ internal class SetupGuide(private val activity: Activity, private val prefs: Pre
             else show("기본 키보드 선택",
                 "목록에서 Givoice를 누르세요. 일반 키보드가 필요할 때는 녹음 바 왼쪽의 ⌨ 버튼을 누르면 됩니다.", "Givoice 선택하기")
             SetupStep.READY -> show("음성 입력 해보기",
-                if (offline) "개발용 테스트 중입니다. 음성을 전송하지 않고 고정 문장을 입력합니다."
-                else "아래 칸을 누른 뒤 ‘녹음’을 누르세요. 말한 뒤 ‘완료’를 누르면 여기에 글자가 나타납니다.\n${prefs.provider.name} · API 키 저장됨")
+                "아래 칸을 누른 뒤 ‘녹음’을 누르세요. 말한 뒤 ‘완료’를 누르면 여기에 글자가 나타납니다.\n${prefs.provider.name} · API 키 저장됨")
         }
-        test.visibility = if (configured) View.VISIBLE else View.GONE
+        val header = if (ready && !practice) View.GONE else View.VISIBLE
+        progress.visibility = header
+        title.visibility = header
+        detail.visibility = header
+        test.visibility = if (configured && practice) View.VISIBLE else View.GONE
         returnButton.visibility = if (configured || expanded) View.VISIBLE else View.GONE
         refreshReturnButton()
         toggle.visibility = if (configured) View.GONE else View.VISIBLE

@@ -131,11 +131,16 @@ class VoiceIme : InputMethodService() {
             if (recorder != null || busy || pending != null) {
                 cancel.lightTick()
                 abort()
-            } else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                cancelReturn()
+                startActivity(Intent(this, SettingsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }
         }
         mic = RecordButton(this)
         mic.isSoundEffectsEnabled = false
         key("녹음", "녹음", 3f, mic) {
+            cancelReturn()
             val retry = pending
             when {
                 recorder != null -> finishRecording()
@@ -156,7 +161,7 @@ class VoiceIme : InputMethodService() {
             if (recorder != null && prefs.data.getBoolean("continuous", false)) {
                 enter.lightTick()
                 finishRecording(continuous = true)
-            } else pressEnter(automatic = false)
+            } else if (!busy) pressEnter(automatic = false)
         }
         render()
         return bar
@@ -179,7 +184,6 @@ class VoiceIme : InputMethodService() {
     private fun pressEnter(automatic: Boolean) {
         val chat = if (!automatic && prefs.data.getBoolean("auto_send", false)) chatPackage() else null
         if (chat != null) {
-            if (busy) return
             val result = runCatching {
                 val field = ChatSend.focused(chat) ?: return@runCatching ChatSend.Result.NO_BUTTON
                 ChatSend.click(chat, field, null)
@@ -201,16 +205,15 @@ class VoiceIme : InputMethodService() {
         if (!::mic.isInitialized) return
         val running = recorder != null
         val next = running && prefs.data.getBoolean("continuous", false)
-        enter.text = if (next) "계속" else ""
+        enter.text = ""
         val send = supportsSend()
         enter.setBackgroundResource(when {
-            next -> 0
-            send -> R.drawable.send_key
+            next || send -> R.drawable.send_key
             else -> R.drawable.enter_key
         })
         enter.textSize = 14f
         enter.contentDescription = when {
-            next -> "입력하고 녹음 계속"
+            next -> "전송하고 녹음 계속"
             send -> "전송"
             else -> "엔터"
         }
@@ -232,7 +235,9 @@ class VoiceIme : InputMethodService() {
                 else -> Color.rgb(15, 112, 101)
             })
         }
-        cancel.text = if (running || busy || pending != null) "×" else "⚙"
+        val cancelling = running || busy || pending != null
+        cancel.text = if (cancelling) "" else "⚙"
+        cancel.setBackgroundResource(if (cancelling) R.drawable.cancel_key else 0)
         cancel.contentDescription = when {
             running -> "녹음 취소"
             busy -> "전송 취소"
@@ -256,7 +261,30 @@ class VoiceIme : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         render()
+        val field = ReturnService.takeReturn(info.packageName)
         if (password(info.inputType)) switchKeyboard()
+        else if (field != null) {
+            val session = generation
+            val input = currentInputConnection ?: return
+            val pkg = info.packageName
+            val id = info.fieldId
+            val task = Runnable {
+                returnTask = null
+                if (generation == session && power.isInteractive && isInputViewShown &&
+                    currentInputConnection === input && currentInputEditorInfo?.packageName == pkg &&
+                    currentInputEditorInfo?.fieldId == id && !busy && pending == null &&
+                    recorder == null && ReturnService.restore(field) && generation == session &&
+                    currentInputConnection === input) startRecording()
+            }
+            returnTask = task
+            main.postDelayed(task, 350)
+        }
+    }
+
+    private var returnTask: Runnable? = null
+    private fun cancelReturn() {
+        returnTask?.let { main.removeCallbacks(it) }
+        returnTask = null
     }
 
     private fun switchKeyboard() {
@@ -268,8 +296,8 @@ class VoiceIme : InputMethodService() {
             imm.showInputMethodPicker()
             return
         }
+        ReturnService.followSwitch(target.id, currentInputEditorInfo?.packageName.orEmpty())
         switchInputMethod(target.id)
-        ReturnService.followSwitch(target.id)
     }
 
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -280,7 +308,8 @@ class VoiceIme : InputMethodService() {
             message("Givoice 설정에서 마이크를 허용하세요")
             return
         }
-        offline = BuildConfig.DEBUG && prefs.data.getBoolean("offline", false)
+        offline = BuildConfig.DEBUG && currentInputEditorInfo?.packageName == packageName &&
+            currentInputEditorInfo?.privateImeOptions in setOf("Givoice.offline", "Givoice.simulate503")
         if (!offline && !prefs.data.contains(prefs.provider.name)) {
             message("Givoice 설정에서 API 키를 저장하세요")
             return
@@ -312,7 +341,7 @@ class VoiceIme : InputMethodService() {
         }
         val provider = prefs.provider
         val request = Request(provider, prefs.vocabulary(), offline, prefs.model(provider),
-            prefs.data.getBoolean("auto_send", false), encoded)
+            continuous || prefs.data.getBoolean("auto_send", false), encoded)
         if (busy || pending != null) {
             waiting.addLast(request)
             render()
@@ -368,6 +397,32 @@ class VoiceIme : InputMethodService() {
                     text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
                     input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
+                    request.autoSend && supportsSend() && generation == session && currentInputConnection === input -> {
+                        // Some editors accept SEND immediately but enable their send action
+                        // only after the next layout. Never dispatch twice.
+                        busy = true
+                        render()
+                        val pkg = currentInputEditorInfo.packageName
+                        val id = currentInputEditorInfo.fieldId
+                        main.postDelayed({
+                            if (generation != session) return@postDelayed
+                            if (!power.isInteractive) return@postDelayed abort()
+                            val ready = isInputViewShown && currentInputConnection === input &&
+                                currentInputEditorInfo?.packageName == pkg && currentInputEditorInfo?.fieldId == id &&
+                                supportsSend() && !password(currentInputEditorInfo.inputType) &&
+                                input.getTextBeforeCursor(text.length + 1, 0)?.toString() == text &&
+                                input.getTextAfterCursor(1, 0)?.isEmpty() == true &&
+                                input.getSelectedText(0).isNullOrEmpty() &&
+                                generation == session && currentInputConnection === input && power.isInteractive
+                            if (ready) pressEnter(automatic = true)
+                            else message("전송 보류 · 입력 내용을 확인하고 직접 보내세요")
+                            if (generation != session) return@postDelayed
+                            busy = false
+                            render()
+                            if (waiting.isNotEmpty()) submit(waiting.removeFirst())
+                        }, 250)
+                        return@post
+                    }
                     chat != null && field != null -> {
                         // Let the app replace its microphone with a send button after commitText.
                         busy = true
@@ -407,6 +462,7 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun abort() {
+        cancelReturn()
         if (::backspace.isInitialized) backspace.stopRepeating()
         generation++
         main.removeCallbacksAndMessages(null)

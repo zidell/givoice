@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo as Node
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import java.lang.ref.WeakReference
@@ -24,7 +25,18 @@ class ReturnService : AccessibilityService() {
         fun observe(listener: () -> Unit) { listeners[listener] = Unit }
         fun removeObserver(listener: () -> Unit) { listeners.remove(listener) }
         fun activeRoot() = active.get()?.rootInActiveWindow
-        fun followSwitch(target: String) = active.get()?.start(target)
+        fun followSwitch(target: String, pkg: String) = active.get()?.start(target, pkg)
+        fun takeReturn(pkg: String): Node? = active.get()?.consume(pkg)
+        fun restore(field: Node): Boolean {
+            val root = activeRoot() ?: return false
+            if (root.windowId != field.windowId || root.packageName != field.packageName ||
+                !field.refresh() || !field.isVisibleToUser || !field.isEnabled ||
+                !field.isEditable || field.isPassword) return false
+            if (field.isFocused) return true
+            val other = root.findFocus(Node.FOCUS_INPUT)
+            if (other != null && other != field) return false
+            return field.performAction(Node.ACTION_FOCUS) && field.refresh() && field.isFocused
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -80,9 +92,25 @@ class ReturnService : AccessibilityService() {
         scheduleRefresh()
     }
 
-    private fun start(id: String) {
+    private var tappedField: Node? = null
+    private val expire = Runnable { tappedField = null }
+
+    private fun consume(pkg: String): Node? {
+        val field = tappedField
+        tappedField = null
+        handler.removeCallbacks(expire)
+        return field?.takeIf { it.packageName == pkg }
+    }
+
+    private fun start(id: String, pkg: String) {
         clear()
         target = id
+        // Some floating editors clear focus when the new keyboard changes their height.
+        ChatSend.focused(pkg)?.let { field ->
+            handler.postDelayed({
+                if (selected() == id && keyboard() != null) restore(field)
+            }, 350)
+        }
         handler.postDelayed(refresh, 350)
     }
 
@@ -92,11 +120,18 @@ class ReturnService : AccessibilityService() {
         if (!handler.hasCallbacks(refresh)) handler.postDelayed(refresh, 100)
     }
 
-    private fun returnNow() {
-        if (selected() != voiceId && !softKeyboardController.switchToInputMethod(voiceId)) {
+    private fun returnNow(tapped: Boolean = false) {
+        val field = if (tapped) rootInActiveWindow?.packageName?.let { ChatSend.focused(it.toString()) } else null
+        clear()
+        if (selected() == voiceId) return
+        if (field != null) {
+            tappedField = field
+            handler.postDelayed(expire, 1500)
+        }
+        if (!softKeyboardController.switchToInputMethod(voiceId)) {
+            clear()
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showInputMethodPicker()
         }
-        clear()
     }
 
     private fun show(top: Int) {
@@ -126,9 +161,9 @@ class ReturnService : AccessibilityService() {
                     setStroke(3, android.graphics.Color.WHITE)
                 }
                 background = android.graphics.drawable.InsetDrawable(circle, inset)
-                contentDescription = "Givoice 복귀"
+                contentDescription = "Givoice로 돌아가 녹음 시작"
                 setPadding(0, 0, 0, 0)
-                setOnClickListener { returnNow() }
+                setOnClickListener { returnNow(tapped = true) }
                 setOnLongClickListener { clear(); dismissed = true; true }
                 wm.addView(this, layout)
             }
@@ -143,6 +178,7 @@ class ReturnService : AccessibilityService() {
     }
 
     private fun clear() {
+        tappedField = null
         target = null
         seenKeyboard = false
         dismissed = false

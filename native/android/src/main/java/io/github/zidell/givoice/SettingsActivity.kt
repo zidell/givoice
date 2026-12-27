@@ -220,8 +220,8 @@ class SettingsActivity : Activity() {
         }
         option("auto_send", "인식 후 자동 엔터")
         label("표준 전송을 우선합니다. Givoice 복귀 접근성 서비스를 켜면 여러 줄 또는 메시지 입력칸 옆의 전송 버튼도 사용할 수 있습니다. 이때 입력 내용이 인식한 문장과 일치해야 합니다. 일반 입력칸은 Enter로 동작합니다.")
-        option("continuous", "녹음 중 ‘계속’ 버튼 표시")
-        label("‘계속’을 누르면 지금까지 말한 내용을 입력하고 곧바로 다음 녹음을 시작합니다.")
+        option("continuous", "녹음 중 ‘전송하고 계속’ 버튼 표시")
+        label("종이비행기를 누르면 자동 엔터가 꺼져 있어도 이번 문장을 전송하고 다음 녹음을 시작합니다. 앱에 따라 줄이 바뀔 수 있습니다.")
         label("입력기 설정", 22f)
         label("×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 이미 서버에 도착한 음성은 회수할 수 없습니다.")
         button("마이크 권한 관리") { guide.microphone() }
@@ -237,16 +237,6 @@ class SettingsActivity : Activity() {
                         prefs.data.edit().putString("keyboard", choices[index].id).apply()
                     }.show()
             }
-        }
-        if (BuildConfig.DEBUG) {
-            column.addView(CheckBox(this).apply {
-                text = "개발용 · 녹음 후 전송 없이 고정 문장 입력"
-                isChecked = prefs.data.getBoolean("offline", false)
-                setOnCheckedChangeListener { _, checked ->
-                    prefs.data.edit().putBoolean("offline", checked).apply()
-                    guide.refresh()
-                }
-            })
         }
         label("단어 설정", 22f)
         label("인식 단어는 녹음과 함께 서비스로 보냅니다. 치환 규칙은 이 기기에서만 적용합니다.")

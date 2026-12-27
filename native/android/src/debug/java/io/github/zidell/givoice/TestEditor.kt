@@ -22,15 +22,24 @@ class TestEditor : Activity() {
             column.addView(EditText(this).apply {
                 hint = name
                 contentDescription = name
-                if (name == "Retry") privateImeOptions = "Givoice.simulate503"
+                privateImeOptions = if (name == "Retry") "Givoice.simulate503" else "Givoice.offline"
                 inputType = InputType.TYPE_CLASS_TEXT or if (name == "Password")
                     InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 if (name == "Send") {
                     setSingleLine()
                     imeOptions = EditorInfo.IME_ACTION_SEND
                     var count = 0
+                    var changed = 0L
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                        override fun afterTextChanged(s: Editable?) {
+                            if (s.toString() == "Givoice 테스트") changed = android.os.SystemClock.uptimeMillis()
+                        }
+                    })
                     setOnEditorActionListener { field, action, _ ->
                         if (action != EditorInfo.IME_ACTION_SEND || field.text.isBlank()) false
+                        else if (android.os.SystemClock.uptimeMillis() - changed < 150) true
                         else {
                             field.contentDescription = "Sent ${++count}"
                             text.clear()
@@ -41,6 +50,7 @@ class TestEditor : Activity() {
             })
         }
         val chat = EditText(this).apply {
+            privateImeOptions = "Givoice.offline"
             hint = "Chat"
             contentDescription = "Chat"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
