@@ -1,13 +1,13 @@
 package io.github.zidell.givoice
 
 import org.json.JSONObject
-import java.io.File
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.io.OutputStream
-import java.net.URI
-import java.net.HttpURLConnection
 import java.util.UUID
-import javax.net.ssl.HttpsURLConnection
 
 internal class Vocabulary(names: String, rules: String) {
     val terms = names.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -53,7 +53,7 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
     fun matches(token: String) = token.startsWith(prefix) && token.length >= 8 && token.none { it.isWhitespace() }
     val keyMask get() = prefix + "••••••••"
 
-    internal fun writeBody(out: OutputStream, boundary: String, audio: File, words: Vocabulary, model: ModelChoice) {
+    internal fun writeBody(out: OutputStream, boundary: String, audio: ByteArray, words: Vocabulary, model: ModelChoice) {
         fun line(value: String) = out.write((value + "\r\n").toByteArray())
         fun field(name: String, value: String) {
             line("--$boundary")
@@ -70,37 +70,30 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
         line("Content-Disposition: form-data; name=\"file\"; filename=\"voice.webm\"")
         line("Content-Type: audio/webm")
         line("")
-        audio.inputStream().use { it.copyTo(out) }
+        out.write(audio)
         line("")
         line("--$boundary--")
     }
 
-    internal fun transcribe(audio: File, token: String, words: Vocabulary, model: ModelChoice): String {
+    internal fun transcribe(audio: ByteArray, token: String, words: Vocabulary, model: ModelChoice,
+                            exchange: Exchange): String {
         require(matches(token))
-        val connection = URI.create(endpoint).toURL().openConnection() as HttpsURLConnection
-        return send(connection, audio, token, words, model)
+        return send(endpoint, audio, token, words, model, exchange)
     }
 
-    internal fun send(connection: HttpURLConnection, audio: File, token: String, words: Vocabulary, model: ModelChoice): String {
+    internal fun send(url: String, audio: ByteArray, token: String, words: Vocabulary, model: ModelChoice,
+                      exchange: Exchange = Exchange()): String {
         val boundary = "Givoice-" + UUID.randomUUID()
-        try {
-            with(connection) {
-                connectTimeout = 10000
-                readTimeout = 60000
-                instanceFollowRedirects = false
-                doOutput = true
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                if (this@Provider == ElevenLabs) setRequestProperty("xi-api-key", token)
-                else setRequestProperty("Authorization", "Bearer $token")
-                outputStream.use { writeBody(it, boundary, audio, words, model) }
-                val status = responseCode
-                if (status !in 200..299) throw ServiceFailure(status)
-                val body = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                return (JSONObject(body).get("text") as String).trim()
+        val body = object : RequestBody() {
+            override fun contentType() = "multipart/form-data; boundary=$boundary".toMediaType()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                writeBody(sink.outputStream(), boundary, audio, words, model)
             }
-        } finally {
-            connection.disconnect()
         }
+        val request = Request.Builder().url(url).post(body)
+        if (this == ElevenLabs) request.header("xi-api-key", token)
+        else request.header("Authorization", "Bearer $token")
+        return (JSONObject(exchange.read(request.build())).get("text") as String).trim()
     }
 }

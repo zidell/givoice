@@ -64,7 +64,11 @@ def close_keyboard():
 
 def cached_recordings():
     return len([name for name in shell("run-as", APP, "ls", "cache").splitlines()
-                if name.startswith("voice-") and name.endswith(".webm")])
+                if name.startswith("voice-") and name.endswith((".webm", ".m4a"))])
+
+
+def recording():
+    return "(running)" in shell("cmd", "appops", "get", APP, "RECORD_AUDIO")
 
 
 if adb("emu", "avd", "name").splitlines()[0] != "Givoice35":
@@ -166,8 +170,8 @@ time.sleep(0.7)
 for retry in (False, True):
     shell("input", "swipe", "535", "2135", "535", "2135", "1400")
     time.sleep(0.8)
-    if cached_recordings() != 1:
-        raise RuntimeError("Expected one pending recording after simulated HTTP 503")
+    if cached_recordings():
+        raise RuntimeError("A retry must stay in memory")
     if retry:
         tap(535, 2135)
     else:
@@ -238,3 +242,28 @@ if continuous and auto_send:
     time.sleep(1)
     field_value("Chat sent 2")
     print("PASS: continuous recording across editor restart and toolbar send below input")
+
+for keep_recording in ([False, True] if continuous else [False]):
+    shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
+    time.sleep(1)
+    tap_field("Message")
+    window("INPUT_METHOD")
+    tap(535, 2135)
+    wait_for(recording, "The microphone never started")
+    if keep_recording:
+        time.sleep(0.6)
+        tap(995, 2135)
+        time.sleep(1)
+        wait_for(recording, "The next recording never started")
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    try:
+        wait_for(lambda: not recording(), "Screen off must release the microphone")
+        if cached_recordings():
+            raise RuntimeError("Audio persisted after sleep")
+    finally:
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")
+    time.sleep(1)
+    if recording():
+        raise RuntimeError("Wake must not restart capture")
+print("PASS: screen off cancels capture and wake leaves microphone off")

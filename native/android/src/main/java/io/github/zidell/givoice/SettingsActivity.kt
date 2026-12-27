@@ -114,7 +114,7 @@ class SettingsActivity : Activity() {
             setOnClickListener { action() }
         })
         label("Givoice", 30f)
-        label("한국어 음성 입력 · 녹음을 마치면 선택한 서비스로 음성을 전송합니다. 녹음 중 ×는 녹음을 취소하고 전송 후 ×는 결과만 무시합니다.")
+        label("한국어 음성 입력 · 녹음을 마치면 선택한 서비스로 음성을 전송합니다. ×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 서버에 이미 도착한 음성은 회수할 수 없습니다.")
         val providers = Spinner(this).apply {
             adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 Provider.entries.map { it.name })
@@ -157,8 +157,8 @@ class SettingsActivity : Activity() {
         }
         option("auto_send", "인식 후 자동 엔터")
         label("표준 전송을 우선합니다. Givoice 복귀 접근성 서비스를 켜면 여러 줄 또는 메시지 입력칸 옆의 전송 버튼도 사용할 수 있습니다. 이때 입력 내용이 인식한 문장과 일치해야 합니다. 일반 입력칸은 Enter로 동작합니다.")
-        option("continuous", "녹음 중 ‘다음’ 버튼 표시")
-        label("‘다음’을 누르면 지금까지 말한 내용을 입력하고 곧바로 다음 녹음을 시작합니다.")
+        option("continuous", "녹음 중 ‘계속’ 버튼 표시")
+        label("‘계속’을 누르면 지금까지 말한 내용을 입력하고 곧바로 다음 녹음을 시작합니다.")
         label("입력기 설정", 22f)
         button("마이크 권한 허용") {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)

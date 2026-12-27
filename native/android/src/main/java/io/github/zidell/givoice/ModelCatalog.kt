@@ -1,9 +1,7 @@
 package io.github.zidell.givoice
 
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URI
-import javax.net.ssl.HttpsURLConnection
+import okhttp3.Request
 
 internal data class ModelChoice(val id: String, val noVerbatim: Boolean = true) {
     val supportsNoVerbatim get() = id in setOf("scribe_v3", "scribe_v2", "scribe_v2_medical")
@@ -13,30 +11,22 @@ internal object ModelCatalog {
     private val dated = Regex("-[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     private val scribe = Regex("scribe_[a-z0-9_]+")
 
-    fun fetch(provider: Provider, token: String): List<String> {
+    fun fetch(provider: Provider, token: String, exchange: Exchange): List<String> {
         val endpoint = when (provider) {
             Provider.OpenAI -> "https://api.openai.com/v1/models"
             Provider.Groq -> "https://api.groq.com/openai/v1/models"
             Provider.ElevenLabs -> "https://api.elevenlabs.io/openapi.json"
         }
-        return read(URI.create(endpoint).toURL().openConnection() as HttpsURLConnection, provider, token)
+        return read(endpoint, provider, token, exchange)
     }
 
-    fun read(connection: HttpURLConnection, provider: Provider, token: String): List<String> {
-        try {
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.instanceFollowRedirects = false
-            if (provider != Provider.ElevenLabs) {
-                require(provider.matches(token))
-                connection.setRequestProperty("Authorization", "Bearer $token")
-            }
-            val status = connection.responseCode
-            if (status !in 200..299) throw ServiceFailure(status)
-            return parse(provider, JSONObject(connection.inputStream.bufferedReader().use { it.readText() }))
-        } finally {
-            connection.disconnect()
+    fun read(endpoint: String, provider: Provider, token: String, exchange: Exchange = Exchange()): List<String> {
+        val request = Request.Builder().url(endpoint)
+        if (provider != Provider.ElevenLabs) {
+            require(provider.matches(token))
+            request.header("Authorization", "Bearer $token")
         }
+        return parse(provider, JSONObject(exchange.read(request.build(), 20)))
     }
 
     fun parse(provider: Provider, root: JSONObject): List<String> {

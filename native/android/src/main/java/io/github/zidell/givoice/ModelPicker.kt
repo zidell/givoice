@@ -7,7 +7,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.*
-import java.util.concurrent.Executors
 
 internal class ModelPicker(
     private val activity: Activity,
@@ -23,7 +22,7 @@ internal class ModelPicker(
         text = "군더더기 말 제거"
         isChecked = prefs.model(Provider.ElevenLabs).noVerbatim
     }
-    private val worker = Executors.newFixedThreadPool(2)
+    private val worker = RequestWorker()
     private val main = Handler(Looper.getMainLooper())
     private val drafts = mutableMapOf<Provider, String>()
     private var revision = 0
@@ -58,6 +57,7 @@ internal class ModelPicker(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable) {
+                worker.cancel()
                 revision++
                 main.removeCallbacks(delayed)
                 status.text = "키 변경 후 모델을 확인합니다."
@@ -96,6 +96,7 @@ internal class ModelPicker(
 
     fun refresh() {
         main.removeCallbacks(delayed)
+        worker.cancel()
         val request = ++revision
         val source = provider
         val draft = secret.text.toString().trim()
@@ -105,11 +106,12 @@ internal class ModelPicker(
             return
         }
         status.setText(R.string.models_loading)
-        worker.execute {
+        worker.execute { exchange ->
             val result = runCatching {
                 val key = if (source == Provider.ElevenLabs) "" else draft.ifEmpty { prefs.token(source) }
-                ModelCatalog.fetch(source, key)
+                ModelCatalog.fetch(source, key, exchange)
             }
+            if (exchange.cancelled) return@execute
             main.post {
                 if (request != revision || activity.isDestroyed) return@post
                 val ids = result.getOrNull()
@@ -148,6 +150,6 @@ internal class ModelPicker(
     fun close() {
         revision++
         main.removeCallbacksAndMessages(null)
-        worker.shutdownNow()
+        worker.close()
     }
 }

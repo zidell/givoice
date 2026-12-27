@@ -1,7 +1,11 @@
 package io.github.zidell.givoice
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
+import android.os.PowerManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
@@ -17,8 +21,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
-import java.io.File
-import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 internal fun View.lightTick() {
@@ -39,13 +41,28 @@ internal fun password(type: Int): Boolean {
 
 class VoiceIme : InputMethodService() {
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = RequestWorker()
+    private val power by lazy { requireNotNull(getSystemService(PowerManager::class.java)) }
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) abort()
+        }
+    }
     private val prefs by lazy { Preferences(this) }
     private lateinit var cues: RecordingCues
 
     override fun onCreate() {
         super.onCreate()
         cues = RecordingCues(this)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screen, filter)
+        // Remove orphaned cache entries from versions that wrote audio to disk.
+        val directory = cacheDir
+        Thread({
+            directory.listFiles()?.filter { it.name.matches(Regex("voice-[0-9]+[.](webm|m4a)")) }
+                ?.forEach { it.delete() }
+        }, "Givoice cache cleanup").start()
     }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
     private lateinit var mic: RecordButton
@@ -53,11 +70,10 @@ class VoiceIme : InputMethodService() {
     private lateinit var enter: Button
     private lateinit var backspace: BackspaceButton
     private var recorder: AudioCapture? = null
-    private var file: File? = null
     private var busy = false
     private var offline = false
     private data class Request(
-        val audio: File, val provider: Provider, val words: Vocabulary, val local: Boolean,
+        val provider: Provider, val words: Vocabulary, val local: Boolean,
         val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>
     )
     private val waiting = ArrayDeque<Request>()
@@ -185,7 +201,7 @@ class VoiceIme : InputMethodService() {
         if (!::mic.isInitialized) return
         val running = recorder != null
         val next = running && prefs.data.getBoolean("continuous", false)
-        enter.text = if (next) "다음" else ""
+        enter.text = if (next) "계속" else ""
         val send = supportsSend()
         enter.setBackgroundResource(when {
             next -> 0
@@ -194,7 +210,7 @@ class VoiceIme : InputMethodService() {
         })
         enter.textSize = 14f
         enter.contentDescription = when {
-            next -> "입력하고 다음 녹음"
+            next -> "입력하고 녹음 계속"
             send -> "전송"
             else -> "엔터"
         }
@@ -219,7 +235,7 @@ class VoiceIme : InputMethodService() {
         cancel.text = if (running || busy || pending != null) "×" else "⚙"
         cancel.contentDescription = when {
             running -> "녹음 취소"
-            busy -> "결과 무시"
+            busy -> "전송 취소"
             pending != null -> "녹음 삭제"
             else -> "설정"
         }
@@ -259,7 +275,7 @@ class VoiceIme : InputMethodService() {
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     private fun startRecording(continuous: Boolean = false) {
-        if ((busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
+        if (!power.isInteractive || (busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             message("Givoice 설정에서 마이크를 허용하세요")
             return
@@ -270,8 +286,6 @@ class VoiceIme : InputMethodService() {
             return
         }
         try {
-            val audio = File.createTempFile("voice-", ".webm", cacheDir)
-            file = audio
             recorder = AudioCapture().apply { start() }
             if (!continuous) cues.started()
             main.post(meter)
@@ -285,21 +299,19 @@ class VoiceIme : InputMethodService() {
 
     private fun finishRecording(continuous: Boolean = false) {
         val device = recorder ?: return
-        val audio = file ?: return
+        if (!power.isInteractive) return abort()
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)
         val encoded = runCatching { device.stop() }.getOrNull()
         cues.finished(continuous)
         recorder = null
-        file = null
         if (encoded == null) {
-            audio.delete()
             render()
             message("녹음이 너무 짧거나 중단되었습니다")
             return
         }
         val provider = prefs.provider
-        val request = Request(audio, provider, prefs.vocabulary(), offline, prefs.model(provider),
+        val request = Request(provider, prefs.vocabulary(), offline, prefs.model(provider),
             prefs.data.getBoolean("auto_send", false), encoded)
         if (busy || pending != null) {
             waiting.addLast(request)
@@ -317,26 +329,26 @@ class VoiceIme : InputMethodService() {
         busy = true
         render()
         val session = generation
-        val (audio, provider, words, local) = request
-        worker.execute {
+        val (provider, words, local) = request
+        worker.execute { exchange ->
             val result = runCatching {
                 check(generation == session)
                 val bytes = request.encoded.get()
                 check(generation == session)
                 // Offline UI tests intentionally simulate transcription even on a silent emulator.
                 if (!local && bytes.isEmpty()) return@runCatching null
-                if (audio.length() == 0L) audio.writeBytes(bytes)
-                check(generation == session)
+                check(power.isInteractive && !exchange.cancelled)
                 if (simulateFailure) throw ServiceFailure(503)
                 val raw = if (local) "Givoice 테스트"
-                    else provider.transcribe(audio, prefs.token(provider), words, request.model)
+                    else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
                 words.applyTo(raw)
             }
+            if (generation != session || exchange.cancelled) return@execute
             main.post {
-                val current = generation == session && isInputViewShown &&
+                val current = generation == session && power.isInteractive && isInputViewShown &&
                     !password(currentInputEditorInfo?.inputType ?: 0)
                 val error = result.exceptionOrNull()
-                if (current && error != null && retryable(error)) pending = request else audio.delete()
+                if (current && error != null && retryable(error)) pending = request
                 if (generation != session) return@post
                 busy = false
                 render()
@@ -362,6 +374,7 @@ class VoiceIme : InputMethodService() {
                         render()
                         fun attempt(last: Boolean) {
                             if (generation == session) {
+                                if (!power.isInteractive) return abort()
                                 val outcome = if (currentInputConnection === input &&
                                     isInputViewShown && chatPackage() == chat) runCatching {
                                         ChatSend.click(chat, field, text)
@@ -396,17 +409,13 @@ class VoiceIme : InputMethodService() {
     private fun abort() {
         if (::backspace.isInitialized) backspace.stopRepeating()
         generation++
-        main.removeCallbacks(timeout)
-        main.removeCallbacks(meter)
-        pending?.audio?.delete()
-        waiting.forEach { it.audio.delete() }
+        main.removeCallbacksAndMessages(null)
+        worker.cancel()
         waiting.clear()
         pending = null
         runCatching { recorder?.stop(cancel = true) }
-        if (recorder != null) cues.finished(false)
+        if (recorder != null && power.isInteractive) cues.finished(false)
         recorder = null
-        file?.delete()
-        file = null
         busy = false
         render()
     }
@@ -423,7 +432,8 @@ class VoiceIme : InputMethodService() {
 
     override fun onDestroy() {
         abort()
-        worker.shutdown()
+        unregisterReceiver(screen)
+        worker.close()
         cues.release()
         super.onDestroy()
     }
