@@ -45,12 +45,14 @@ internal fun retryable(error: Throwable): Boolean = when (error) {
     else -> false
 }
 
-enum class Provider(val endpoint: String, val model: String) {
-    Groq("https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo"),
-    OpenAI("https://api.openai.com/v1/audio/transcriptions", "gpt-4o-mini-transcribe"),
-    ElevenLabs("https://api.elevenlabs.io/v1/speech-to-text", "scribe_v2");
+enum class Provider(val endpoint: String, val preferred: String, private val prefix: String) {
+    Groq("https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo", "gsk_"),
+    OpenAI("https://api.openai.com/v1/audio/transcriptions", "gpt-transcribe", "sk-"),
+    ElevenLabs("https://api.elevenlabs.io/v1/speech-to-text", "scribe_v3", "sk_");
 
-    internal fun writeBody(out: OutputStream, boundary: String, audio: File, words: Vocabulary) {
+    fun matches(token: String) = token.startsWith(prefix) && token.length >= 8 && token.none { it.isWhitespace() }
+
+    internal fun writeBody(out: OutputStream, boundary: String, audio: File, words: Vocabulary, model: ModelChoice) {
         fun line(value: String) = out.write((value + "\r\n").toByteArray())
         fun field(name: String, value: String) {
             line("--$boundary")
@@ -58,7 +60,8 @@ enum class Provider(val endpoint: String, val model: String) {
             line("")
             line(value)
         }
-        field(if (this == ElevenLabs) "model_id" else "model", model)
+        field(if (this == ElevenLabs) "model_id" else "model", model.id)
+        if (this == ElevenLabs && model.supportsNoVerbatim) field("no_verbatim", model.noVerbatim.toString())
         field(if (this == ElevenLabs) "language_code" else "language", "ko")
         if (this == ElevenLabs) words.terms.forEach { field("keyterms", it) }
         else if (words.terms.isNotEmpty()) field("prompt", words.prompt)
@@ -71,12 +74,13 @@ enum class Provider(val endpoint: String, val model: String) {
         line("--$boundary--")
     }
 
-    internal fun transcribe(audio: File, token: String, words: Vocabulary): String {
+    internal fun transcribe(audio: File, token: String, words: Vocabulary, model: ModelChoice): String {
+        require(matches(token))
         val connection = URI.create(endpoint).toURL().openConnection() as HttpsURLConnection
-        return send(connection, audio, token, words)
+        return send(connection, audio, token, words, model)
     }
 
-    internal fun send(connection: HttpURLConnection, audio: File, token: String, words: Vocabulary): String {
+    internal fun send(connection: HttpURLConnection, audio: File, token: String, words: Vocabulary, model: ModelChoice): String {
         val boundary = "Givoice-" + UUID.randomUUID()
         try {
             with(connection) {
@@ -88,7 +92,7 @@ enum class Provider(val endpoint: String, val model: String) {
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 if (this@Provider == ElevenLabs) setRequestProperty("xi-api-key", token)
                 else setRequestProperty("Authorization", "Bearer $token")
-                outputStream.use { writeBody(it, boundary, audio, words) }
+                outputStream.use { writeBody(it, boundary, audio, words, model) }
                 val status = responseCode
                 if (status !in 200..299) throw ServiceFailure(status)
                 val body = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }

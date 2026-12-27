@@ -2,7 +2,10 @@
 
 The [Android prototype](../native/android/README.md) uses its own settings
 activity and Android Keystore. Do not copy desktop credentials or TOML files
-to a device. The rest of this document covers the three desktop apps.
+to a device. Refresh models in the app and save the selected service, model
+and key together. The app stores the model per provider. Auto Enter and the
+continuous recording button are separate opt-in switches that take effect
+immediately. The rest of this document covers the three desktop apps.
 
 The complete, offline settings guide is [readme.txt](readme.txt). The same file is
 included in installed apps:

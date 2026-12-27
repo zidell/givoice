@@ -34,9 +34,17 @@ class Preferences(context: Context) {
         }
     }
 
-    fun save(provider: Provider, value: String) {
+    internal fun model(provider: Provider) = ModelChoice(
+        data.getString("model.${provider.name}", null) ?: provider.preferred,
+        data.getBoolean("no_verbatim", true)
+    )
+
+    internal fun save(provider: Provider, value: String, model: ModelChoice) {
         val edit = data.edit().putString("provider", provider.name)
+            .putString("model.${provider.name}", model.id)
+        if (provider == Provider.ElevenLabs) edit.putBoolean("no_verbatim", model.noVerbatim)
         if (value.isNotEmpty()) {
+            require(provider.matches(value))
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val bytes = cipher.iv + cipher.doFinal(value.toByteArray())
@@ -60,6 +68,13 @@ internal fun Context.typingKeyboards() =
     }
 
 class SettingsActivity : Activity() {
+    private lateinit var catalog: ModelPicker
+
+    override fun onDestroy() {
+        if (::catalog.isInitialized) catalog.close()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -102,7 +117,7 @@ class SettingsActivity : Activity() {
         label("한국어 음성 입력 · 녹음을 마치면 선택한 서비스로 음성을 전송합니다. 녹음 중 ×는 녹음을 취소하고 전송 후 ×는 결과만 무시합니다.")
         val providers = Spinner(this).apply {
             adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item,
-                Provider.entries.map { it.name + " · " + it.model })
+                Provider.entries.map { it.name })
             setSelection(prefs.provider.ordinal)
         }
         column.addView(providers)
@@ -113,11 +128,21 @@ class SettingsActivity : Activity() {
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         column.addView(secret)
-        button("서비스와 키 저장") {
-            val ok = runCatching { prefs.save(Provider.entries[providers.selectedItemPosition], secret.text.toString().trim()) }.isSuccess
-            secret.text.clear()
-            Toast.makeText(this, if (ok) "저장했습니다" else "키 저장 실패", Toast.LENGTH_SHORT).show()
+        catalog = ModelPicker(this, prefs, providers, secret, column)
+        button("모델 새로고침") { catalog.refresh() }
+        button("서비스 · 모델 · 키 저장") { catalog.save() }
+        label("음성 입력", 22f)
+        fun option(name: String, title: String) {
+            column.addView(CheckBox(this).apply {
+                text = title
+                isChecked = prefs.data.getBoolean(name, false)
+                setOnCheckedChangeListener { _, checked -> prefs.data.edit().putBoolean(name, checked).apply() }
+            })
         }
+        option("auto_send", "인식 후 자동 엔터")
+        label("전송을 지원하는 입력칸에서는 바로 전송합니다. 그 외에는 앱의 Enter 동작을 실행합니다.")
+        option("continuous", "녹음 중 ‘다음’ 버튼 표시")
+        label("‘다음’을 누르면 지금까지 말한 내용을 입력하고 곧바로 다음 녹음을 시작합니다.")
         label("입력기 설정", 22f)
         button("마이크 권한 허용") {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)

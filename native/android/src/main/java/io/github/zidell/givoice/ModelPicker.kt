@@ -1,0 +1,139 @@
+package io.github.zidell.givoice
+
+import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.*
+import java.util.concurrent.Executors
+
+internal class ModelPicker(
+    private val activity: Activity,
+    private val prefs: Preferences,
+    private val providers: Spinner,
+    private val secret: EditText,
+    column: LinearLayout
+) {
+    private val models = Spinner(activity)
+    private val status = TextView(activity)
+    private val clean = CheckBox(activity).apply {
+        text = "군더더기 말 제거"
+        isChecked = prefs.model(Provider.ElevenLabs).noVerbatim
+    }
+    private val worker = Executors.newFixedThreadPool(2)
+    private val main = Handler(Looper.getMainLooper())
+    private val drafts = mutableMapOf<Provider, String>()
+    private var revision = 0
+    private var provider = prefs.provider
+    private var placeholder = false
+    private val selected get() = models.selectedItem as? String
+    private val delayed = Runnable { refresh() }
+
+    private fun listener(action: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
+        override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) = action(pos)
+        override fun onNothingSelected(parent: AdapterView<*>) = Unit
+    }
+
+    init {
+        column.addView(models)
+        column.addView(status)
+        column.addView(clean)
+        models.onItemSelectedListener = listener {
+            clean.visibility = if (provider == Provider.ElevenLabs &&
+                ModelChoice(selected.orEmpty()).supportsNoVerbatim) View.VISIBLE else View.GONE
+        }
+        providers.onItemSelectedListener = listener { index ->
+            val next = Provider.entries[index]
+            if (provider != next) {
+                choice()?.let { drafts[provider] = it }
+                provider = next
+                secret.text.clear()
+                showStored()
+            }
+        }
+        secret.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable) {
+                revision++
+                main.removeCallbacks(delayed)
+                status.text = "키 변경 후 모델을 확인합니다."
+                main.postDelayed(delayed, 700)
+            }
+        })
+        showStored()
+    }
+
+    private fun choice() = selected?.takeUnless { placeholder && models.selectedItemPosition == 0 }
+
+    private fun display(ids: List<String>, wanted: String) {
+        placeholder = wanted !in ids
+        val entries = if (placeholder) listOf("모델을 선택하세요") + ids else ids
+        models.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, entries)
+        models.setSelection(entries.indexOf(wanted).coerceAtLeast(0))
+    }
+
+    private fun showStored() {
+        val wanted = drafts[provider] ?: prefs.model(provider).id
+        display(listOf(wanted), wanted)
+        refresh()
+    }
+
+    fun refresh() {
+        main.removeCallbacks(delayed)
+        val request = ++revision
+        val source = provider
+        val draft = secret.text.toString().trim()
+        if (source != Provider.ElevenLabs && !source.matches(draft) &&
+            (draft.isNotEmpty() || !prefs.data.contains(source.name))) {
+            status.setText(R.string.models_need_key)
+            return
+        }
+        status.setText(R.string.models_loading)
+        worker.execute {
+            val result = runCatching {
+                val key = if (source == Provider.ElevenLabs) "" else draft.ifEmpty { prefs.token(source) }
+                ModelCatalog.fetch(source, key)
+            }
+            main.post {
+                if (request != revision || activity.isDestroyed) return@post
+                val ids = result.getOrNull()
+                if (ids == null) {
+                    val code = (result.exceptionOrNull() as? ServiceFailure)?.status
+                    status.text = if (code == null) activity.getString(R.string.models_error)
+                        else activity.getString(R.string.models_http_error, code)
+                } else {
+                    val wanted = choice() ?: prefs.model(source).id
+                    display(ids, wanted)
+                    status.text = if (placeholder) "$wanted 모델이 없습니다. 전사 모델을 선택하세요."
+                        else "전사 모델 ${ids.size}개"
+                }
+            }
+        }
+    }
+
+    fun save() {
+        val id = choice() ?: return toast("전사 모델을 선택하세요")
+        val key = secret.text.toString().trim()
+        if (key.isNotEmpty() && !provider.matches(key)) {
+            secret.error = "선택한 서비스의 API 키를 확인하세요"
+            return
+        }
+        if (runCatching { prefs.save(provider, key, ModelChoice(id, clean.isChecked)) }.isFailure) {
+            return toast("저장 실패")
+        }
+        secret.text.clear()
+        refresh()
+        toast("저장했습니다")
+    }
+
+    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+
+    fun close() {
+        revision++
+        main.removeCallbacksAndMessages(null)
+        worker.shutdownNow()
+    }
+}

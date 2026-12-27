@@ -1,5 +1,6 @@
 """Exercise only the dedicated API 35 Pixel 5 AVD with offline mode enabled."""
 import subprocess
+import re
 import time
 from xml.etree import ElementTree
 
@@ -37,6 +38,17 @@ def tap(x, y):
     shell("input", "tap", str(x), str(y))
 
 
+def editor():
+    shell("uiautomator", "dump", "/data/local/tmp/givoice.xml")
+    return ElementTree.fromstring(adb("exec-out", "cat", "/data/local/tmp/givoice.xml"))
+
+
+def tap_field(name):
+    node = next(n for n in editor().iter("node") if n.get("content-desc") == name)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+    tap((x1 + x2) // 2, (y1 + y2) // 2)
+
+
 def close_keyboard():
     shell("input", "keyevent", "4")
     selected(VOICE)
@@ -57,6 +69,12 @@ if APP + "/.ReturnService" not in shell("settings", "get", "secure", "enabled_ac
 # Read only the offline flag inside the debug sandbox. Never print preferences.
 if shell("run-as", APP, "grep", "-c", "'name=\"offline\" value=\"true\"'", "shared_prefs/voice.xml") != "1":
     raise RuntimeError("Enable offline testing first")
+def enabled(name):
+    return shell("run-as", APP, "grep", "-c", f"'name=\"{name}\" value=\"true\"'", "shared_prefs/voice.xml", "||", "true") == "1"
+
+
+auto_send = enabled("auto_send")
+continuous = enabled("continuous")
 shell("input", "keyevent", "KEYCODE_WAKEUP")
 shell("wm", "dismiss-keyguard")
 shell("ime", "set", VOICE)
@@ -98,7 +116,7 @@ tap(535, 2135)
 time.sleep(1)
 tap(535, 2135)
 time.sleep(1)
-tap(180, 600)
+tap_field("Retry")
 time.sleep(0.7)
 for retry in (False, True):
     shell("input", "swipe", "535", "2135", "535", "2135", "1400")
@@ -108,17 +126,31 @@ for retry in (False, True):
     if retry:
         tap(535, 2135)
     else:
-        tap(180, 345)
+        tap_field("Other")
     wait_for(lambda: cached_recordings() == 0, "Temporary recording was not removed")
     if not retry:
-        tap(180, 600)
+        tap_field("Retry")
         time.sleep(0.7)
-shell("uiautomator", "dump", "/data/local/tmp/givoice.xml")
-root = ElementTree.fromstring(adb("exec-out", "cat", "/data/local/tmp/givoice.xml"))
+if continuous:
+    tap_field("Send")
+    time.sleep(1)
+    tap(535, 2135)
+    time.sleep(1)
+    tap(995, 2135)
+    time.sleep(1.5)
+    tap(535, 2135)
+    time.sleep(1)
+root = editor()
 field = next(n for n in root.iter("node") if n.get("content-desc") == "Message")
-if field.get("text") != "Givoice 테스트" * 2:
+expected = "Givoice 테스트" + ("\n" if auto_send else "")
+if field.get("text") != expected * 2:
     raise RuntimeError("Expected exactly two offline results")
 retried = next(n for n in root.iter("node") if n.get("content-desc") == "Retry")
-if retried.get("text") != "Givoice 테스트":
+if retried.get("text") != expected:
     raise RuntimeError("Expected exactly one result after retry")
+if continuous:
+    send = next(n for n in root.iter("node") if n.get("content-desc") == ("Sent 2" if auto_send else "Send"))
+    if not auto_send and send.get("text") != "Givoice 테스트" * 2:
+        raise RuntimeError("Expected two turns without auto-send")
+    print("PASS: continuous recording, auto-send =", auto_send)
 print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")
