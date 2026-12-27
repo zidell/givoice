@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+}
+
+def cues = layout.buildDirectory.dir('generated/recordingCues')
+def notices = layout.buildDirectory.dir('generated/audioNotices')
+def prepareAudioNotices = tasks.register('prepareAudioNotices', Sync) {
+    from('../shared/audio/THIRD_PARTY_NOTICES.txt')
+    into(notices)
+}
+def prepareRecordingCues = tasks.register('prepareRecordingCues', Sync) {
+    from('../../assets') {
+        include 'recording-start.wav', 'recording-stop.wav', 'recording-space.wav'
+        rename { it.replace('-', '_') }
+    }
+    into(cues.map { it.dir('raw') })
+}
+
+android {
+    ndkVersion '27.0.12077973'
+    externalNativeBuild.cmake {
+        path file('CMakeLists.txt')
+        version '3.22.1'
+    }
+    sourceSets.main.res.srcDir(cues)
+    sourceSets.main.assets.srcDir(notices)
+    sourceSets.androidTest.assets.srcDir('../shared/audio/tests/data')
+    namespace 'io.github.zidell.givoice'
+    compileSdk 35
+    defaultConfig {
+        testInstrumentationRunner "io.github.zidell.givoice.AudioChecks"
+        externalNativeBuild.cmake.arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+        applicationId 'io.github.zidell.givoice'
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+tasks.named('preBuild').configure { dependsOn(prepareRecordingCues, prepareAudioNotices) }
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+}

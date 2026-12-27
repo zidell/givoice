@@ -1,0 +1,11 @@
+<resources>
+    <string name="cue_volume">녹음 효과음 %1$d%%</string>
+    <string name="key_saved">%1$s · 저장됨</string>
+    <string name="issue_key">%1$s 가입 및 API 키 발급 ↗</string>
+    <string name="key_missing">API 키 미설정 · 키 입력</string>
+    <string name="models_need_key">이 서비스의 API 키를 입력하면 모델을 조회합니다.</string>
+    <string name="models_loading">전사 모델 조회 중…</string>
+    <string name="models_error">조회 실패 · 기존 선택 유지</string>
+    <string name="models_http_error">조회 실패 (HTTP %1$d) · 기존 선택 유지</string>
+    <string name="return_description">일반 키보드 위에 복귀 버튼을 표시합니다. Givoice에서 엔터를 누르거나 자동 엔터를 켜면 현재 입력 내용과 주변 버튼을 기기에서 확인해 전송 버튼을 누릅니다.</string>
+</resources>

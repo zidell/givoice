@@ -1,0 +1,440 @@
+package io.github.zidell.givoice
+
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.content.Intent
+import android.os.PowerManager
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.Toast
+import java.util.concurrent.Future
+
+internal fun View.lightTick() {
+    val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        else HapticFeedbackConstants.CLOCK_TICK
+    performHapticFeedback(tick)
+}
+
+internal fun password(type: Int): Boolean {
+    val variant = type and InputType.TYPE_MASK_VARIATION
+    return when (type and InputType.TYPE_MASK_CLASS) {
+        InputType.TYPE_CLASS_NUMBER -> variant == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        InputType.TYPE_CLASS_TEXT -> variant in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+        else -> false
+    }
+}
+
+class VoiceIme : InputMethodService() {
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = RequestWorker()
+    private val power by lazy { requireNotNull(getSystemService(PowerManager::class.java)) }
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) abort()
+        }
+    }
+    private val prefs by lazy { Preferences(this) }
+    private lateinit var cues: RecordingCues
+
+    override fun onCreate() {
+        super.onCreate()
+        cues = RecordingCues(this)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screen, filter)
+        // Remove orphaned cache entries from versions that wrote audio to disk.
+        val directory = cacheDir
+        Thread({
+            directory.listFiles()?.filter { it.name.matches(Regex("voice-[0-9]+[.](webm|m4a)")) }
+                ?.forEach { it.delete() }
+        }, "Givoice cache cleanup").start()
+    }
+    private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
+    private lateinit var mic: RecordButton
+    private lateinit var cancel: Button
+    private lateinit var enter: Button
+    private lateinit var backspace: BackspaceButton
+    private var recorder: AudioCapture? = null
+    private var busy = false
+    private var offline = false
+    private data class Request(
+        val provider: Provider, val words: Vocabulary, val local: Boolean,
+        val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>
+    )
+    private val waiting = ArrayDeque<Request>()
+    private var pending: Request? = null
+    @Volatile private var generation = 0
+    private val timeout = Runnable { finishRecording() }
+    private val meter = object : Runnable {
+        override fun run() {
+            val active = recorder ?: return
+            if (active.failed) {
+                abort()
+                message("녹음 처리 실패 · 음성을 전송하지 않았습니다")
+                return
+            }
+            mic.sample(active.spectrum())
+            main.postDelayed(this, 80)
+        }
+    }
+
+    override fun onEvaluateFullscreenMode() = false
+
+    override fun onCreateInputView(): View {
+        val gap = (6 * resources.displayMetrics.density).toInt()
+        val vertical = (12 * resources.displayMetrics.density).toInt()
+        val bar = LinearLayout(this).apply {
+            setBackgroundColor(Color.rgb(26, 32, 43))
+            setPadding(gap, vertical, gap, vertical)
+            setOnApplyWindowInsetsListener { view, insets ->
+                val nav = (view.rootWindowInsets ?: insets)
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
+                view.setPadding(gap + nav.left, vertical, gap + nav.right, vertical + nav.bottom)
+                insets
+            }
+        }
+        fun key(title: String, description: String, weight: Float = 1f, control: Button = Button(this), action: () -> Unit): Button {
+            val button = control.apply {
+                text = title
+                contentDescription = description
+                textSize = 18f
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, 0, 0)
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { action() }
+            }
+            val params = LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), weight)
+            if (button is RecordButton) params.setMargins(gap, 0, gap, 0)
+            bar.addView(button, params)
+            return button
+        }
+        key("⌨", "일반 키보드") { switchKeyboard() }.setOnLongClickListener {
+            imm.showInputMethodPicker()
+            true
+        }
+        cancel = key("⚙", "설정") {
+            if (recorder != null || busy || pending != null) {
+                cancel.lightTick()
+                abort()
+            } else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        mic = RecordButton(this)
+        mic.isSoundEffectsEnabled = false
+        key("녹음", "녹음", 3f, mic) {
+            val retry = pending
+            when {
+                recorder != null -> finishRecording()
+                busy -> Unit
+                retry != null -> submit(retry)
+                else -> startRecording()
+            }
+        }
+        mic.begin = { mic.performClick(); recorder != null }
+        mic.cancelRecording = ::abort
+        backspace = BackspaceButton(this)
+        key("⌫", "지우기", control = backspace) {
+            val input = currentInputConnection ?: return@key
+            if (input.getSelectedText(0).isNullOrEmpty()) input.deleteSurroundingTextInCodePoints(1, 0)
+            else input.commitText("", 1)
+        }
+        enter = key("", "입력") {
+            if (recorder != null && prefs.data.getBoolean("continuous", false)) {
+                enter.lightTick()
+                finishRecording(continuous = true)
+            } else pressEnter(automatic = false)
+        }
+        render()
+        return bar
+    }
+
+    private fun supportsSend(): Boolean =
+        (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND
+
+    private fun chatPackage(): String? {
+        val info = currentInputEditorInfo ?: return null
+        if (supportsSend() || password(info.inputType) ||
+            info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT ||
+            info.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH ||
+            (info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0 &&
+                info.inputType and InputType.TYPE_MASK_VARIATION != InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE))
+            return null
+        return info.packageName
+    }
+
+    private fun pressEnter(automatic: Boolean) {
+        val chat = if (!automatic && prefs.data.getBoolean("auto_send", false)) chatPackage() else null
+        if (chat != null) {
+            if (busy) return
+            val result = runCatching {
+                val field = ChatSend.focused(chat) ?: return@runCatching ChatSend.Result.NO_BUTTON
+                ChatSend.click(chat, field, null)
+            }.getOrDefault(ChatSend.Result.HOLD)
+            if (result == ChatSend.Result.HOLD) message("전송 보류 · 앱에서 직접 보내세요")
+            if (result != ChatSend.Result.NO_BUTTON) return
+        }
+        when {
+            supportsSend() -> {
+                // Dispatch once. An accepted command does not confirm delivery.
+                if (currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_SEND) != true)
+                    message("전송 요청 실패 · 앱의 전송 버튼을 사용하세요")
+            }
+            automatic || !sendDefaultEditorAction(true) -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
+    }
+
+    private fun render() {
+        if (!::mic.isInitialized) return
+        val running = recorder != null
+        val next = running && prefs.data.getBoolean("continuous", false)
+        enter.text = if (next) "계속" else ""
+        val send = supportsSend()
+        enter.setBackgroundResource(when {
+            next -> 0
+            send -> R.drawable.send_key
+            else -> R.drawable.enter_key
+        })
+        enter.textSize = 14f
+        enter.contentDescription = when {
+            next -> "입력하고 녹음 계속"
+            send -> "전송"
+            else -> "엔터"
+        }
+        if (!running) mic.reset()
+        mic.text = when {
+            password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
+            running -> "■  완료"
+            busy -> "인식 중…"
+            pending != null -> "↻ 다시 전송"
+            else -> "●  녹음"
+        }
+        mic.contentDescription = mic.text
+        mic.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 22f * resources.displayMetrics.density
+            setColor(when {
+                running -> Color.rgb(180, 38, 59)
+                pending != null -> Color.rgb(151, 73, 12)
+                busy -> Color.rgb(66, 78, 96)
+                else -> Color.rgb(15, 112, 101)
+            })
+        }
+        cancel.text = if (running || busy || pending != null) "×" else "⚙"
+        cancel.contentDescription = when {
+            running -> "녹음 취소"
+            busy -> "전송 취소"
+            pending != null -> "녹음 삭제"
+            else -> "설정"
+        }
+    }
+
+    private var editorPackage: String? = null
+    private var editorId = 0
+
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // A send may restart the same editor while the next utterance is recording.
+        if (!restarting || editorPackage != attribute.packageName || editorId != attribute.fieldId ||
+            password(attribute.inputType)) abort()
+        editorPackage = attribute.packageName
+        editorId = attribute.fieldId
+    }
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        render()
+        if (password(info.inputType)) switchKeyboard()
+    }
+
+    private fun switchKeyboard() {
+        abort()
+        val choices = typingKeyboards()
+        val previous = prefs.data.getString("keyboard", null)
+        val target = choices.firstOrNull { it.id == previous } ?: choices.firstOrNull()
+        if (target == null) {
+            imm.showInputMethodPicker()
+            return
+        }
+        switchInputMethod(target.id)
+        ReturnService.followSwitch(target.id)
+    }
+
+    private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun startRecording(continuous: Boolean = false) {
+        if (!power.isInteractive || (busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            message("Givoice 설정에서 마이크를 허용하세요")
+            return
+        }
+        offline = BuildConfig.DEBUG && prefs.data.getBoolean("offline", false)
+        if (!offline && !prefs.data.contains(prefs.provider.name)) {
+            message("Givoice 설정에서 API 키를 저장하세요")
+            return
+        }
+        try {
+            recorder = AudioCapture().apply { start() }
+            if (!continuous) cues.started()
+            main.post(meter)
+            main.postDelayed(timeout, 120000)
+            render()
+        } catch (_: Exception) {
+            abort()
+            message("녹음을 시작하지 못했습니다")
+        }
+    }
+
+    private fun finishRecording(continuous: Boolean = false) {
+        val device = recorder ?: return
+        if (!power.isInteractive) return abort()
+        main.removeCallbacks(timeout)
+        main.removeCallbacks(meter)
+        val encoded = runCatching { device.stop() }.getOrNull()
+        cues.finished(continuous)
+        recorder = null
+        if (encoded == null) {
+            render()
+            message("녹음이 너무 짧거나 중단되었습니다")
+            return
+        }
+        val provider = prefs.provider
+        val request = Request(provider, prefs.vocabulary(), offline, prefs.model(provider),
+            prefs.data.getBoolean("auto_send", false), encoded)
+        if (busy || pending != null) {
+            waiting.addLast(request)
+            render()
+        } else submit(request)
+        if (continuous && pending == null && waiting.size < 3) startRecording(continuous = true)
+        else if (continuous) message("전송 대기 중 · 녹음을 멈췄습니다")
+    }
+
+    private fun submit(request: Request) {
+        val simulateFailure = BuildConfig.DEBUG && request.local && pending == null &&
+            currentInputEditorInfo?.packageName == packageName &&
+            currentInputEditorInfo?.privateImeOptions == "Givoice.simulate503"
+        pending = null
+        busy = true
+        render()
+        val session = generation
+        val (provider, words, local) = request
+        worker.execute { exchange ->
+            val result = runCatching {
+                check(generation == session)
+                val bytes = request.encoded.get()
+                check(generation == session)
+                // Offline UI tests intentionally simulate transcription even on a silent emulator.
+                if (!local && bytes.isEmpty()) return@runCatching null
+                check(power.isInteractive && !exchange.cancelled)
+                if (simulateFailure) throw ServiceFailure(503)
+                val raw = if (local) "Givoice 테스트"
+                    else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
+                words.applyTo(raw)
+            }
+            if (generation != session || exchange.cancelled) return@execute
+            main.post {
+                val current = generation == session && power.isInteractive && isInputViewShown &&
+                    !password(currentInputEditorInfo?.inputType ?: 0)
+                val error = result.exceptionOrNull()
+                if (current && error != null && retryable(error)) pending = request
+                if (generation != session) return@post
+                busy = false
+                render()
+                if (!current) {
+                    abort()
+                    return@post
+                }
+                val text = result.getOrNull()
+                val input = currentInputConnection
+                val chat = if (request.autoSend && !text.isNullOrBlank()) chatPackage() else null
+                val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
+                when {
+                    pending != null -> message(if (recorder == null) "전송 실패 · 다시 전송하거나 ×로 삭제하세요"
+                        else "이전 전송 실패 · 현재 녹음을 마친 뒤 다시 전송하세요")
+                    error is ServiceFailure -> message("서비스 오류 ${error.status} · 키와 단어 설정을 확인하세요")
+                    error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
+                    text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
+                    text.isBlank() -> message("인식된 말이 없습니다")
+                    input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
+                    chat != null && field != null -> {
+                        // Let the app replace its microphone with a send button after commitText.
+                        busy = true
+                        render()
+                        fun attempt(last: Boolean) {
+                            if (generation == session) {
+                                if (!power.isInteractive) return abort()
+                                val outcome = if (currentInputConnection === input &&
+                                    isInputViewShown && chatPackage() == chat) runCatching {
+                                        ChatSend.click(chat, field, text)
+                                    }.getOrDefault(ChatSend.Result.HOLD) else ChatSend.Result.HOLD
+                                when (outcome) {
+                                    ChatSend.Result.NO_BUTTON -> if (!last) {
+                                        main.postDelayed({ attempt(true) }, 220)
+                                        return
+                                    } else pressEnter(automatic = true)
+                                    ChatSend.Result.HOLD -> message("자동 전송 보류 · 입력 내용을 확인하고 직접 보내세요")
+                                    ChatSend.Result.REQUESTED -> Unit
+                                }
+                                busy = false
+                                render()
+                                if (waiting.isNotEmpty()) submit(waiting.removeFirst())
+                            }
+                        }
+                        main.postDelayed({ attempt(false) }, 130)
+                        return@post
+                    }
+                    request.autoSend && generation == session && currentInputConnection === input -> {
+                        pressEnter(automatic = true)
+                    }
+                }
+                if (session == generation && pending == null && waiting.isNotEmpty()) {
+                    submit(waiting.removeFirst())
+                }
+            }
+        }
+    }
+
+    private fun abort() {
+        if (::backspace.isInitialized) backspace.stopRepeating()
+        generation++
+        main.removeCallbacksAndMessages(null)
+        worker.cancel()
+        waiting.clear()
+        pending = null
+        runCatching { recorder?.stop(cancel = true) }
+        if (recorder != null && power.isInteractive) cues.finished(false)
+        recorder = null
+        busy = false
+        render()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        abort()
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onFinishInput() {
+        abort()
+        super.onFinishInput()
+    }
+
+    override fun onDestroy() {
+        abort()
+        unregisterReceiver(screen)
+        worker.close()
+        cues.release()
+        super.onDestroy()
+    }
+}
