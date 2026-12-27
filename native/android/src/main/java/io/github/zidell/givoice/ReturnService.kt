@@ -19,6 +19,10 @@ import java.lang.ref.WeakReference
 class ReturnService : AccessibilityService() {
     companion object {
         private var active = WeakReference<ReturnService>(null)
+        private val listeners = java.util.WeakHashMap<() -> Unit, Unit>()
+        fun connected() = active.get() != null
+        fun observe(listener: () -> Unit) { listeners[listener] = Unit }
+        fun removeObserver(listener: () -> Unit) { listeners.remove(listener) }
         fun activeRoot() = active.get()?.rootInActiveWindow
         fun followSwitch(target: String) = active.get()?.start(target)
     }
@@ -70,6 +74,7 @@ class ReturnService : AccessibilityService() {
 
     override fun onServiceConnected() {
         active = WeakReference(this)
+        listeners.keys.toList().forEach { it() }
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD), false, observer)
         scheduleRefresh()
@@ -149,7 +154,10 @@ class ReturnService : AccessibilityService() {
     override fun onDestroy() {
         contentResolver.unregisterContentObserver(observer)
         clear()
-        if (active.get() === this) active.clear()
+        if (active.get() === this) {
+            active.clear()
+            listeners.keys.toList().forEach { it() }
+        }
         super.onDestroy()
     }
 }

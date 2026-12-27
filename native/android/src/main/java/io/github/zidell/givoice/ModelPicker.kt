@@ -13,9 +13,10 @@ internal class ModelPicker(
     private val prefs: Preferences,
     private val providers: Spinner,
     private val secret: EditText,
-    column: LinearLayout
+    column: LinearLayout,
+    private val saved: () -> Unit
 ) {
-    private val models = Spinner(activity)
+    private val models = Spinner(activity).apply { contentDescription = "음성 인식 모델 선택" }
     private val defaultHintColors = secret.hintTextColors
     private val status = TextView(activity)
     private val clean = CheckBox(activity).apply {
@@ -130,8 +131,13 @@ internal class ModelPicker(
     }
 
     fun save() {
-        val id = choice() ?: return toast("전사 모델을 선택하세요")
         val key = secret.text.toString().trim()
+        if (key.isEmpty() && !prefs.data.contains(provider.name)) {
+            secret.error = "처음 연결할 때는 서비스에서 발급받은 API 키를 붙여 넣으세요"
+            secret.requestFocus()
+            return
+        }
+        val id = choice() ?: return toast("전사 모델을 선택하세요")
         if (key.isNotEmpty() && !provider.matches(key)) {
             secret.error = "선택한 서비스의 API 키를 확인하세요"
             return
@@ -142,7 +148,8 @@ internal class ModelPicker(
         secret.text.clear()
         updateKeyHint()
         refresh()
-        toast(if (prefs.data.contains(provider.name)) "저장했습니다" else "서비스와 모델 저장됨 · API 키 미설정")
+        saved()
+        toast("저장했습니다")
     }
 
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()

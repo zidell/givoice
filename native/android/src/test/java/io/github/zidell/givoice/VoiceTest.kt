@@ -11,6 +11,17 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun setupSkipsCompletedStepsAndHandlesRevocation() {
+        assertEquals(SetupStep.MICROPHONE, SetupStep.next(false, false, false, false))
+        assertEquals(SetupStep.ENABLE, SetupStep.next(true, false, false, false))
+        assertEquals(SetupStep.SERVICE, SetupStep.next(true, true, false, false))
+        assertEquals(SetupStep.SELECT, SetupStep.next(true, true, true, false))
+        assertEquals(SetupStep.READY, SetupStep.next(true, true, true, true))
+        assertEquals(SetupStep.SERVICE, SetupStep.next(true, true, false, true))
+        assertEquals(SetupStep.MICROPHONE, SetupStep.next(false, true, true, true))
+        assertEquals(SetupStep.ENABLE, SetupStep.next(true, false, true, false))
+    }
+
     @Test fun cancelInterruptsBlockedUploadAndDoesNotWaitForReadTimeout() {
         val server = MockWebServer()
         val stopped = CountDownLatch(1)

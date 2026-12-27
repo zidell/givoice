@@ -1,12 +1,8 @@
 package io.github.zidell.givoice
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
-import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.InputType
@@ -69,6 +65,28 @@ internal fun Context.typingKeyboards() =
 
 class SettingsActivity : Activity() {
     private lateinit var catalog: ModelPicker
+    private lateinit var guide: SetupGuide
+
+    override fun onStart() {
+        super.onStart()
+        guide.start()
+    }
+
+    override fun onStop() {
+        guide.stop()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        guide.refresh()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 1 && results.isNotEmpty())
+            guide.permissionResult(results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
 
     override fun onDestroy() {
         if (::catalog.isInitialized) catalog.close()
@@ -82,7 +100,8 @@ class SettingsActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val accent = android.graphics.Color.rgb(15, 112, 101)
-        val column = LinearLayout(this).apply {
+        var column = LinearLayout(this).apply {
+            isFocusableInTouchMode = true
             orientation = LinearLayout.VERTICAL
             setPadding(40, 40, 40, 40)
             setOnApplyWindowInsetsListener { view, insets ->
@@ -91,7 +110,8 @@ class SettingsActivity : Activity() {
                 insets
             }
         }
-        setContentView(ScrollView(this).apply { addView(column) })
+        val scroll = ScrollView(this).apply { addView(column) }
+        setContentView(scroll)
         window.insetsController?.setSystemBarsAppearance(
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
@@ -114,22 +134,29 @@ class SettingsActivity : Activity() {
             setOnClickListener { action() }
         })
         label("Givoice", 30f)
-        label("한국어 음성 입력 · 녹음을 마치면 선택한 서비스로 음성을 전송합니다. ×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 서버에 이미 도착한 음성은 회수할 수 없습니다.")
+        guide = SetupGuide(this, prefs, scroll, column)
+        column = guide.service
+        label("음성 인식 서비스", 20f)
+        label("녹음한 음성은 선택한 서비스로 전송됩니다. 서비스에 따라 요금이 발생할 수 있습니다.")
         val providers = Spinner(this).apply {
             adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 Provider.entries.map { it.name })
             setSelection(prefs.provider.ordinal)
         }
         column.addView(providers)
+        button("선택한 서비스에서 API 키 발급하기 ↗") {
+            guide.issueKey(Provider.entries[providers.selectedItemPosition])
+        }
         val secret = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         column.addView(secret)
-        catalog = ModelPicker(this, prefs, providers, secret, column)
+        catalog = ModelPicker(this, prefs, providers, secret, column) { guide.saved(secret) }
         button("모델 새로고침") { catalog.refresh() }
         button("서비스 · 모델 · 키 저장") { catalog.save() }
+        column = guide.options
         label("음성 입력", 22f)
         val volume = TextView(this)
         column.addView(volume)
@@ -160,14 +187,10 @@ class SettingsActivity : Activity() {
         option("continuous", "녹음 중 ‘계속’ 버튼 표시")
         label("‘계속’을 누르면 지금까지 말한 내용을 입력하고 곧바로 다음 녹음을 시작합니다.")
         label("입력기 설정", 22f)
-        button("마이크 권한 허용") {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            else Toast.makeText(this, "이미 허용됨", Toast.LENGTH_SHORT).show()
-        }
-        button("키보드 목록에서 Givoice 켜기") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        val imm = requireNotNull(getSystemService(InputMethodManager::class.java))
-        button("기본 키보드 선택") { imm.showInputMethodPicker() }
+        label("×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 이미 서버에 도착한 음성은 회수할 수 없습니다.")
+        button("마이크 권한 관리") { guide.microphone() }
+        button("키보드 목록 열기") { guide.keyboards() }
+        button("기본 키보드 선택") { guide.choose() }
         button("⌨ 버튼으로 열 키보드 지정") {
             val choices = typingKeyboards()
             if (choices.isEmpty()) {
@@ -179,16 +202,16 @@ class SettingsActivity : Activity() {
                     }.show()
             }
         }
-        label("선택 사항 · Givoice 복귀를 켜면 일반 키보드 위에 마이크 버튼이 뜹니다. Givoice에서 전환한 키보드는 닫아도 돌아옵니다. 버튼을 길게 누르면 이번 복귀를 취소합니다.")
-        button("접근성 설정") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         if (BuildConfig.DEBUG) {
             column.addView(CheckBox(this).apply {
                 text = "개발용 · 녹음 후 전송 없이 고정 문장 입력"
                 isChecked = prefs.data.getBoolean("offline", false)
-                setOnCheckedChangeListener { _, checked -> prefs.data.edit().putBoolean("offline", checked).apply() }
+                setOnCheckedChangeListener { _, checked ->
+                    prefs.data.edit().putBoolean("offline", checked).apply()
+                    guide.refresh()
+                }
             })
         }
-        column.addView(EditText(this).apply { hint = "여기서 입력 테스트" })
         label("단어 설정", 22f)
         label("인식 단어는 녹음과 함께 서비스로 보냅니다. 치환 규칙은 이 기기에서만 적용합니다.")
         fun editor(name: String, example: String) = EditText(this).apply {
