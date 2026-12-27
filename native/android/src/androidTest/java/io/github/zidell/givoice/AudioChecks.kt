@@ -102,9 +102,53 @@ class AudioChecks : Instrumentation() {
         stream.finish()
     }
 
+    private fun buttonCenters(result: Bundle) {
+        val button = RecordButton(targetContext).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setTextColor(android.graphics.Color.WHITE)
+            reset()
+        }
+        val dp = targetContext.resources.displayMetrics.density
+        val w = (164 * dp).toInt()
+        val h = (52 * dp).toInt()
+        button.layoutParams = android.view.ViewGroup.LayoutParams(w, h)
+        val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        fun exact(size: Int) = android.view.View.MeasureSpec.makeMeasureSpec(size, android.view.View.MeasureSpec.EXACTLY)
+        val offsets = mutableListOf<Float>()
+        for (label in listOf("●  녹음", "■  완료", "■ 00:00")) {
+            if (label.endsWith("00")) button.sample(DoubleArray(5)) else button.text = label
+            button.measure(exact(w), exact(h))
+            button.layout(0, 0, w, h)
+            button.draw(android.graphics.Canvas(bitmap))
+            // Split at the first blank column after the icon, excluding the waveform.
+            var part = 0
+            val top = intArrayOf(h, h)
+            val bottom = intArrayOf(-1, -1)
+            for (x in button.paddingLeft until w - button.paddingRight) {
+                var ink = false
+                for (y in 0 until h) {
+                    if (android.graphics.Color.red(bitmap.getPixel(x, y)) < 128) continue
+                    ink = true
+                    top[part] = minOf(top[part], y)
+                    bottom[part] = maxOf(bottom[part], y)
+                }
+                if (!ink && bottom[0] >= 0) part = 1
+            }
+            for (i in 0..1) {
+                check(bottom[i] >= top[i])
+                offsets.add((top[i] + bottom[i] + 1 - h) / 2f)
+            }
+        }
+        result.putString("buttonOffsetsPx", offsets.toString())
+        check(offsets.all { kotlin.math.abs(it) <= 1.5f }) { "Off-center button in px: $offsets" }
+    }
+
     override fun onStart() {
         val result = Bundle()
         val check = runCatching {
+            val centers = java.util.concurrent.FutureTask { buttonCenters(result) }
+            runOnMainSync(centers)
+            centers.get()
             check(encode(ShortArray(15999)).isNotEmpty())
             check(encode(ShortArray(16000)).isEmpty())
             val random = Random(72)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.Button
@@ -14,9 +15,12 @@ internal class RecordButton(context: Context) : Button(context) {
     var cancelRecording: (() -> Unit)? = null
     private var down: Long? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val bounds = Rect()
     private val dp = resources.displayMetrics.density
     private val bars = FloatArray(5)
     private var started = 0L
+    private var displayedSeconds = -1L
+    private var timer = ""
     private val inset = (12 * dp).toInt()
 
     init {
@@ -47,6 +51,7 @@ internal class RecordButton(context: Context) : Button(context) {
     fun reset() {
         down = null
         started = 0L
+        displayedSeconds = -1L
         bars.fill(0f)
         setPadding(inset, 0, inset, 0)
     }
@@ -58,13 +63,33 @@ internal class RecordButton(context: Context) : Button(context) {
             setPadding(inset + (32 * dp).toInt(), 0, inset, 0)
         }
         val seconds = (now - started) / 1000
-        text = String.format(Locale.ROOT, "■ %02d:%02d", seconds / 60, seconds % 60)
+        if (seconds != displayedSeconds) {
+            displayedSeconds = seconds
+            timer = String.format(Locale.ROOT, "■ %02d:%02d", seconds / 60, seconds % 60)
+        }
+        if (text != timer) text = timer
         for (i in bars.indices) bars[i] = levels[i].toFloat()
         invalidate()
     }
 
+    private fun drawCentered(canvas: Canvas, label: String, start: Int, end: Int, x: Float) {
+        val font = getPaint()
+        font.getTextBounds(label, start, end, bounds)
+        canvas.drawText(label, start, end, x, height / 2f - bounds.exactCenterY(), font)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
+        val label = text.toString()
+        // Symbols, Hangul and digits have different visible centers on the same baseline.
+        if (label.startsWith("● ") || label.startsWith("■ ")) {
+            val font = getPaint()
+            font.color = currentTextColor
+            val x = (width + paddingLeft - paddingRight - font.measureText(label)) / 2f
+            drawCentered(canvas, label, 0, 1, x)
+            drawCentered(canvas, label, 1, label.length, x + font.measureText(label, 0, 1))
+        } else {
+            super.onDraw(canvas)
+        }
         if (started == 0L) return
         bars.forEachIndexed { i, value ->
             val x = inset + 5 * i * dp
