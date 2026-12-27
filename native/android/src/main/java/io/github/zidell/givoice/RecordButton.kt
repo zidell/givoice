@@ -18,6 +18,12 @@ internal class RecordButton(context: Context) : Button(context) {
     private val dp = resources.displayMetrics.density
     private val bars = FloatArray(9)
     private var started = 0L
+    private val inset = (12 * dp).toInt()
+
+    init {
+        maxLines = 1
+        setAutoSizeTextTypeUniformWithConfiguration(12, 18, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -43,14 +49,14 @@ internal class RecordButton(context: Context) : Button(context) {
         down = null
         started = 0L
         bars.fill(0f)
-        setPadding(0, 0, 0, 0)
+        setPadding(inset, 0, inset, 0)
     }
 
     fun sample(amplitude: Int) {
         val now = SystemClock.elapsedRealtime()
         if (started == 0L) {
             started = now
-            setPadding((34 * dp).toInt(), 0, 0, 0)
+            setPadding(inset + (32 * dp).toInt(), 0, inset, 0)
         }
         val seconds = (now - started) / 1000
         text = String.format(Locale.ROOT, "■ %02d:%02d", seconds / 60, seconds % 60)
@@ -63,7 +69,7 @@ internal class RecordButton(context: Context) : Button(context) {
         super.onDraw(canvas)
         if (started == 0L) return
         bars.forEachIndexed { i, value ->
-            val x = (6 + 3 * i) * dp
+            val x = inset + 3 * i * dp
             val h = (1.5f + 13 * value) * dp
             canvas.drawRoundRect(x, height / 2f - h, x + 2 * dp, height / 2f + h, dp, dp, paint)
         }

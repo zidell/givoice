@@ -67,12 +67,13 @@ class VoiceIme : InputMethodService() {
 
     override fun onCreateInputView(): View {
         val gap = (6 * resources.displayMetrics.density).toInt()
+        val vertical = (12 * resources.displayMetrics.density).toInt()
         val bar = LinearLayout(this).apply {
             setBackgroundColor(Color.rgb(26, 32, 43))
-            setPadding(gap, gap, gap, gap)
+            setPadding(gap, vertical, gap, vertical)
             setOnApplyWindowInsetsListener { view, insets ->
                 val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars())
-                view.setPadding(gap + nav.left, gap, gap + nav.right, gap + nav.bottom)
+                view.setPadding(gap + nav.left, vertical, gap + nav.right, vertical + nav.bottom)
                 insets
             }
         }
@@ -86,7 +87,9 @@ class VoiceIme : InputMethodService() {
                 setBackgroundColor(Color.TRANSPARENT)
                 setOnClickListener { action() }
             }
-            bar.addView(button, LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), weight))
+            val params = LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), weight)
+            if (button is RecordButton) params.setMargins(gap, 0, gap, 0)
+            bar.addView(button, params)
             return button
         }
         key("⌨", "일반 키보드") { switchKeyboard() }.setOnLongClickListener {
