@@ -3,8 +3,11 @@ package io.github.zidell.givoice
 import android.app.Activity
 import android.os.Bundle
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.Button
 import android.widget.LinearLayout
 
 // Separate from the settings screen so automation never needs to inspect credentials.
@@ -37,6 +40,31 @@ class TestEditor : Activity() {
                 }
             })
         }
+        val chat = EditText(this).apply {
+            hint = "Chat"
+            contentDescription = "Chat"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        var clicks = 0
+        column.addView(LinearLayout(this).apply {
+            addView(chat, LinearLayout.LayoutParams(0, -2, 1f))
+            repeat(if (intent.getBooleanExtra("ambiguous", false)) 2 else 1) {
+                addView(Button(context).apply {
+                    text = "마이크"
+                    chat.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                        override fun afterTextChanged(s: Editable?) {
+                            text = if (s.isNullOrEmpty()) "마이크" else "전송"
+                        }
+                    })
+                    setOnClickListener {
+                        chat.contentDescription = "Chat sent ${++clicks}"
+                        chat.text.clear()
+                    }
+                })
+            }
+        })
         setContentView(column)
     }
 }

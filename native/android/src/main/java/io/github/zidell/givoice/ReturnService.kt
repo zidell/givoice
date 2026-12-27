@@ -19,6 +19,7 @@ import java.lang.ref.WeakReference
 class ReturnService : AccessibilityService() {
     companion object {
         private var active = WeakReference<ReturnService>(null)
+        fun activeRoot() = active.get()?.rootInActiveWindow
         fun followSwitch(target: String) = active.get()?.start(target)
     }
 

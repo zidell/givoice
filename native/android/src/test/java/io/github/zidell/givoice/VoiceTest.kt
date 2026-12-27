@@ -11,6 +11,13 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun chatButtonsRequireAnExactSendAction() {
+        for (label in listOf("보내기", "전송", "메시지 보내기", "Send message", "SEND"))
+            assertTrue(ChatSend.matches(label))
+        for (label in listOf("송금하기", "사진 전송", "전송 취소", "Send money", "Voice message"))
+            assertFalse(ChatSend.matches(label))
+        assertFalse(ChatSend.matches(null))
+    }
     @Test fun savedKeyMasksOnlyUsePublicPrefixes() {
         assertEquals("sk-••••••••", Provider.OpenAI.keyMask)
         assertEquals("sk_••••••••", Provider.ElevenLabs.keyMask)

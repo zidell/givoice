@@ -38,6 +38,13 @@ def tap(x, y):
     shell("input", "tap", str(x), str(y))
 
 
+def tap_return():
+    overlay = next(line for line in shell("dumpsys", "accessibility").splitlines()
+                   if "type=TYPE_ACCESSIBILITY_OVERLAY" in line and "bounds=Rect(" in line)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", overlay.split("bounds=Rect(")[1].split(")")[0]))
+    tap((x1 + x2) // 2, (y1 + y2) // 2)
+
+
 def editor():
     shell("uiautomator", "dump", "/data/local/tmp/givoice.xml")
     return ElementTree.fromstring(adb("exec-out", "cat", "/data/local/tmp/givoice.xml"))
@@ -121,13 +128,13 @@ time.sleep(1)
 selected(LATIN)
 tap(180, 220)
 window("ACCESSIBILITY_OVERLAY")
-tap(975, 1320)
+tap_return()
 selected(VOICE)
 time.sleep(1)
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")
-tap(975, 1320)
+tap_return()
 selected(VOICE)
 time.sleep(1)
 tap(80, 2135)
@@ -192,3 +199,28 @@ if continuous:
         raise RuntimeError("Expected two turns without auto-send")
     print("PASS: continuous recording, auto-send =", auto_send)
 print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")
+
+for ambiguous in (False, True):
+    shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor",
+          "--ez", "ambiguous", str(ambiguous).lower())
+    time.sleep(1)
+    tap_field("Chat")
+    window("INPUT_METHOD")
+    shell("input", "text", "hello")
+    tap(990, 2100)
+    time.sleep(0.5)
+    if ambiguous:
+        if field_value("Chat") != "hello":
+            raise RuntimeError("Ambiguous buttons must not receive a click or an Enter")
+        continue
+    field_value("Chat sent 1")
+    if auto_send:
+        shell("input", "swipe", "535", "2135", "535", "2135", "1400")
+        time.sleep(1)
+        field_value("Chat sent 2")
+        shell("input", "text", "draft")
+        shell("input", "swipe", "535", "2135", "535", "2135", "1400")
+        time.sleep(1)
+        if field_value("Chat sent 2") != "draftGivoice 테스트":
+            raise RuntimeError("Auto-send must preserve an existing draft")
+print("PASS: adjacent send action and ambiguous buttons, auto-send =", auto_send)

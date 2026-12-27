@@ -144,7 +144,28 @@ class VoiceIme : InputMethodService() {
     private fun supportsSend(): Boolean =
         (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND
 
+    private fun chatPackage(): String? {
+        val info = currentInputEditorInfo ?: return null
+        if (supportsSend() || password(info.inputType) ||
+            info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT ||
+            info.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH ||
+            (info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0 &&
+                info.inputType and InputType.TYPE_MASK_VARIATION != InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE))
+            return null
+        return info.packageName
+    }
+
     private fun pressEnter(automatic: Boolean) {
+        val chat = if (automatic) null else chatPackage()
+        if (chat != null) {
+            if (busy) return
+            val result = runCatching {
+                val field = ChatSend.focused(chat) ?: return@runCatching ChatSend.Result.NO_BUTTON
+                ChatSend.click(chat, field, null)
+            }.getOrDefault(ChatSend.Result.HOLD)
+            if (result == ChatSend.Result.HOLD) message("전송 보류 · 앱에서 직접 보내세요")
+            if (result != ChatSend.Result.NO_BUTTON) return
+        }
         when {
             supportsSend() -> {
                 // Dispatch once. An accepted command does not confirm delivery.
@@ -319,6 +340,8 @@ class VoiceIme : InputMethodService() {
                 }
                 val text = result.getOrNull()
                 val input = currentInputConnection
+                val chat = if (request.autoSend && !text.isNullOrBlank()) chatPackage() else null
+                val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
                 when {
                     pending != null -> message(if (recorder == null) "전송 실패 · 다시 전송하거나 ×로 삭제하세요"
                         else "이전 전송 실패 · 현재 녹음을 마친 뒤 다시 전송하세요")
@@ -326,6 +349,28 @@ class VoiceIme : InputMethodService() {
                     text == null -> message("인식 실패 · 네트워크와 API 키를 확인하세요")
                     text.isBlank() -> message("인식된 말이 없습니다")
                     input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
+                    chat != null && field != null -> {
+                        // Let the app replace its microphone with a send button after commitText.
+                        busy = true
+                        render()
+                        main.postDelayed({
+                            if (generation == session) {
+                                val outcome = if (currentInputConnection === input &&
+                                    isInputViewShown && chatPackage() == chat) runCatching {
+                                        ChatSend.click(chat, field, text)
+                                    }.getOrDefault(ChatSend.Result.HOLD) else ChatSend.Result.HOLD
+                                when (outcome) {
+                                    ChatSend.Result.NO_BUTTON -> pressEnter(automatic = true)
+                                    ChatSend.Result.HOLD -> message("자동 전송 보류 · 입력 내용을 확인하고 직접 보내세요")
+                                    ChatSend.Result.REQUESTED -> Unit
+                                }
+                                busy = false
+                                render()
+                                if (waiting.isNotEmpty()) submit(waiting.removeFirst())
+                            }
+                        }, 200)
+                        return@post
+                    }
                     request.autoSend && generation == session && currentInputConnection === input -> {
                         pressEnter(automatic = true)
                     }
