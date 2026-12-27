@@ -118,6 +118,7 @@ impl Drop for ActiveRecognizer<'_> {
 }
 
 fn error(error: windows::core::Error) -> String {
+    crate::debug_log::log(|| format!("system speech failed hresult={:#x}", error.code().0));
     format!("Windows 시스템 음성 인식을 사용할 수 없습니다 ({:#x}). 언어 설정과 데스크톱 음성 인식 엔진을 확인하거나 다른 엔진을 선택해 주세요.", error.code().0)
 }
 
@@ -188,6 +189,7 @@ pub fn transcribe(wav: &Path, language: &str, cancelled: &AtomicBool) -> Result<
                 return Ok(String::new());
             }
             if Instant::now() > deadline {
+                crate::debug_log::log(|| "system speech failed reason=timeout".into());
                 return Err("시스템 음성 인식 응답 시간이 초과되었습니다. 다른 엔진을 선택하거나 녹음을 짧게 나눠 주세요.".into());
             }
             let _ = context.WaitForNotifyEvent(100);
@@ -204,6 +206,7 @@ pub fn transcribe(wav: &Path, language: &str, cancelled: &AtomicBool) -> Result<
                 let id = event.0._bitfield as u32 & 0xffff;
                 if id == SPEI_RECOGNITION.0 as u32 {
                     if event.0.lParam.0 == 0 {
+                        crate::debug_log::log(|| "system speech failed reason=empty".into());
                         return Err("시스템 음성 인식 결과가 비어 있습니다.".into());
                     }
                     let object =
@@ -216,6 +219,7 @@ pub fn transcribe(wav: &Path, language: &str, cancelled: &AtomicBool) -> Result<
                     results.push(owned_string(text));
                 } else if id == SPEI_END_SR_STREAM.0 as u32 {
                     if (event.0.lParam.0 as i32) < 0 {
+                        crate::debug_log::log(|| "system speech failed reason=processing".into());
                         return Err("시스템 음성 인식이 녹음 파일을 처리하지 못했습니다.".into());
                     }
                     return Ok(results.join(" "));

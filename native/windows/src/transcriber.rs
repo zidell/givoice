@@ -292,7 +292,13 @@ fn prepare_audio(path: &Path, compress: bool, upload: Option<UploadStream>) -> P
     }
     drop(upload);
     if !streamed {
-        let Ok(original) = std::fs::read(path) else { return PreparedAudio::Original; };
+        let original = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                crate::debug_log::log(|| format!("audio_prepare read failed kind={:?}", error.kind()));
+                return PreparedAudio::Original;
+            }
+        };
         original_len = original.len();
         status = unsafe {
             if compress { gv_prepare_upload(original.as_ptr(), original.len(), &mut output, &mut size) }
@@ -322,6 +328,9 @@ fn prepare_audio(path: &Path, compress: bool, upload: Option<UploadStream>) -> P
     unsafe { gv_audio_free(output.cast()); }
     log_audio_preparation(if prepared.is_ok() { if status == 3 { "compressed" } else { "trimmed" } } else { "fallback" }, original_len,
         if prepared.is_ok() { size } else { original_len }, started, streamed);
+    if let Err(error) = &prepared {
+        crate::debug_log::log(|| format!("audio_prepare temporary file failed kind={:?}", error.kind()));
+    }
     prepared.map_or(PreparedAudio::Original, PreparedAudio::Trimmed)
 }
 
@@ -332,6 +341,11 @@ fn log_audio_preparation(outcome: &str, original: usize, upload: usize, started:
     // Same thread as the trim decision; numbers only, no audio or text.
     let voice = unsafe { std::ffi::CStr::from_ptr(gv_audio_report()) }.to_string_lossy().into_owned();
     if !voice.is_empty() { crate::debug_log::log(|| format!("audio_voice {voice}")); }
+}
+
+fn chunk_error(stage: &str, error: impl std::fmt::Display) -> String {
+    crate::debug_log::log(|| format!("transcription file failed stage={stage} error={error}"));
+    error.to_string()
 }
 
 pub fn transcribe(
@@ -353,15 +367,17 @@ pub fn transcribe(
             .map(|text| clean_text(&text));
     }
     if settings.api_key.is_empty() {
+        crate::debug_log::log(|| "transcription blocked reason=missing_api_key".into());
         return Err("API 키를 설정해 주세요".into());
     }
     if settings.provider() != Provider::from_api_key(&settings.api_key) {
+        crate::debug_log::log(|| "transcription blocked reason=provider_mismatch".into());
         return Err("선택한 엔진의 API 키를 입력해 주세요".into());
     }
     if settings.provider().is_some_and(Provider::openai_compatible)
-        && std::fs::metadata(wav).map_err(|e| e.to_string())?.len() > 24 * 1024 * 1024
+        && std::fs::metadata(wav).map_err(|e| chunk_error("metadata", e))?.len() > 24 * 1024 * 1024
     {
-        let mut reader = hound::WavReader::open(wav).map_err(|e| e.to_string())?;
+        let mut reader = hound::WavReader::open(wav).map_err(|e| chunk_error("open", e))?;
         let spec = reader.spec();
         let frames_per_chunk = u64::from(spec.sample_rate) * 9 * 60;
         let samples_per_chunk = frames_per_chunk * u64::from(spec.channels);
@@ -376,22 +392,22 @@ pub fn transcribe(
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| chunk_error("clock", e))?
                     .as_nanos()
             ));
             let temporary = TemporaryChunk(path);
             let mut writer =
-                hound::WavWriter::create(&temporary.0, spec).map_err(|e| e.to_string())?;
+                hound::WavWriter::create(&temporary.0, spec).map_err(|e| chunk_error("create", e))?;
             let mut count = 0u64;
             while count < samples_per_chunk {
                 match samples.next() {
-                    Some(Ok(sample)) => writer.write_sample(sample).map_err(|e| e.to_string())?,
-                    Some(Err(error)) => return Err(error.to_string()),
+                    Some(Ok(sample)) => writer.write_sample(sample).map_err(|e| chunk_error("write", e))?,
+                    Some(Err(error)) => return Err(chunk_error("read", error)),
                     None => break,
                 }
                 count += 1;
             }
-            writer.finalize().map_err(|e| e.to_string())?;
+            writer.finalize().map_err(|e| chunk_error("finalize", e))?;
             if count == 0 {
                 break;
             }
@@ -414,12 +430,31 @@ pub fn transcribe(
     transcribe_single(wav, settings, cancelled)
 }
 
+#[test]
+pub(crate) fn response_failure_never_includes_body() {
+    assert_eq!(response_text(b"private content").unwrap_err(), "invalid_json");
+    assert_eq!(response_text(br#"{"other":"private content"}"#).unwrap_err(), "missing_text");
+    assert_eq!(response_text(br#"{"text":"ok"}"#).unwrap(), "ok");
+}
+
+fn response_text(response: &[u8]) -> Result<String, &'static str> {
+    let result = serde_json::from_slice::<Value>(response).map_err(|_| "invalid_json")
+        .and_then(|json| json.get("text").and_then(Value::as_str).map(clean_text).ok_or("missing_text"));
+    if let Err(reason) = &result {
+        crate::debug_log::log(|| format!("transcription response failed reason={reason}"));
+    }
+    result
+}
+
 fn transcribe_single(
     wav: &Path,
     settings: &Settings,
     cancelled: &AtomicBool,
 ) -> Result<String, String> {
-    let provider = settings.provider().ok_or("API 키 형식을 확인해 주세요")?;
+    let provider = settings.provider().ok_or_else(|| {
+        crate::debug_log::log(|| "transcription blocked reason=invalid_provider".into());
+        "API 키 형식을 확인해 주세요"
+    })?;
     let (host, path) = match provider {
         Provider::OpenAi => ("api.openai.com", "/v1/audio/transcriptions"),
         Provider::ElevenLabs => ("api.elevenlabs.io", "/v1/speech-to-text"),
@@ -462,23 +497,21 @@ fn transcribe_single(
                 crate::debug_log::log(|| {
                     format!("transcription HTTP {status} attempt={}", attempt + 1)
                 });
-                match serde_json::from_slice::<Value>(&response) {
-                    Ok(json) => match json.get("text").and_then(Value::as_str) {
-                        Some(text) => {
-                            let cleaned = clean_text(text);
-                            return Ok(
-                                if provider.openai_compatible()
-                                    && is_prompt_echo(&cleaned, &settings.keyterms)
-                                {
-                                    String::new()
-                                } else {
-                                    cleaned
-                                },
-                            );
+                match response_text(&response) {
+                    Ok(cleaned) => {
+                        if provider.openai_compatible() && is_prompt_echo(&cleaned, &settings.keyterms) {
+                            crate::debug_log::log(|| "transcription filtered reason=prompt_echo".into());
+                            return Ok(String::new());
                         }
-                        None => last_error = "전사 응답에 텍스트가 없습니다".into(),
-                    },
-                    Err(_) => last_error = "전사 응답을 읽을 수 없습니다".into(),
+                        return Ok(cleaned);
+                    }
+                    Err(reason) => {
+                        last_error = if reason == "missing_text" {
+                            "전사 응답에 텍스트가 없습니다"
+                        } else {
+                            "전사 응답을 읽을 수 없습니다"
+                        }.into();
+                    }
                 }
             }
             Ok((status, response)) => {
@@ -497,7 +530,7 @@ fn transcribe_single(
             Err(error) => {
                 crate::debug_log::log(|| {
                     format!(
-                        "transcription transport failure attempt={} type=network",
+                        "transcription transport failure attempt={} local_error={error}",
                         attempt + 1
                     )
                 });

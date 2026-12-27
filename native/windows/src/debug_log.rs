@@ -77,6 +77,45 @@ fn prune_recordings(directory: &Path, retention_ms: u128) {
     }
 }
 
+#[test]
+fn failures_reach_debug_file() {
+    // Isolate the process-wide logger from user settings and other tests.
+    if env::var_os("GIVOICE_LOG_TEST_CHILD").is_some() {
+        exercise_failure_log();
+        return;
+    }
+    let path = env::temp_dir().join(format!("givoice-test-{}-{}.log", std::process::id(), now_ms()));
+    let result = std::process::Command::new(env::current_exe().unwrap())
+        .env("GIVOICE_DEBUG_LOG", &path)
+        .env("GIVOICE_LOG_TEST_CHILD", "1")
+        .args(["--exact", "debug_log::failures_reach_debug_file", "--nocapture"])
+        .status().unwrap();
+    assert!(result.success());
+    let contents = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    for expected in ["wav_metadata kind=NotFound", "empty_wav bytes=44",
+        "wav finalized frames=0 silent=false", "wav finalized frames=160 silent=true",
+        "stage=wav_create", "stage=SendInput requested=2 sent=1",
+        "transcription response failed reason=invalid_json", "transcription response failed reason=missing_text"] {
+        assert!(contents.contains(expected), "missing {expected}");
+    }
+    assert!(!contents.contains("private content"));
+}
+
+#[cfg(test)]
+fn exercise_failure_log() {
+    init();
+    crate::audio::tests::capture_diagnostics_distinguish_empty_missing_silent_and_dropped();
+    crate::ui::partial_or_rejected_input_fails();
+    crate::transcriber::response_failure_never_includes_body();
+    log(|| "diagnostic test complete".into());
+    for _ in 0..200 {
+        if fs::read_to_string(path()).unwrap_or_default().contains("diagnostic test complete") { return; }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("logger did not drain");
+}
+
 pub fn init() {
     SENDER.get_or_init(|| {
         let path = ensure_file().unwrap_or_else(|_| path());
@@ -156,6 +195,12 @@ pub fn ensure_file() -> std::io::Result<PathBuf> {
 
 pub fn log(message: impl FnOnce() -> String) {
     if let Some(Some(sender)) = SENDER.get() {
-        let _ = sender.try_send(message());
+        static DROPPED: AtomicU64 = AtomicU64::new(0);
+        let lost = DROPPED.swap(0, Ordering::Relaxed);
+        let mut text = message();
+        if lost != 0 { text.push_str(&format!(" log_dropped={lost}")); }
+        if sender.try_send(text).is_err() {
+            DROPPED.fetch_add(lost + 1, Ordering::Relaxed);
+        }
     }
 }

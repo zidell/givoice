@@ -124,6 +124,51 @@ enum Indicator {
     Transcribing,
 }
 
+// Some Windows installations lack Korean fonts. Check the selected face
+// before drawing, since TextOutW can succeed while displaying missing glyphs.
+unsafe fn supports_title(dc: HDC, title: &str) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::GetGlyphIndicesW;
+    let text: Vec<u16> = title.encode_utf16().collect();
+    if text.is_empty() { return true; }
+    let mut glyphs = vec![0u16; text.len()];
+    let count = GetGlyphIndicesW(dc, text.as_ptr(), text.len() as i32, glyphs.as_mut_ptr(), 1);
+    count == text.len() as u32 && !glyphs.iter().any(|&g| g == 0 || g == u16::MAX)
+}
+
+#[test]
+fn widget_fallback_covers_every_status() {
+    for state in [State::Recording, State::Transcribing, State::Cancelled, State::Failed, State::ApiSetupRequired] {
+        let fallback = fallback_title(state.title());
+        assert!(fallback.is_ascii() && fallback != "Givoice");
+    }
+    unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        assert!(!dc.is_null());
+        let font = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, wide("Arial").as_ptr());
+        assert!(!font.is_null());
+        let previous = SelectObject(dc, font as _);
+        assert!(supports_title(dc, "Recording"));
+        assert!(!supports_title(dc, "녹음 중"));
+        SelectObject(dc, previous);
+        DeleteObject(font as _);
+        DeleteDC(dc);
+    }
+}
+
+fn fallback_title(title: &str) -> &str {
+    match title {
+        "녹음 중" => "Recording",
+        "변환 중..." => "Transcribing...",
+        "녹음 취소됨" => "Cancelled",
+        "변환 실패" => "Transcription failed",
+        "API 설정 필요" => "API setup required",
+        "입력 마이크 없음" => "No microphone",
+        "마이크 연결/설정 확인" => "Check microphone",
+        _ => "Givoice",
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
@@ -374,9 +419,17 @@ unsafe extern "system" fn procedure(
                     EndPaint(hwnd, &paint);
                     return 0;
                 }
+                let font = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, wide("Malgun Gothic").as_ptr());
+                if !font.is_null() { SelectObject(dc, font as _); }
+                let korean = supports_title(dc, &data.title);
+                if !korean {
+                    static REPORTED: std::sync::Once = std::sync::Once::new();
+                    REPORTED.call_once(|| crate::debug_log::log(|| "overlay fallback=english reason=missing_glyphs".into()));
+                }
+                let title = if korean { data.title.as_str() } else { fallback_title(&data.title) };
                 if data.indicator == Indicator::Recording {
                     if let Some(time) = data.title.strip_prefix("녹음 중 ") {
-                        let prefix: Vec<u16> = "녹음 중 ".encode_utf16().collect();
+                        let prefix: Vec<u16> = (if korean { "녹음 중 " } else { "Recording " }).encode_utf16().collect();
                         let time: Vec<u16> = time.encode_utf16().collect();
                         TextOutW(dc, 40, 18, prefix.as_ptr(), prefix.len() as i32);
                         let mut prefix_size = mem::zeroed();
@@ -402,16 +455,18 @@ unsafe extern "system" fn procedure(
                             time.len() as i32,
                         );
                     } else {
-                        let title: Vec<u16> = data.title.encode_utf16().collect();
+                        let title: Vec<u16> = title.encode_utf16().collect();
                         TextOutW(dc, 40, 18, title.as_ptr(), title.len() as i32);
                     }
                 } else if data.indicator == Indicator::Transcribing {
-                    let title: Vec<u16> = data.title.encode_utf16().collect();
+                    let title: Vec<u16> = title.encode_utf16().collect();
                     TextOutW(dc, 40, 18, title.as_ptr(), title.len() as i32);
                 } else {
-                    let title: Vec<u16> = data.title.encode_utf16().collect();
+                    let title: Vec<u16> = title.encode_utf16().collect();
                     TextOutW(dc, 20, 18, title.as_ptr(), title.len() as i32);
                 }
+                SelectObject(dc, old_font);
+                if !font.is_null() { DeleteObject(font as _); }
                 if data.indicator == Indicator::Recording {
                     let brush = CreateSolidBrush(0x004747ff);
                     SelectObject(dc, brush as _);

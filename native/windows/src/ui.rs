@@ -372,7 +372,7 @@ struct SystemStatusMessage {
 
 pub fn run() -> Result<(), String> {
     crate::debug_log::init();
-    crate::debug_log::log(|| "app start".into());
+    crate::debug_log::log(|| format!("app start version={}", option_env!("GIVOICE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))));
     // 앱을 옮기거나 다시 설치해도 등록된 자동 실행 값이 지금 실행본을 가리키게 한다.
     if login_item::enabled() {
         if let Err(error) = login_item::set(true) {
@@ -888,7 +888,7 @@ unsafe extern "system" fn root_proc(
                     app(hwnd).restart_after_paste = false;
                     discard_paste(hwnd);
                     refresh_escape_capture(hwnd);
-                    crate::debug_log::log(|| "paste step failed".into());
+                    crate::debug_log::log(|| format!("paste step failed reason={error}"));
                     set_status(hwnd, &format!("붙여넣기 실패: {error}"));
                 }
             }
@@ -1072,12 +1072,14 @@ unsafe fn paste_last_result(hwnd: HWND, target: HWND) {
     };
     crate::debug_log::log(|| {
         format!(
-            "last result pasted again characters={}",
+            "last result paste requested characters={}",
             text.chars().count()
         )
     });
     if !target.is_null() && IsWindow(target) != 0 {
-        SetForegroundWindow(target);
+        if SetForegroundWindow(target) == 0 {
+            crate::debug_log::log(|| "paste focus request rejected".into());
+        }
     }
     queue_paste(hwnd, &text, false);
     if app(hwnd).paste_scheduled {
@@ -1085,6 +1087,7 @@ unsafe fn paste_last_result(hwnd: HWND, target: HWND) {
     }
     // 포커스가 원래 창으로 옮겨 간 뒤에 첫 조각을 보낸다.
     if SetTimer(hwnd, PASTE_TIMER, 150, None) == 0 {
+        crate::debug_log::log(|| "paste failed stage=focus_timer".into());
         app(hwnd).paste_steps.clear();
         set_status(hwnd, "붙여넣기 실패: 다음 붙여넣기를 예약할 수 없습니다");
         return;
@@ -1301,16 +1304,19 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).toggle_recording = false;
     crate::debug_log::log(|| "recording start requested".into());
     if app(hwnd).limit_sound_playing.load(Ordering::SeqCst) {
+        crate::debug_log::log(|| "recording blocked reason=limit_sound".into());
         set_status(hwnd, "종료음 재생 중");
         return;
     }
     if app(hwnd).settings.transcription_engine == Engine::System {
         if let Err(error) = crate::system_speech::check(&app(hwnd).settings.language) {
+            crate::debug_log::log(|| "recording blocked reason=system_speech_setup".into());
             set_status(hwnd, "시스템 음성 인식 설정 필요");
             info(hwnd, &error);
             return;
         }
     } else if app(hwnd).settings.api_key.is_empty() {
+        crate::debug_log::log(|| "recording blocked reason=missing_api_key".into());
         set_status(hwnd, "API 설정 필요");
         transient_overlay(hwnd, overlay::State::ApiSetupRequired);
         return;
@@ -1382,6 +1388,7 @@ unsafe fn play_recording_limit_sound(hwnd: HWND) {
 unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     crate::debug_log::log(|| "recording stop requested".into());
     let Some(recording) = app(hwnd).recording.take() else {
+        crate::debug_log::log(|| "recording stop ignored reason=no_recording".into());
         return;
     };
     app(hwnd).recording_started_at = None;
@@ -1395,34 +1402,36 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     } else if !app(hwnd).continue_turn {
         play_recording_cue(hwnd, Cue::Stop);
     }
-    crate::debug_log::log(|| {
-        format!(
-            "recording stopped; audio restore attempted; success={}",
-            stopped.is_ok()
-        )
-    });
     let (wav, upload) = match stopped {
         Ok(recorded) => recorded,
         Err(error) => {
             app(hwnd).continue_turn = false;
+            crate::debug_log::log(|| format!("recording stop failed reason={error}"));
             set_status(hwnd, &format!("녹음 오류: {error}"));
             settle_overlay(hwnd);
             return;
         }
     };
-    if std::fs::metadata(&wav)
-        .map(|meta| meta.len() <= 44)
-        .unwrap_or(true)
-    {
-        app(hwnd).restart_after_paste = app(hwnd).continue_turn;
-        let _ = std::fs::remove_file(&wav);
-        set_status(hwnd, "녹음된 음성이 없습니다");
-        if !maybe_start_next_turn(hwnd) { settle_overlay(hwnd); }
-        return;
-    }
+    let bytes = match crate::audio::validate_wav(&wav) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            if reason == crate::audio::WavFailure::Empty {
+                app(hwnd).restart_after_paste = app(hwnd).continue_turn;
+                if let Err(error) = std::fs::remove_file(&wav) {
+                    crate::debug_log::log(|| format!("empty wav cleanup failed kind={:?}", error.kind()));
+                }
+                set_status(hwnd, "녹음된 음성이 없습니다");
+            } else {
+                app(hwnd).continue_turn = false;
+                set_status(hwnd, "녹음 파일을 확인할 수 없습니다");
+            }
+            if !maybe_start_next_turn(hwnd) { settle_overlay(hwnd); }
+            return;
+        }
+    };
     crate::debug_log::log(|| {
         format!(
-            "recording saved={}",
+            "recording saved={} bytes={bytes}",
             wav.file_name().unwrap_or_default().to_string_lossy()
         )
     });
@@ -1446,10 +1455,21 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let root = hwnd as isize;
     std::thread::spawn(move || {
         // 녹음 원본은 전사 결과와 관계없이 로그 폴더에 남겨 둔다.
+        crate::debug_log::log(|| format!("transcription started job={job} engine={:?}", settings.transcription_engine));
         let result = transcriber::transcribe(&wav, upload, &settings, &cancelled);
+        crate::debug_log::log(|| {
+            let outcome = match &result {
+                _ if cancelled.load(Ordering::Relaxed) => "cancelled",
+                Ok(text) if text.trim().is_empty() => "empty",
+                Ok(_) => "ready",
+                Err(_) => "failed",
+            };
+            format!("transcription finished job={job} outcome={outcome}")
+        });
         let message = Box::into_raw(Box::new(ResultMessage { job, result }));
         unsafe {
             if PostMessageW(root as HWND, RESULT_MESSAGE, 0, message as isize) == 0 {
+                crate::debug_log::log(|| format!("result dispatch failed job={job} os={:?}", std::io::Error::last_os_error().raw_os_error()));
                 drop(Box::from_raw(message));
             }
         }
@@ -1482,6 +1502,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     {
         let job = app(hwnd).jobs.pop_front().unwrap();
         let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
+        crate::debug_log::log(|| format!("result delivery job={}", job.id));
         deliver(hwnd, job.result.unwrap(), resume);
     }
     maybe_start_next_turn(hwnd);
@@ -1505,7 +1526,7 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
             let text = app(hwnd).settings.apply_replacements(&transcript);
             if text.trim().is_empty() {
                 if resume { app(hwnd).restart_after_paste = true; }
-                crate::debug_log::log(|| "transcription completed with empty text".into());
+                crate::debug_log::log(|| format!("empty text after_replacements={}", !transcript.trim().is_empty()));
                 set_status(hwnd, "인식된 음성이 없습니다");
                 return;
             }
@@ -1523,14 +1544,14 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
                     app(hwnd).continue_turn = false;
                     app(hwnd).restart_after_paste = false;
                     discard_paste(hwnd);
-                    crate::debug_log::log(|| "paste failed".into());
+                    crate::debug_log::log(|| format!("paste failed reason={error}"));
                     set_status(hwnd, &format!("붙여넣기 실패: {error}"));
                 }
             }
         }
         Err(error) => {
             if resume { app(hwnd).continue_turn = false; }
-            crate::debug_log::log(|| "transcription failed after retries".into());
+            crate::debug_log::log(|| "transcription failure delivered".into());
             app(hwnd).pending_failure = Some(error);
         }
     }
@@ -1689,20 +1710,21 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
         50
     } else {
         let Some(step) = app(hwnd).paste_steps.pop_front() else {
+            crate::debug_log::log(|| "paste input queue drained".into());
             maybe_start_next_turn(hwnd);
             return Ok(());
         };
         match &step {
-            PasteStep::Text(value) => paste_text(value)?,
+            PasteStep::Text(value) => paste_text(hwnd, value)?,
             PasteStep::Wait(_) => {}
             PasteStep::KeyDown(codes) => {
                 app(hwnd).paste_held.extend(codes.iter().copied());
                 let events: Vec<(u16, bool)> = codes.iter().map(|code| (*code, false)).collect();
-                send_keys(&events);
+                if !send_keys(&events) { return Err("키 입력 전달 실패".into()); }
             }
             PasteStep::KeyUp(codes) => {
                 let events: Vec<(u16, bool)> = codes.iter().map(|code| (*code, true)).collect();
-                send_keys(&events);
+                if !send_keys(&events) { return Err("키 입력 전달 실패".into()); }
                 app(hwnd).paste_held.retain(|key| !codes.contains(key));
             }
         }
@@ -1718,38 +1740,65 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
     Ok(())
 }
 
-unsafe fn paste_text(text: &str) -> Result<(), String> {
-    if OpenClipboard(ptr::null_mut()) == 0 {
+fn clipboard_failure(stage: &str) {
+    let os = std::io::Error::last_os_error().raw_os_error();
+    crate::debug_log::log(|| format!("paste failed stage={stage} os={os:?}"));
+}
+
+unsafe fn paste_text(hwnd: HWND, text: &str) -> Result<(), String> {
+    if OpenClipboard(hwnd) == 0 {
+        clipboard_failure("OpenClipboard");
         return Err("클립보드를 열 수 없습니다".into());
     }
     let outcome = (|| {
         if EmptyClipboard() == 0 {
+            clipboard_failure("EmptyClipboard");
             return Err("클립보드를 비울 수 없습니다".to_string());
         }
         let chars = wide(text);
         let bytes = chars.len() * mem::size_of::<u16>();
         let memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
         if memory.is_null() {
+            clipboard_failure("GlobalAlloc");
             return Err("클립보드 메모리가 부족합니다".into());
         }
         let destination = GlobalLock(memory) as *mut u16;
         if destination.is_null() {
+            clipboard_failure("GlobalLock");
             GlobalFree(memory);
             return Err("클립보드 메모리를 열 수 없습니다".into());
         }
         ptr::copy_nonoverlapping(chars.as_ptr(), destination, chars.len());
         GlobalUnlock(memory);
         if SetClipboardData(13, memory).is_null() {
+            clipboard_failure("SetClipboardData");
             GlobalFree(memory);
             return Err("클립보드에 텍스트를 넣을 수 없습니다".into());
         }
         Ok(())
     })();
-    CloseClipboard();
+    if CloseClipboard() == 0 {
+        clipboard_failure("CloseClipboard");
+        if outcome.is_ok() { return Err("클립보드를 닫을 수 없습니다".into()); }
+    }
     outcome
 }
 
-unsafe fn send_keys(keys: &[(u16, bool)]) {
+#[test]
+pub(crate) fn partial_or_rejected_input_fails() {
+    assert!(!input_count_ok(2, 0, Some(5)));
+    assert!(!input_count_ok(2, 1, None));
+    assert!(input_count_ok(2, 2, None));
+}
+
+fn input_count_ok(requested: u32, sent: u32, os: Option<i32>) -> bool {
+    if requested == sent { return true; }
+    crate::debug_log::log(|| format!("input failed stage=SendInput requested={requested} sent={sent} os={os:?}"));
+    false
+}
+
+unsafe fn send_keys(keys: &[(u16, bool)]) -> bool {
+    if keys.is_empty() { return true; }
     let inputs: Vec<INPUT> = keys
         .iter()
         .map(|(key, up)| INPUT {
@@ -1765,11 +1814,13 @@ unsafe fn send_keys(keys: &[(u16, bool)]) {
             },
         })
         .collect();
-    SendInput(
+    windows_sys::Win32::Foundation::SetLastError(0);
+    let sent = SendInput(
         inputs.len() as u32,
         inputs.as_ptr(),
         mem::size_of::<INPUT>() as i32,
     );
+    input_count_ok(inputs.len() as u32, sent, std::io::Error::last_os_error().raw_os_error())
 }
 
 /// 설정 창의 "사용법" 버튼이 띄우는 안내. 메시지 상자는 줄바꿈을 CRLF로 받는다.

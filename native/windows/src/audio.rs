@@ -6,12 +6,64 @@ use std::{
     path::PathBuf,
     sync::{
         mpsc::{self, SyncSender},
+        atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
 };
 
+#[derive(Default)]
+struct CaptureStats {
+    callbacks: AtomicU64,
+    samples: AtomicU64,
+    dropped: AtomicU64,
+}
+
+impl CaptureStats {
+    fn submit(&self, sink: &SyncSender<Vec<i16>>, output: Vec<i16>) {
+        self.callbacks.fetch_add(1, Ordering::Relaxed);
+        let samples = output.len() as u64;
+        self.samples.fetch_add(samples, Ordering::Relaxed);
+        if sink.try_send(output).is_err() {
+            self.dropped.fetch_add(samples, Ordering::Relaxed);
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!("capture callbacks={} input_frames={} dropped_frames={}",
+            self.callbacks.load(Ordering::Relaxed), self.samples.load(Ordering::Relaxed),
+            self.dropped.load(Ordering::Relaxed))
+    }
+}
+
+fn audio_error(stage: &str, error: impl std::fmt::Display) -> String {
+    crate::debug_log::log(|| format!("audio failed stage={stage} error={error}"));
+    error.to_string()
+}
+
+#[derive(Debug, PartialEq)]
+pub enum WavFailure { Empty, Unavailable }
+
+pub fn validate_wav(path: &std::path::Path) -> Result<u64, WavFailure> {
+    match fs::metadata(path) {
+        Err(error) => {
+            crate::debug_log::log(|| format!("recording rejected reason=wav_metadata kind={:?} os={:?}", error.kind(), error.raw_os_error()));
+            Err(WavFailure::Unavailable)
+        }
+        Ok(meta) if !meta.is_file() => {
+            crate::debug_log::log(|| "recording rejected reason=wav_not_file".into());
+            Err(WavFailure::Unavailable)
+        }
+        Ok(meta) if meta.len() <= 44 => {
+            crate::debug_log::log(|| format!("recording rejected reason=empty_wav bytes={}", meta.len()));
+            Err(WavFailure::Empty)
+        }
+        Ok(meta) => Ok(meta.len()),
+    }
+}
+
 pub struct Recording {
+    stats: Arc<CaptureStats>,
     stream: Option<Stream>,
     sender: Option<SyncSender<Vec<i16>>>,
     writer: Option<JoinHandle<Result<(PathBuf, Option<UploadStream>), String>>>,
@@ -23,17 +75,20 @@ impl Recording {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("마이크를 찾을 수 없습니다")?;
-        let supported = device.default_input_config().map_err(|e| e.to_string())?;
+        let supported = device.default_input_config().map_err(|e| audio_error("input_config", e))?;
         let sample_rate = supported.sample_rate().0;
         let channels = supported.channels() as usize;
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
         let (sender, receiver) = mpsc::sync_channel::<Vec<i16>>(16);
         let level = Arc::new(Mutex::new(crate::spectrum::Spectrum::new(sample_rate as f64)));
-        let error = |err| eprintln!("Givoice audio: {err}");
+        let stats = Arc::new(CaptureStats::default());
+        crate::debug_log::log(|| format!("capture device=default rate={sample_rate} channels={channels} format={format:?}"));
+        let error = |err| crate::debug_log::log(|| format!("audio stream error={err}"));
         let stream = match format {
             SampleFormat::F32 => {
                 let sink = sender.clone();
+                let counters = stats.clone();
                 let meter = level.clone();
                 device.build_input_stream(
                     &config,
@@ -47,7 +102,7 @@ impl Recording {
                             output.push(sample);
                         }
                         drop(analyzer);
-                        let _ = sink.try_send(output);
+                        counters.submit(&sink, output);
                     },
                     error,
                     None,
@@ -55,6 +110,7 @@ impl Recording {
             }
             SampleFormat::I16 => {
                 let sink = sender.clone();
+                let counters = stats.clone();
                 let meter = level.clone();
                 device.build_input_stream(
                     &config,
@@ -69,7 +125,7 @@ impl Recording {
                             output.push(sample);
                         }
                         drop(analyzer);
-                        let _ = sink.try_send(output);
+                        counters.submit(&sink, output);
                     },
                     error,
                     None,
@@ -77,6 +133,7 @@ impl Recording {
             }
             SampleFormat::U16 => {
                 let sink = sender.clone();
+                let counters = stats.clone();
                 let meter = level.clone();
                 device.build_input_stream(
                     &config,
@@ -91,7 +148,7 @@ impl Recording {
                             output.push(sample);
                         }
                         drop(analyzer);
-                        let _ = sink.try_send(output);
+                        counters.submit(&sink, output);
                     },
                     error,
                     None,
@@ -99,8 +156,8 @@ impl Recording {
             }
             _ => return Err("지원하지 않는 마이크 샘플 형식입니다".into()),
         }
-        .map_err(|e| e.to_string())?;
-        let path = crate::debug_log::new_recording_path().map_err(|e| e.to_string())?;
+        .map_err(|e| audio_error("build_stream", e))?;
+        let path = crate::debug_log::new_recording_path().map_err(|e| audio_error("wav_directory", e))?;
         let writer = thread::spawn(move || write_wav(receiver, sample_rate, path));
         if let Err(error) = stream.play() {
             drop(stream);
@@ -108,9 +165,10 @@ impl Recording {
             if let Ok(Ok((path, _))) = writer.join() {
                 let _ = fs::remove_file(path);
             }
-            return Err(error.to_string());
+            return Err(audio_error("play", error));
         }
         Ok(Self {
+            stats,
             stream: Some(stream),
             sender: Some(sender),
             writer: Some(writer),
@@ -127,6 +185,7 @@ impl Recording {
     pub fn stop(mut self) -> Result<(PathBuf, Option<UploadStream>), String> {
         self.stream.take();
         self.sender.take();
+        crate::debug_log::log(|| self.stats.summary());
         self.writer
             .take()
             .unwrap()
@@ -158,7 +217,8 @@ fn write_wav(
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut writer = hound::WavWriter::create(&path, spec).map_err(|e| e.to_string())?;
+    let mut writer = hound::WavWriter::create(&path, spec).map_err(|e| audio_error("wav_create", e))?;
+    let mut peak = 0u16;
     let mut phase = 0u64;
     let mut sum = 0i64;
     let mut count = 0i64;
@@ -177,7 +237,8 @@ fn write_wav(
                 } else {
                     (sum / count) as i16
                 };
-                writer.write_sample(output).map_err(|e| e.to_string())?;
+                peak = peak.max(output.unsigned_abs());
+                writer.write_sample(output).map_err(|e| audio_error("wav_write", e))?;
                 converted.push(output);
                 sum = 0;
                 count = 0;
@@ -190,16 +251,41 @@ fn write_wav(
             upload = None;
         }
     }
-    writer.finalize().map_err(|e| e.to_string())?;
+    let frames = writer.duration();
+    writer.finalize().map_err(|e| audio_error("wav_finalize", e))?;
+    crate::debug_log::log(|| format!("wav finalized frames={frames} silent={}", frames > 0 && peak == 0));
     Ok((path, upload))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn test_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("givoice-test-{}-{name}.wav", std::process::id()))
+    }
+
+    #[test]
+    pub(crate) fn capture_diagnostics_distinguish_empty_missing_silent_and_dropped() {
+        let path = test_path("diagnostics");
+        assert_eq!(validate_wav(&path), Err(WavFailure::Unavailable));
+        let stats = CaptureStats::default();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        drop(sender);
+        write_wav(receiver, 16000, path.clone()).unwrap();
+        assert_eq!(validate_wav(&path), Err(WavFailure::Empty));
+        assert_eq!(stats.summary(), "capture callbacks=0 input_frames=0 dropped_frames=0");
+        let (sender, receiver) = mpsc::sync_channel(1);
+        stats.submit(&sender, vec![0; 160]);
+        stats.submit(&sender, vec![0; 40]);
+        drop(sender);
+        write_wav(receiver, 16000, path.clone()).unwrap();
+        assert_eq!(validate_wav(&path).unwrap(), 364);
+        assert_eq!(stats.summary(), "capture callbacks=2 input_frames=200 dropped_frames=40");
+        let (sender, receiver) = mpsc::sync_channel(1);
+        drop(sender);
+        assert!(write_wav(receiver, 16000, path.join("test.wav")).is_err());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
