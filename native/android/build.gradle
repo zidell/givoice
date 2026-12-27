@@ -4,6 +4,11 @@ plugins {
 }
 
 def cues = layout.buildDirectory.dir('generated/recordingCues')
+def notices = layout.buildDirectory.dir('generated/audioNotices')
+def prepareAudioNotices = tasks.register('prepareAudioNotices', Sync) {
+    from('../shared/audio/THIRD_PARTY_NOTICES.txt')
+    into(notices)
+}
 def prepareRecordingCues = tasks.register('prepareRecordingCues', Sync) {
     from('../../assets') {
         include 'recording-start.wav', 'recording-stop.wav', 'recording-space.wav'
@@ -13,10 +18,19 @@ def prepareRecordingCues = tasks.register('prepareRecordingCues', Sync) {
 }
 
 android {
+    ndkVersion '27.0.12077973'
+    externalNativeBuild.cmake {
+        path file('CMakeLists.txt')
+        version '3.22.1'
+    }
     sourceSets.main.res.srcDir(cues)
+    sourceSets.main.assets.srcDir(notices)
+    sourceSets.androidTest.assets.srcDir('../shared/audio/tests/data')
     namespace 'io.github.zidell.givoice'
     compileSdk 35
     defaultConfig {
+        testInstrumentationRunner "io.github.zidell.givoice.AudioChecks"
+        externalNativeBuild.cmake.arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
         applicationId 'io.github.zidell.givoice'
         minSdk 30
         targetSdk 35
@@ -31,7 +45,7 @@ android {
     kotlinOptions { jvmTarget = '17' }
 }
 
-tasks.named('preBuild').configure { dependsOn(prepareRecordingCues) }
+tasks.named('preBuild').configure { dependsOn(prepareRecordingCues, prepareAudioNotices) }
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'

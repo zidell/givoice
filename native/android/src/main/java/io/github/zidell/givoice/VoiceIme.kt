@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
-import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 internal fun View.lightTick() {
     val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
@@ -52,13 +52,13 @@ class VoiceIme : InputMethodService() {
     private lateinit var cancel: Button
     private lateinit var enter: Button
     private lateinit var backspace: BackspaceButton
-    private var recorder: MediaRecorder? = null
+    private var recorder: AudioCapture? = null
     private var file: File? = null
     private var busy = false
     private var offline = false
     private data class Request(
         val audio: File, val provider: Provider, val words: Vocabulary, val local: Boolean,
-        val model: ModelChoice, val autoSend: Boolean
+        val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>
     )
     private val waiting = ArrayDeque<Request>()
     private var pending: Request? = null
@@ -67,7 +67,12 @@ class VoiceIme : InputMethodService() {
     private val meter = object : Runnable {
         override fun run() {
             val active = recorder ?: return
-            mic.sample(runCatching { active.maxAmplitude }.getOrDefault(0))
+            if (active.failed) {
+                abort()
+                message("녹음 처리 실패 · 음성을 전송하지 않았습니다")
+                return
+            }
+            mic.sample(active.spectrum())
             main.postDelayed(this, 80)
         }
     }
@@ -253,7 +258,6 @@ class VoiceIme : InputMethodService() {
 
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    @Suppress("DEPRECATION")
     private fun startRecording(continuous: Boolean = false) {
         if ((busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -266,18 +270,9 @@ class VoiceIme : InputMethodService() {
             return
         }
         try {
-            val audio = File.createTempFile("voice-", ".m4a", cacheDir)
+            val audio = File.createTempFile("voice-", ".webm", cacheDir)
             file = audio
-            val device = MediaRecorder()
-            recorder = device
-            device.setAudioSource(MediaRecorder.AudioSource.MIC)
-            device.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            device.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            device.setAudioSamplingRate(44100)
-            device.setAudioEncodingBitRate(96000)
-            device.setOutputFile(audio)
-            device.prepare()
-            device.start()
+            recorder = AudioCapture().apply { start() }
             if (!continuous) cues.started()
             main.post(meter)
             main.postDelayed(timeout, 120000)
@@ -293,12 +288,11 @@ class VoiceIme : InputMethodService() {
         val audio = file ?: return
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)
-        val ok = runCatching { device.stop() }.isSuccess
-        device.release()
+        val encoded = runCatching { device.stop() }.getOrNull()
         cues.finished(continuous)
         recorder = null
         file = null
-        if (!ok) {
+        if (encoded == null) {
             audio.delete()
             render()
             message("녹음이 너무 짧거나 중단되었습니다")
@@ -306,7 +300,7 @@ class VoiceIme : InputMethodService() {
         }
         val provider = prefs.provider
         val request = Request(audio, provider, prefs.vocabulary(), offline, prefs.model(provider),
-            prefs.data.getBoolean("auto_send", false))
+            prefs.data.getBoolean("auto_send", false), encoded)
         if (busy || pending != null) {
             waiting.addLast(request)
             render()
@@ -327,7 +321,12 @@ class VoiceIme : InputMethodService() {
         worker.execute {
             val result = runCatching {
                 check(generation == session)
-                check(audio.length() > 0)
+                val bytes = request.encoded.get()
+                check(generation == session)
+                // Offline UI tests intentionally simulate transcription even on a silent emulator.
+                if (!local && bytes.isEmpty()) return@runCatching null
+                if (audio.length() == 0L) audio.writeBytes(bytes)
+                check(generation == session)
                 if (simulateFailure) throw ServiceFailure(503)
                 val raw = if (local) "Givoice 테스트"
                     else provider.transcribe(audio, prefs.token(provider), words, request.model)
@@ -353,7 +352,8 @@ class VoiceIme : InputMethodService() {
                     pending != null -> message(if (recorder == null) "전송 실패 · 다시 전송하거나 ×로 삭제하세요"
                         else "이전 전송 실패 · 현재 녹음을 마친 뒤 다시 전송하세요")
                     error is ServiceFailure -> message("서비스 오류 ${error.status} · 키와 단어 설정을 확인하세요")
-                    text == null -> message("인식 실패 · 네트워크와 API 키를 확인하세요")
+                    error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
+                    text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
                     input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
                     chat != null && field != null -> {
@@ -402,7 +402,7 @@ class VoiceIme : InputMethodService() {
         waiting.forEach { it.audio.delete() }
         waiting.clear()
         pending = null
-        recorder?.release()
+        runCatching { recorder?.stop(cancel = true) }
         if (recorder != null) cues.finished(false)
         recorder = null
         file?.delete()

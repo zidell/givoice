@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.Button
 import java.util.Locale
-import kotlin.math.sqrt
 
 internal class RecordButton(context: Context) : Button(context) {
     var begin: (() -> Boolean)? = null
@@ -16,7 +15,7 @@ internal class RecordButton(context: Context) : Button(context) {
     private var down: Long? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val dp = resources.displayMetrics.density
-    private val bars = FloatArray(9)
+    private val bars = FloatArray(5)
     private var started = 0L
     private val inset = (12 * dp).toInt()
 
@@ -52,7 +51,7 @@ internal class RecordButton(context: Context) : Button(context) {
         setPadding(inset, 0, inset, 0)
     }
 
-    fun sample(amplitude: Int) {
+    fun sample(levels: DoubleArray) {
         val now = SystemClock.elapsedRealtime()
         if (started == 0L) {
             started = now
@@ -60,8 +59,7 @@ internal class RecordButton(context: Context) : Button(context) {
         }
         val seconds = (now - started) / 1000
         text = String.format(Locale.ROOT, "■ %02d:%02d", seconds / 60, seconds % 60)
-        bars.copyInto(bars, 0, 1)
-        bars[bars.lastIndex] = sqrt((amplitude / 32767f).coerceIn(0f, 1f))
+        for (i in bars.indices) bars[i] = levels[i].toFloat()
         invalidate()
     }
 
@@ -69,9 +67,9 @@ internal class RecordButton(context: Context) : Button(context) {
         super.onDraw(canvas)
         if (started == 0L) return
         bars.forEachIndexed { i, value ->
-            val x = inset + 3 * i * dp
+            val x = inset + 5 * i * dp
             val h = (1.5f + 13 * value) * dp
-            canvas.drawRoundRect(x, height / 2f - h, x + 2 * dp, height / 2f + h, dp, dp, paint)
+            canvas.drawRoundRect(x, height / 2f - h, x + 3 * dp, height / 2f + h, dp, dp, paint)
         }
     }
 }

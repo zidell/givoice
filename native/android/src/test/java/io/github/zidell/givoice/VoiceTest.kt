@@ -50,7 +50,7 @@ class VoiceTest {
     }
 
     @Test fun selectedModelIsSentInsteadOfPreferredModel() {
-        val file = File.createTempFile("voice", ".m4a")
+        val file = File.createTempFile("voice", ".webm")
         try {
             for ((provider, id) in listOf(Provider.OpenAI to "whisper-1", Provider.ElevenLabs to "scribe_v2",
                 Provider.Groq to "whisper-large-v3")) {
@@ -67,7 +67,7 @@ class VoiceTest {
     }
     @Test fun sendToLoopbackAndHandleProviderResponses() {
         val server = MockWebServer()
-        val audio = File.createTempFile("voice", ".m4a")
+        val audio = File.createTempFile("voice", ".webm")
         val words = Vocabulary("Givoice", "지보이스 => Givoice")
         try {
             audio.writeBytes(byteArrayOf(1, 2, 3, 4))
@@ -85,7 +85,8 @@ class VoiceTest {
                 assertNotNull(request.getHeader(auth))
                 assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data; boundary="))
                 val body = request.body.readUtf8()
-                assertTrue(body.contains("Givoice") && body.contains("voice.m4a"))
+                assertTrue(body.contains("Givoice") && body.contains("voice.webm"))
+                assertTrue(body.contains("Content-Type: audio/webm"))
                 for (status in listOf(401, 429, 503)) {
                     val failure = assertThrows(ServiceFailure::class.java) { send(status) }
                     assertEquals(status, failure.status)
@@ -108,7 +109,7 @@ class VoiceTest {
     }
 
     @Test fun providerSpecificFormAndBinaryAudio() {
-        val audio = File.createTempFile("sample", ".m4a")
+        val audio = File.createTempFile("sample", ".webm")
         try {
             val bytes = byteArrayOf(0, 13, 10, -1, 0)
             audio.writeBytes(bytes)

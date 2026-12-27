@@ -64,7 +64,7 @@ def close_keyboard():
 
 def cached_recordings():
     return len([name for name in shell("run-as", APP, "ls", "cache").splitlines()
-                if name.startswith("voice-") and name.endswith(".m4a")])
+                if name.startswith("voice-") and name.endswith(".webm")])
 
 
 if adb("emu", "avd", "name").splitlines()[0] != "Givoice35":

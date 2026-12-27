@@ -67,8 +67,8 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
         if (this == ElevenLabs) words.terms.forEach { field("keyterms", it) }
         else if (words.terms.isNotEmpty()) field("prompt", words.prompt)
         line("--$boundary")
-        line("Content-Disposition: form-data; name=\"file\"; filename=\"voice.m4a\"")
-        line("Content-Type: audio/mp4")
+        line("Content-Disposition: form-data; name=\"file\"; filename=\"voice.webm\"")
+        line("Content-Type: audio/webm")
         line("")
         audio.inputStream().use { it.copyTo(out) }
         line("")
