@@ -118,7 +118,7 @@ class VoiceIme : InputMethodService() {
             if (input.getSelectedText(0).isNullOrEmpty()) input.deleteSurroundingTextInCodePoints(1, 0)
             else input.commitText("", 1)
         }
-        enter = key("↵", "입력") {
+        enter = key("", "입력") {
             if (recorder != null && prefs.data.getBoolean("continuous", false)) {
                 finishRecording(continuous = true)
             } else if (!sendDefaultEditorAction(true)) sendKeyChar('\n')
@@ -131,8 +131,9 @@ class VoiceIme : InputMethodService() {
         if (!::mic.isInitialized) return
         val running = recorder != null
         val next = running && prefs.data.getBoolean("continuous", false)
-        enter.text = if (next) "다음" else "↵"
-        enter.textSize = if (next) 14f else 18f
+        enter.text = if (next) "다음" else ""
+        enter.setBackgroundResource(if (next) 0 else R.drawable.enter_key)
+        enter.textSize = 14f
         enter.contentDescription = if (next) "입력하고 다음 녹음" else "입력"
         if (!running) mic.reset()
         mic.text = when {
