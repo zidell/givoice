@@ -20,38 +20,56 @@ internal object ChatSend {
         }
     }
 
-    private fun Node.isSendControl(): Boolean {
-        if (!isClickable || !isVisibleToUser || isEditable || isPassword) return false
+    private fun Node.hasSendLabel(): Boolean {
         val description = contentDescription?.toString()
         if (!description.isNullOrBlank()) return matches(description)
         return className == "android.widget.Button" && matches(text?.toString())
     }
 
-    // Layout-only parents may be flattened. Inspect siblings on the editor row only.
+    private fun Node.sendAction() = actionList.singleOrNull { matches(it.label?.toString()) }
+
+    private fun dispatch(node: Node, action: Int): Result {
+        // A rejected action isn't proof of non-delivery. Never follow it with another send.
+        return if (node.performAction(action)) Result.REQUESTED else Result.HOLD
+    }
+
     fun click(pkg: String, original: Node, expected: String?): Result {
         val field = focused(pkg) ?: return Result.HOLD
         if (field != original || field.windowId != original.windowId) return Result.HOLD
         val box = field.bounds()
         if (box.isEmpty) return Result.HOLD
-        fun adjacent(rect: Rect) = rect.centerY() in box.top..box.bottom &&
-            (rect.centerX() >= box.right || rect.centerX() <= box.left)
-        val candidates = mutableSetOf<Node>()
-        var budget = 48
-        fun visit(node: Node) {
+        fun ready() = field.refresh() && field.isFocused && !field.isPassword && !field.isShowingHintText &&
+            !field.text.isNullOrBlank() && (expected == null || field.text.toString() == expected)
+        field.sendAction()?.let { return if (ready()) dispatch(field, it.id) else Result.HOLD }
+
+        // A composer can place its controls beside the edit field or in a toolbar just below it.
+        fun inBand(rect: Rect) = rect.bottom > box.top && rect.top < box.bottom + rect.height()
+        fun adjacent(rect: Rect): Boolean {
+            val beside = rect.centerY() in box.top..box.bottom &&
+                (rect.centerX() >= box.right || rect.centerX() <= box.left)
+            val below = rect.centerY() > box.bottom && rect.top <= box.bottom + rect.height() / 2 &&
+                rect.height() <= box.height() * 2 && rect.centerX() in box.left..box.right
+            return beside || below
+        }
+        val candidates = mutableMapOf<Node, Node>()
+        var budget = 64
+        fun visit(node: Node, owner: Node? = null) {
             if (--budget < 0 || node.packageName != pkg || !node.isVisibleToUser ||
                 node.isScrollable || node.isEditable || node.isPassword) return
             val rect = node.bounds()
-            if (rect.bottom <= box.top || rect.top >= box.bottom) return
-            if (adjacent(rect) && node.isSendControl()) candidates.add(node)
+            if (!inBand(rect)) return
+            val button = if (node.isClickable) node else owner
+            if (button != null && adjacent(button.bounds()) && (node.hasSendLabel() || node.sendAction() != null) &&
+                (button == node || button.contentDescription.isNullOrBlank())) candidates[button] = node
             for (i in 0 until node.childCount) {
                 if (budget <= 0) { budget = -1; return }
-                node.getChild(i)?.let(::visit)
+                node.getChild(i)?.let { visit(it, button) }
             }
         }
         var branch = field
         while (budget-- > 0) {
             val parent = branch.parent ?: break
-            if (parent.isScrollable || parent.packageName != pkg) break
+            if (!parent.refresh() || parent.isScrollable || parent.packageName != pkg) break
             for (i in 0 until parent.childCount) {
                 if (budget <= 0) return Result.HOLD
                 val sibling = parent.getChild(i) ?: continue
@@ -62,12 +80,11 @@ internal object ChatSend {
         }
         if (budget < 0) return Result.HOLD
         if (candidates.isEmpty()) return Result.NO_BUTTON
-        val target = candidates.singleOrNull() ?: return Result.HOLD
-        if (!target.refresh() || !target.isEnabled || !target.isSendControl() ||
-            !adjacent(target.bounds()) || focused(pkg) != field || !field.refresh() ||
-            field.bounds() != box || field.isShowingHintText || field.text.isNullOrBlank() ||
-            (expected != null && field.text.toString() != expected)) return Result.HOLD
-        // A failed click is not proof of non-delivery. Never follow it with Enter.
-        return if (target.performAction(Node.ACTION_CLICK)) Result.REQUESTED else Result.HOLD
+        val (target, label) = candidates.entries.singleOrNull() ?: return Result.HOLD
+        if (!target.refresh() || !target.isEnabled || !target.isClickable || !target.isVisibleToUser ||
+            !label.refresh() || !label.isVisibleToUser || (!label.hasSendLabel() && label.sendAction() == null) ||
+            !adjacent(target.bounds()) || focused(pkg) != field || !ready() || field.bounds() != box)
+            return Result.HOLD
+        return dispatch(target, target.sendAction()?.id ?: Node.ACTION_CLICK)
     }
 }

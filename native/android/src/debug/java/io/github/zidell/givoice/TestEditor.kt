@@ -47,7 +47,9 @@ class TestEditor : Activity() {
         }
         var clicks = 0
         column.addView(LinearLayout(this).apply {
-            addView(chat, LinearLayout.LayoutParams(0, -2, 1f))
+            val toolbar = intent.getBooleanExtra("toolbar", false)
+            if (toolbar) orientation = LinearLayout.VERTICAL
+            addView(chat, if (toolbar) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f))
             repeat(if (intent.getBooleanExtra("ambiguous", false)) 2 else 1) {
                 addView(Button(context).apply {
                     text = "마이크"
@@ -61,6 +63,9 @@ class TestEditor : Activity() {
                     setOnClickListener {
                         chat.contentDescription = "Chat sent ${++clicks}"
                         chat.text.clear()
+                        if (toolbar) chat.post {
+                            getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.restartInput(chat)
+                        }
                     }
                 })
             }

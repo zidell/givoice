@@ -200,7 +200,7 @@ if continuous:
     print("PASS: continuous recording, auto-send =", auto_send)
 print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")
 
-for ambiguous in (False, True):
+for ambiguous in ((False, True) if auto_send else ()):
     shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor",
           "--ez", "ambiguous", str(ambiguous).lower())
     time.sleep(1)
@@ -224,3 +224,17 @@ for ambiguous in (False, True):
         if field_value("Chat sent 2") != "draftGivoice 테스트":
             raise RuntimeError("Auto-send must preserve an existing draft")
 print("PASS: adjacent send action and ambiguous buttons, auto-send =", auto_send)
+
+if continuous and auto_send:
+    shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor", "--ez", "toolbar", "true")
+    time.sleep(1)
+    tap_field("Chat")
+    window("INPUT_METHOD")
+    tap(535, 2135)
+    time.sleep(1)
+    tap(995, 2135)
+    time.sleep(1.5)
+    tap(535, 2135)
+    time.sleep(1)
+    field_value("Chat sent 2")
+    print("PASS: continuous recording across editor restart and toolbar send below input")

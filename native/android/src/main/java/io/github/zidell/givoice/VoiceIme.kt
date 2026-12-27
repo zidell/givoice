@@ -156,7 +156,7 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun pressEnter(automatic: Boolean) {
-        val chat = if (automatic) null else chatPackage()
+        val chat = if (!automatic && prefs.data.getBoolean("auto_send", false)) chatPackage() else null
         if (chat != null) {
             if (busy) return
             val result = runCatching {
@@ -220,9 +220,16 @@ class VoiceIme : InputMethodService() {
         }
     }
 
+    private var editorPackage: String? = null
+    private var editorId = 0
+
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        abort()
+        // A send may restart the same editor while the next utterance is recording.
+        if (!restarting || editorPackage != attribute.packageName || editorId != attribute.fieldId ||
+            password(attribute.inputType)) abort()
+        editorPackage = attribute.packageName
+        editorId = attribute.fieldId
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -353,14 +360,17 @@ class VoiceIme : InputMethodService() {
                         // Let the app replace its microphone with a send button after commitText.
                         busy = true
                         render()
-                        main.postDelayed({
+                        fun attempt(last: Boolean) {
                             if (generation == session) {
                                 val outcome = if (currentInputConnection === input &&
                                     isInputViewShown && chatPackage() == chat) runCatching {
                                         ChatSend.click(chat, field, text)
                                     }.getOrDefault(ChatSend.Result.HOLD) else ChatSend.Result.HOLD
                                 when (outcome) {
-                                    ChatSend.Result.NO_BUTTON -> pressEnter(automatic = true)
+                                    ChatSend.Result.NO_BUTTON -> if (!last) {
+                                        main.postDelayed({ attempt(true) }, 220)
+                                        return
+                                    } else pressEnter(automatic = true)
                                     ChatSend.Result.HOLD -> message("자동 전송 보류 · 입력 내용을 확인하고 직접 보내세요")
                                     ChatSend.Result.REQUESTED -> Unit
                                 }
@@ -368,7 +378,8 @@ class VoiceIme : InputMethodService() {
                                 render()
                                 if (waiting.isNotEmpty()) submit(waiting.removeFirst())
                             }
-                        }, 200)
+                        }
+                        main.postDelayed({ attempt(false) }, 130)
                         return@post
                     }
                     request.autoSend && generation == session && currentInputConnection === input -> {
