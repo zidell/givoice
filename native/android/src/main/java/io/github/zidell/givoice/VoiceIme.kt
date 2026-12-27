@@ -43,6 +43,7 @@ class VoiceIme : InputMethodService() {
     private lateinit var mic: RecordButton
     private lateinit var cancel: Button
     private lateinit var enter: Button
+    private lateinit var backspace: BackspaceButton
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var busy = false
@@ -72,7 +73,8 @@ class VoiceIme : InputMethodService() {
             setBackgroundColor(Color.rgb(26, 32, 43))
             setPadding(gap, vertical, gap, vertical)
             setOnApplyWindowInsetsListener { view, insets ->
-                val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars())
+                val nav = (view.rootWindowInsets ?: insets)
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
                 view.setPadding(gap + nav.left, vertical, gap + nav.right, vertical + nav.bottom)
                 insets
             }
@@ -113,7 +115,8 @@ class VoiceIme : InputMethodService() {
         }
         mic.begin = { mic.performClick(); recorder != null }
         mic.cancelRecording = ::abort
-        key("⌫", "지우기") {
+        backspace = BackspaceButton(this)
+        key("⌫", "지우기", control = backspace) {
             val input = currentInputConnection ?: return@key
             if (input.getSelectedText(0).isNullOrEmpty()) input.deleteSurroundingTextInCodePoints(1, 0)
             else input.commitText("", 1)
@@ -121,10 +124,24 @@ class VoiceIme : InputMethodService() {
         enter = key("", "입력") {
             if (recorder != null && prefs.data.getBoolean("continuous", false)) {
                 finishRecording(continuous = true)
-            } else if (!sendDefaultEditorAction(true)) sendKeyChar('\n')
+            } else pressEnter(automatic = false)
         }
         render()
         return bar
+    }
+
+    private fun supportsSend(): Boolean =
+        (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND
+
+    private fun pressEnter(automatic: Boolean) {
+        when {
+            supportsSend() -> {
+                // Dispatch once. An accepted command does not confirm delivery.
+                if (currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_SEND) != true)
+                    message("전송 요청 실패 · 앱의 전송 버튼을 사용하세요")
+            }
+            automatic || !sendDefaultEditorAction(true) -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
     }
 
     private fun render() {
@@ -132,9 +149,18 @@ class VoiceIme : InputMethodService() {
         val running = recorder != null
         val next = running && prefs.data.getBoolean("continuous", false)
         enter.text = if (next) "다음" else ""
-        enter.setBackgroundResource(if (next) 0 else R.drawable.enter_key)
+        val send = supportsSend()
+        enter.setBackgroundResource(when {
+            next -> 0
+            send -> R.drawable.send_key
+            else -> R.drawable.enter_key
+        })
         enter.textSize = 14f
-        enter.contentDescription = if (next) "입력하고 다음 녹음" else "입력"
+        enter.contentDescription = when {
+            next -> "입력하고 다음 녹음"
+            send -> "전송"
+            else -> "엔터"
+        }
         if (!running) mic.reset()
         mic.text = when {
             password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
@@ -290,9 +316,7 @@ class VoiceIme : InputMethodService() {
                     text.isBlank() -> message("인식된 말이 없습니다")
                     input?.commitText(text, 1) != true -> message("입력하지 못했습니다")
                     request.autoSend && generation == session && currentInputConnection === input -> {
-                        val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-                        if (action == EditorInfo.IME_ACTION_SEND) input.performEditorAction(action)
-                        else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                        pressEnter(automatic = true)
                     }
                 }
                 if (session == generation && pending == null && waiting.isNotEmpty()) {
@@ -303,6 +327,7 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun abort() {
+        if (::backspace.isInitialized) backspace.stopRepeating()
         generation++
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)

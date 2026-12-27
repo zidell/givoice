@@ -86,6 +86,33 @@ for _ in range(4):
     if "type=TYPE_INPUT_METHOD" in shell("dumpsys", "accessibility"):
         break
 window("INPUT_METHOD")
+def field_value(name):
+    node = next(n for n in editor().iter("node") if n.get("content-desc") == name)
+    return node.get("text")
+
+
+tap_field("Send")
+shell("input", "text", "hello")
+tap(990, 2100)
+wait_for(lambda: field_value("Sent 1") in ("", "Send"), "Manual send failed")
+tap_field("Other")
+shell("input", "text", "12345678901234567890")
+tap(845, 2100)
+if field_value("Other") != "1234567890123456789":
+    raise RuntimeError("A tap must delete exactly one character")
+shell("input", "swipe", "845", "2100", "845", "2100", "950")
+time.sleep(0.3)
+remaining = field_value("Other")
+if not 1 <= len(remaining) < 18 or remaining != field_value("Other"):
+    raise RuntimeError("Backspace did not repeat and stop on release")
+shell("input", "swipe", "845", "2100", "540", "2100", "500")
+if field_value("Other") != remaining[:-1]:
+    raise RuntimeError("Dragging outside backspace must stop repeats")
+print("PASS: manual send, backspace tap, hold, release and drag-out")
+shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
+time.sleep(1)
+tap(180, 220)
+window("INPUT_METHOD")
 # A system switch must offer a return button without changing the user's default on hide.
 shell("ime", "set", LATIN)
 window("ACCESSIBILITY_OVERLAY")
