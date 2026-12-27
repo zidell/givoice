@@ -5,6 +5,9 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 
 internal class RecordingCues(context: Context) {
+    companion object {
+        const val DEFAULT_VOLUME = 80
+    }
     private val prefs = Preferences(context).data
     private val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
         AudioAttributes.Builder()
@@ -20,7 +23,7 @@ internal class RecordingCues(context: Context) {
     fun finished(continuous: Boolean) = play(if (continuous) next else stop)
 
     private fun play(sample: Int) {
-        val gain = prefs.getInt("cue_volume", 100).coerceIn(0, 100) / 100f
+        val gain = prefs.getInt("cue_volume", DEFAULT_VOLUME).coerceIn(0, 100) / 100f
         if (gain > 0) pool.play(sample, gain, gain, 1, 0, 1f)
     }
 

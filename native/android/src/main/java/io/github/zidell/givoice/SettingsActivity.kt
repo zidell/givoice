@@ -135,7 +135,7 @@ class SettingsActivity : Activity() {
         column.addView(volume)
         column.addView(SeekBar(this).apply {
             max = 100
-            progress = prefs.data.getInt("cue_volume", 100)
+            progress = prefs.data.getInt("cue_volume", RecordingCues.DEFAULT_VOLUME)
             volume.text = getString(R.string.cue_volume, progress)
             contentDescription = volume.text
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

@@ -95,11 +95,14 @@ class ReturnService : AccessibilityService() {
 
     private fun show(top: Int) {
         val size = (52 * resources.displayMetrics.density).toInt()
-        val gap = (12 * resources.displayMetrics.density).toInt()
+        // Inset the artwork to 46dp without shrinking the 52dp touch target.
+        val inset = (3 * resources.displayMetrics.density).toInt()
+        val gap = (12 * resources.displayMetrics.density).toInt() - inset
         val layout = WindowManager.LayoutParams(size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
+            alpha = 0.5f
             gravity = Gravity.TOP or Gravity.END
             x = gap
             y = (top - size - gap - wm.currentWindowMetrics.windowInsets
@@ -110,12 +113,13 @@ class ReturnService : AccessibilityService() {
             button = Button(this).apply {
                 text = "🎙︎"
                 setTextColor(android.graphics.Color.WHITE)
-                textSize = 22f
-                background = android.graphics.drawable.GradientDrawable().apply {
+                textSize = 19.5f
+                val circle = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.OVAL
                     setColor(android.graphics.Color.rgb(15, 112, 101))
                     setStroke(3, android.graphics.Color.WHITE)
                 }
+                background = android.graphics.drawable.InsetDrawable(circle, inset)
                 contentDescription = "Givoice 복귀"
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { returnNow() }
