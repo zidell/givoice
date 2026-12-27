@@ -14,10 +14,11 @@ class TestEditor : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 160, 40, 0)
         }
-        for (name in listOf("Message", "Other", "Password")) {
+        for (name in listOf("Message", "Other", "Password", "Retry")) {
             column.addView(EditText(this).apply {
                 hint = name
                 contentDescription = name
+                if (name == "Retry") privateImeOptions = "Givoice.simulate503"
                 inputType = InputType.TYPE_CLASS_TEXT or if (name == "Password")
                     InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_MULTI_LINE
             })

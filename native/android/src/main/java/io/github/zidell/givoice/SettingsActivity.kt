@@ -23,6 +23,7 @@ import javax.crypto.spec.GCMParameterSpec
 class Preferences(context: Context) {
     val data = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
     val provider get() = Provider.valueOf(data.getString("provider", Provider.Groq.name)!!)
+    internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty())
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val alias = "givoice"
@@ -63,12 +64,18 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val prefs = Preferences(this)
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val accent = android.graphics.Color.rgb(15, 112, 101)
+        window.insetsController?.setSystemBarsAppearance(
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 40, 40, 40)
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                view.setPadding(40, bars.top + 32, 40, bars.bottom + 32)
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                view.setPadding(dp(20) + bars.left, bars.top + dp(12), dp(20) + bars.right, bars.bottom + dp(16))
                 insets
             }
         }
@@ -76,9 +83,19 @@ class SettingsActivity : Activity() {
         fun label(title: String, size: Float = 15f) = column.addView(TextView(this).apply {
             text = title
             textSize = size
+            setPadding(0, dp(if (size > 16) 14 else 6), 0, dp(6))
+            if (size > 16) {
+                setTextColor(accent)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
         })
         fun button(title: String, action: () -> Unit) = column.addView(Button(this).apply {
             text = title
+            isAllCaps = false
+            val save = title.endsWith("저장")
+            setTextColor(if (save) android.graphics.Color.WHITE else accent)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (save) accent else android.graphics.Color.rgb(225, 242, 238))
             setOnClickListener { action() }
         })
         label("Givoice", 30f)
@@ -101,6 +118,7 @@ class SettingsActivity : Activity() {
             secret.text.clear()
             Toast.makeText(this, if (ok) "저장했습니다" else "키 저장 실패", Toast.LENGTH_SHORT).show()
         }
+        label("입력기 설정", 22f)
         button("마이크 권한 허용") {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -130,5 +148,28 @@ class SettingsActivity : Activity() {
             })
         }
         column.addView(EditText(this).apply { hint = "여기서 입력 테스트" })
+        label("단어 설정", 22f)
+        label("인식 단어는 녹음과 함께 서비스로 보냅니다. 치환 규칙은 이 기기에서만 적용합니다.")
+        fun editor(name: String, example: String) = EditText(this).apply {
+            hint = example
+            minLines = 2
+            maxLines = 6
+            gravity = android.view.Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setText(prefs.data.getString(name, ""))
+            column.addView(this)
+        }
+        val terms = editor("terms", "인식 단어 · 한 줄에 하나씩")
+        val rules = editor("rules", "치환 단어 · 한 줄에 하나씩\n지보이스 => Givoice")
+        button("단어 저장") {
+            val names = terms.text.toString()
+            val replacements = rules.text.toString()
+            if (runCatching { Vocabulary(names, replacements) }.isFailure) {
+                rules.error = "각 줄을 원문 => 바꿀 말 형식으로 입력하세요"
+            } else {
+                prefs.data.edit().putString("terms", names).putString("rules", replacements).apply()
+                Toast.makeText(this, "단어를 저장했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 }

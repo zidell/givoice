@@ -9,7 +9,6 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -34,15 +33,23 @@ class VoiceIme : InputMethodService() {
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { Preferences(this) }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
-    private lateinit var mic: Button
+    private lateinit var mic: RecordButton
     private lateinit var cancel: Button
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var busy = false
     private var offline = false
+    private data class Request(val audio: File, val provider: Provider, val words: Vocabulary, val local: Boolean)
+    private var pending: Request? = null
     @Volatile private var generation = 0
-    private var pressedAt: Long? = null
     private val timeout = Runnable { finishRecording() }
+    private val meter = object : Runnable {
+        override fun run() {
+            val active = recorder ?: return
+            mic.sample(runCatching { active.maxAmplitude }.getOrDefault(0))
+            main.postDelayed(this, 80)
+        }
+    }
 
     override fun onEvaluateFullscreenMode() = false
 
@@ -56,8 +63,8 @@ class VoiceIme : InputMethodService() {
                 insets
             }
         }
-        fun key(title: String, description: String, weight: Float = 1f, action: () -> Unit): Button {
-            val button = Button(this).apply {
+        fun key(title: String, description: String, weight: Float = 1f, control: Button = Button(this), action: () -> Unit): Button {
+            val button = control.apply {
                 text = title
                 contentDescription = description
                 textSize = 18f
@@ -74,29 +81,21 @@ class VoiceIme : InputMethodService() {
             true
         }
         cancel = key("⚙", "설정") {
-            if (recorder != null || busy) abort()
+            if (recorder != null || busy || pending != null) abort()
             else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        mic = key("녹음", "녹음", 3f) {
-            if (recorder != null) finishRecording() else startRecording()
-        }
-        mic.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (recorder != null) view.performClick()
-                    else if (!busy) {
-                        view.performClick()
-                        if (recorder != null) pressedAt = event.eventTime
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    pressedAt?.let { if (event.eventTime - it >= 1000) view.performClick() }
-                    pressedAt = null
-                }
-                MotionEvent.ACTION_CANCEL -> if (pressedAt != null) abort()
+        mic = RecordButton(this)
+        key("녹음", "녹음", 3f, mic) {
+            val retry = pending
+            when {
+                busy -> Unit
+                recorder != null -> finishRecording()
+                retry != null -> submit(retry)
+                else -> startRecording()
             }
-            true
         }
+        mic.begin = { mic.performClick(); recorder != null }
+        mic.cancelRecording = ::abort
         key("⌫", "지우기") {
             val input = currentInputConnection ?: return@key
             if (input.getSelectedText(0).isNullOrEmpty()) input.deleteSurroundingTextInCodePoints(1, 0)
@@ -112,18 +111,29 @@ class VoiceIme : InputMethodService() {
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
+        if (!running) mic.reset()
         mic.text = when {
             password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
             running -> "■  완료"
             busy -> "인식 중…"
+            pending != null -> "↻ 다시 전송"
             else -> "●  녹음"
         }
         mic.contentDescription = mic.text
-        mic.setBackgroundColor(if (running) Color.rgb(186, 48, 63) else Color.rgb(20, 104, 98))
-        cancel.text = if (running || busy) "×" else "⚙"
+        mic.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 22f * resources.displayMetrics.density
+            setColor(when {
+                running -> Color.rgb(180, 38, 59)
+                pending != null -> Color.rgb(151, 73, 12)
+                busy -> Color.rgb(66, 78, 96)
+                else -> Color.rgb(15, 112, 101)
+            })
+        }
+        cancel.text = if (running || busy || pending != null) "×" else "⚙"
         cancel.contentDescription = when {
             running -> "녹음 취소"
             busy -> "결과 무시"
+            pending != null -> "녹음 삭제"
             else -> "설정"
         }
     }
@@ -180,6 +190,7 @@ class VoiceIme : InputMethodService() {
             device.setOutputFile(audio)
             device.prepare()
             device.start()
+            main.post(meter)
             main.postDelayed(timeout, 120000)
             render()
         } catch (_: Exception) {
@@ -192,7 +203,7 @@ class VoiceIme : InputMethodService() {
         val device = recorder ?: return
         val audio = file ?: return
         main.removeCallbacks(timeout)
-        pressedAt = null
+        main.removeCallbacks(meter)
         val ok = runCatching { device.stop() }.isSuccess
         device.release()
         recorder = null
@@ -203,27 +214,39 @@ class VoiceIme : InputMethodService() {
             message("녹음이 너무 짧거나 중단되었습니다")
             return
         }
+        submit(Request(audio, prefs.provider, prefs.vocabulary(), offline))
+    }
+
+    private fun submit(request: Request) {
+        val simulateFailure = BuildConfig.DEBUG && request.local && pending == null &&
+            currentInputEditorInfo?.packageName == packageName &&
+            currentInputEditorInfo?.privateImeOptions == "Givoice.simulate503"
+        pending = null
         busy = true
         render()
         val session = generation
-        val provider = prefs.provider
-        val local = offline
+        val (audio, provider, words, local) = request
         worker.execute {
-            val result = try {
-                if (generation != session) return@execute
-                runCatching {
-                    if (local) "Givoice 테스트" else provider.transcribe(audio, prefs.token(provider))
-                }
-            } finally {
-                audio.delete()
+            val result = runCatching {
+                check(generation == session)
+                check(audio.length() > 0)
+                if (simulateFailure) throw ServiceFailure(503)
+                val raw = if (local) "Givoice 테스트" else provider.transcribe(audio, prefs.token(provider), words)
+                words.applyTo(raw)
             }
             main.post {
+                val current = generation == session && isInputViewShown &&
+                    !password(currentInputEditorInfo?.inputType ?: 0)
+                val error = result.exceptionOrNull()
+                if (current && error != null && retryable(error)) pending = request else audio.delete()
                 if (generation != session) return@post
                 busy = false
                 render()
-                if (!isInputViewShown || password(currentInputEditorInfo?.inputType ?: 0)) return@post
+                if (!current) return@post
                 val text = result.getOrNull()
                 when {
+                    pending != null -> message("전송 실패 · 다시 전송하거나 ×로 삭제하세요")
+                    error is ServiceFailure -> message("서비스 오류 ${error.status} · 키와 단어 설정을 확인하세요")
                     text == null -> message("인식 실패 · 네트워크와 API 키를 확인하세요")
                     text.isBlank() -> message("인식된 말이 없습니다")
                     currentInputConnection?.commitText(text, 1) != true -> message("입력하지 못했습니다")
@@ -235,7 +258,9 @@ class VoiceIme : InputMethodService() {
     private fun abort() {
         generation++
         main.removeCallbacks(timeout)
-        pressedAt = null
+        main.removeCallbacks(meter)
+        pending?.audio?.delete()
+        pending = null
         recorder?.release()
         recorder = null
         file?.delete()

@@ -43,6 +43,11 @@ def close_keyboard():
     time.sleep(0.5)
 
 
+def cached_recordings():
+    return len([name for name in shell("run-as", APP, "ls", "cache").splitlines()
+                if name.startswith("voice-") and name.endswith(".m4a")])
+
+
 if adb("emu", "avd", "name").splitlines()[0] != "Givoice35":
     raise RuntimeError("Only Givoice35 is supported")
 if "1080x2340" not in shell("wm", "size"):
@@ -52,10 +57,16 @@ if APP + "/.ReturnService" not in shell("settings", "get", "secure", "enabled_ac
 # Read only the offline flag inside the debug sandbox. Never print preferences.
 if shell("run-as", APP, "grep", "-c", "'name=\"offline\" value=\"true\"'", "shared_prefs/voice.xml") != "1":
     raise RuntimeError("Enable offline testing first")
+shell("input", "keyevent", "KEYCODE_WAKEUP")
+shell("wm", "dismiss-keyguard")
 shell("ime", "set", VOICE)
 shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
 time.sleep(1)
-tap(180, 220)
+for _ in range(4):
+    tap(180, 220)
+    time.sleep(0.6)
+    if "type=TYPE_INPUT_METHOD" in shell("dumpsys", "accessibility"):
+        break
 window("INPUT_METHOD")
 tap(80, 2135)
 selected(LATIN)
@@ -87,9 +98,27 @@ tap(535, 2135)
 time.sleep(1)
 tap(535, 2135)
 time.sleep(1)
+tap(180, 600)
+time.sleep(0.7)
+for retry in (False, True):
+    shell("input", "swipe", "535", "2135", "535", "2135", "1400")
+    time.sleep(0.8)
+    if cached_recordings() != 1:
+        raise RuntimeError("Expected one pending recording after simulated HTTP 503")
+    if retry:
+        tap(535, 2135)
+    else:
+        tap(180, 345)
+    wait_for(lambda: cached_recordings() == 0, "Temporary recording was not removed")
+    if not retry:
+        tap(180, 600)
+        time.sleep(0.7)
 shell("uiautomator", "dump", "/data/local/tmp/givoice.xml")
 root = ElementTree.fromstring(adb("exec-out", "cat", "/data/local/tmp/givoice.xml"))
 field = next(n for n in root.iter("node") if n.get("content-desc") == "Message")
 if field.get("text") != "Givoice 테스트" * 2:
     raise RuntimeError("Expected exactly two offline results")
-print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle")
+retried = next(n for n in root.iter("node") if n.get("content-desc") == "Retry")
+if retried.get("text") != "Givoice 테스트":
+    raise RuntimeError("Expected exactly one result after retry")
+print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")

@@ -88,8 +88,14 @@ class ReturnService : AccessibilityService() {
         val existing = button
         if (existing == null) {
             button = Button(this).apply {
-                text = "🎙"
-                textSize = 20f
+                text = "🎙︎"
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 22f
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(android.graphics.Color.rgb(15, 112, 101))
+                    setStroke(3, android.graphics.Color.WHITE)
+                }
                 contentDescription = "Givoice 복귀"
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { returnNow() }
