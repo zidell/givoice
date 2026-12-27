@@ -1,5 +1,9 @@
 # Changing Givoice settings with an agent
 
+The [Android prototype](../native/android/README.md) uses its own settings
+activity and Android Keystore. Do not copy desktop credentials or TOML files
+to a device. The rest of this document covers the three desktop apps.
+
 The complete, offline settings guide is [readme.txt](readme.txt). The same file is
 included in installed apps:
 
