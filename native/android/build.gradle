@@ -3,7 +3,17 @@ plugins {
     id 'org.jetbrains.kotlin.android' version '2.1.21'
 }
 
+def cues = layout.buildDirectory.dir('generated/recordingCues')
+def prepareRecordingCues = tasks.register('prepareRecordingCues', Sync) {
+    from('../../assets') {
+        include 'recording-start.wav', 'recording-stop.wav', 'recording-space.wav'
+        rename { it.replace('-', '_') }
+    }
+    into(cues.map { it.dir('raw') })
+}
+
 android {
+    sourceSets.main.res.srcDir(cues)
     namespace 'io.github.zidell.givoice'
     compileSdk 35
     defaultConfig {
@@ -20,6 +30,8 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
 }
+
+tasks.named('preBuild').configure { dependsOn(prepareRecordingCues) }
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'

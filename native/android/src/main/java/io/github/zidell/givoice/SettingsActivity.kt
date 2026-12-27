@@ -131,6 +131,23 @@ class SettingsActivity : Activity() {
         button("모델 새로고침") { catalog.refresh() }
         button("서비스 · 모델 · 키 저장") { catalog.save() }
         label("음성 입력", 22f)
+        val volume = TextView(this)
+        column.addView(volume)
+        column.addView(SeekBar(this).apply {
+            max = 100
+            progress = prefs.data.getInt("cue_volume", 100)
+            volume.text = getString(R.string.cue_volume, progress)
+            contentDescription = volume.text
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    volume.text = getString(R.string.cue_volume, value)
+                    bar.contentDescription = volume.text
+                    if (fromUser) prefs.data.edit().putInt("cue_volume", value).apply()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         fun option(name: String, title: String) {
             column.addView(CheckBox(this).apply {
                 text = title
@@ -162,7 +179,7 @@ class SettingsActivity : Activity() {
                     }.show()
             }
         }
-        label("선택 사항 · 접근성에서 Givoice 복귀를 켜면 일반 키보드를 닫거나 복귀 버튼을 눌러 돌아옵니다. 버튼을 길게 누르면 복귀를 취소합니다.")
+        label("선택 사항 · Givoice 복귀를 켜면 일반 키보드 위에 마이크 버튼이 뜹니다. Givoice에서 전환한 키보드는 닫아도 돌아옵니다. 버튼을 길게 누르면 이번 복귀를 취소합니다.")
         button("접근성 설정") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         if (BuildConfig.DEBUG) {
             column.addView(CheckBox(this).apply {

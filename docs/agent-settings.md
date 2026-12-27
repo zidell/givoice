@@ -5,7 +5,8 @@ activity and Android Keystore. Do not copy desktop credentials or TOML files
 to a device. Refresh models in the app and save the selected service, model
 and key together. The app stores the model per provider. Auto Enter and the
 continuous recording button are separate opt-in switches that take effect
-immediately. The rest of this document covers the three desktop apps.
+immediately. Recording cues use Android media volume and an app slider from
+0 to 100% (default 100%). The rest of this document covers the three desktop apps.
 
 The complete, offline settings guide is [readme.txt](readme.txt). The same file is
 included in installed apps:

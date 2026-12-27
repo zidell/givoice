@@ -2,6 +2,7 @@ package io.github.zidell.givoice
 
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
+import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Handler
@@ -14,49 +15,64 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import java.lang.ref.WeakReference
 
-// Only follow switches initiated by our own keyboard. A manual IME change must stick.
+// Offer the button for any visible typing keyboard. Only auto-return after our own switch.
 class ReturnService : AccessibilityService() {
     companion object {
         private var active = WeakReference<ReturnService>(null)
         fun followSwitch(target: String) = active.get()?.start(target)
-        fun reset() = active.get()?.clear()
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val wm by lazy { requireNotNull(getSystemService(WindowManager::class.java)) }
     private var target: String? = null
     private var seenKeyboard = false
-    private var attempts = 0
+    private val voiceId by lazy { ComponentName(this, VoiceIme::class.java).flattenToShortString() }
+    private var dismissed = false
+    private val observer = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            dismissed = false
+            scheduleRefresh()
+        }
+    }
     private var button: Button? = null
     private val restore = Runnable {
-        if (selected() == target && keyboard() == null) returnNow()
+        if (target != null && selected() == target && keyboard() == null) returnNow()
     }
     private val refresh = Runnable { refreshWindow() }
 
     private fun refreshWindow() {
-        if (selected() != target) {
-            clear()
-        } else {
-            val window = keyboard()
-            handler.removeCallbacks(restore)
-            if (window == null) {
-                hide()
-                if (seenKeyboard) handler.postDelayed(restore, 400)
-                else if (++attempts < 20) handler.postDelayed(refresh, 200)
-                else clear()
-            } else {
-                seenKeyboard = true
-                val bounds = Rect()
-                window.getBoundsInScreen(bounds)
-                show(bounds.top)
-            }
+        val id = selected()
+        if (id != target && seenKeyboard) {
+            target = null
+            seenKeyboard = false
         }
+        val window = keyboard()
+        if (id.isNullOrEmpty() || id == voiceId || window == null) {
+            hide()
+            dismissed = false
+            if (seenKeyboard && id == target && !handler.hasCallbacks(restore)) {
+                handler.postDelayed(restore, 400)
+            }
+            return
+        }
+        handler.removeCallbacks(restore)
+        if (id != target) target = null
+        seenKeyboard = target != null
+        if (dismissed) return
+        val bounds = Rect()
+        window.getBoundsInScreen(bounds)
+        if (!bounds.isEmpty) show(bounds.top)
     }
 
     private fun selected() = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
     private fun keyboard() = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
-    override fun onServiceConnected() { active = WeakReference(this) }
+    override fun onServiceConnected() {
+        active = WeakReference(this)
+        contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD), false, observer)
+        scheduleRefresh()
+    }
 
     private fun start(id: String) {
         clear()
@@ -64,25 +80,29 @@ class ReturnService : AccessibilityService() {
         handler.postDelayed(refresh, 350)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (target != null && !handler.hasCallbacks(refresh)) handler.postDelayed(refresh, 100)
+    override fun onAccessibilityEvent(event: AccessibilityEvent) = scheduleRefresh()
+
+    private fun scheduleRefresh() {
+        if (!handler.hasCallbacks(refresh)) handler.postDelayed(refresh, 100)
     }
 
     private fun returnNow() {
-        if (target != null && selected() == target) {
-            softKeyboardController.switchToInputMethod(ComponentName(this, VoiceIme::class.java).flattenToShortString())
+        if (selected() != voiceId && !softKeyboardController.switchToInputMethod(voiceId)) {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showInputMethodPicker()
         }
         clear()
     }
 
     private fun show(top: Int) {
         val size = (52 * resources.displayMetrics.density).toInt()
+        val gap = (12 * resources.displayMetrics.density).toInt()
         val layout = WindowManager.LayoutParams(size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.END
-            y = (top - size - wm.currentWindowMetrics.windowInsets
+            x = gap
+            y = (top - size - gap - wm.currentWindowMetrics.windowInsets
                 .getInsets(android.view.WindowInsets.Type.statusBars()).top).coerceAtLeast(0)
         }
         val existing = button
@@ -99,7 +119,7 @@ class ReturnService : AccessibilityService() {
                 contentDescription = "Givoice 복귀"
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { returnNow() }
-                setOnLongClickListener { clear(); true }
+                setOnLongClickListener { clear(); dismissed = true; true }
                 wm.addView(this, layout)
             }
         } else if ((existing.layoutParams as WindowManager.LayoutParams).y != layout.y) {
@@ -115,13 +135,14 @@ class ReturnService : AccessibilityService() {
     private fun clear() {
         target = null
         seenKeyboard = false
-        attempts = 0
+        dismissed = false
         handler.removeCallbacksAndMessages(null)
         hide()
     }
 
     override fun onInterrupt() = clear()
     override fun onDestroy() {
+        contentResolver.unregisterContentObserver(observer)
         clear()
         if (active.get() === this) active.clear()
         super.onDestroy()

@@ -86,10 +86,21 @@ for _ in range(4):
     if "type=TYPE_INPUT_METHOD" in shell("dumpsys", "accessibility"):
         break
 window("INPUT_METHOD")
+# A system switch must offer a return button without changing the user's default on hide.
+shell("ime", "set", LATIN)
+window("ACCESSIBILITY_OVERLAY")
+shell("input", "keyevent", "4")
+time.sleep(1)
+selected(LATIN)
+tap(180, 220)
+window("ACCESSIBILITY_OVERLAY")
+tap(975, 1320)
+selected(VOICE)
+time.sleep(1)
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")
-tap(1005, 1370)
+tap(975, 1320)
 selected(VOICE)
 time.sleep(1)
 tap(80, 2135)

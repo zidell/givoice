@@ -33,6 +33,12 @@ class VoiceIme : InputMethodService() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { Preferences(this) }
+    private lateinit var cues: RecordingCues
+
+    override fun onCreate() {
+        super.onCreate()
+        cues = RecordingCues(this)
+    }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
     private lateinit var mic: RecordButton
     private lateinit var cancel: Button
@@ -60,12 +66,13 @@ class VoiceIme : InputMethodService() {
     override fun onEvaluateFullscreenMode() = false
 
     override fun onCreateInputView(): View {
+        val gap = (6 * resources.displayMetrics.density).toInt()
         val bar = LinearLayout(this).apply {
             setBackgroundColor(Color.rgb(26, 32, 43))
-            setPadding(8, 4, 8, 4)
+            setPadding(gap, gap, gap, gap)
             setOnApplyWindowInsetsListener { view, insets ->
                 val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars())
-                view.setPadding(8 + nav.left, 4, 8 + nav.right, 4 + nav.bottom)
+                view.setPadding(gap + nav.left, gap, gap + nav.right, gap + nav.bottom)
                 insets
             }
         }
@@ -91,6 +98,7 @@ class VoiceIme : InputMethodService() {
             else startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         mic = RecordButton(this)
+        mic.isSoundEffectsEnabled = false
         key("녹음", "녹음", 3f, mic) {
             val retry = pending
             when {
@@ -157,7 +165,6 @@ class VoiceIme : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        ReturnService.reset()
         render()
         if (password(info.inputType)) switchKeyboard()
     }
@@ -202,6 +209,7 @@ class VoiceIme : InputMethodService() {
             device.setOutputFile(audio)
             device.prepare()
             device.start()
+            if (!continuous) cues.started()
             main.post(meter)
             main.postDelayed(timeout, 120000)
             render()
@@ -218,6 +226,7 @@ class VoiceIme : InputMethodService() {
         main.removeCallbacks(meter)
         val ok = runCatching { device.stop() }.isSuccess
         device.release()
+        cues.finished(continuous)
         recorder = null
         file = null
         if (!ok) {
@@ -298,6 +307,7 @@ class VoiceIme : InputMethodService() {
         waiting.clear()
         pending = null
         recorder?.release()
+        if (recorder != null) cues.finished(false)
         recorder = null
         file?.delete()
         file = null
@@ -318,6 +328,7 @@ class VoiceIme : InputMethodService() {
     override fun onDestroy() {
         abort()
         worker.shutdown()
+        cues.release()
         super.onDestroy()
     }
 }
