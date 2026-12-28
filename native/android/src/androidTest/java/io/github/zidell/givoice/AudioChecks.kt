@@ -12,6 +12,25 @@ import kotlin.random.Random
 // Runs in the test APK, without opening the microphone or a network connection.
 class AudioChecks : Instrumentation() {
     private var stressEnabled = false
+    private var reportsEnabled = false
+
+    // Explicitly requested on a disposable emulator only. Never print a transcript.
+    private fun reportChecks() {
+        check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+        val source = "FixtureRawVoice"
+        val output = "FixtureEditedVoice"
+        Diagnostics.recognition(targetContext, source, output)
+        val pending = java.util.concurrent.CompletableFuture<Diagnostics.Snapshot>()
+        Diagnostics.preview(targetContext) { pending.complete(it) }
+        val snapshot = pending.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        check(!snapshot.report(1).contains(source) && !snapshot.report(1).contains(output))
+        val store = targetContext.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE)
+        check(store.all.values.none { source in it.toString() || output in it.toString() })
+        val details = java.util.concurrent.CompletableFuture<String>()
+        Diagnostics.withSpeech(targetContext, snapshot, 1) { details.complete(it) }
+        val report = details.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        check(source in report && output in report)
+    }
 
     private fun snapshot(): String {
         Runtime.getRuntime().gc()
@@ -88,6 +107,7 @@ class AudioChecks : Instrumentation() {
     }
     override fun onCreate(arguments: Bundle?) {
         stressEnabled = arguments?.getString("stress") == "true"
+        reportsEnabled = arguments?.getString("reports") == "true"
         super.onCreate(arguments)
         start()
     }
@@ -148,6 +168,10 @@ class AudioChecks : Instrumentation() {
     override fun onStart() {
         val result = Bundle()
         val check = runCatching {
+            if (reportsEnabled) {
+                reportChecks()
+                result.putString("reports", "PASS encrypted storage and redacted default")
+            }
             val centers = java.util.concurrent.FutureTask { buttonCenters(result) }
             runOnMainSync(centers)
             centers.get()

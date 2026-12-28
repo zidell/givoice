@@ -126,7 +126,12 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
         pages.displayedChild = next
     }
 
+    fun clearReportConsent() {
+        support.body.findViewWithTag<CheckBox>("include_transcript")?.isChecked = false
+    }
+
     private fun navigate(target: Int) {
+        clearReportConsent()
         activity.currentFocus?.clearFocus()
         imm.hideSoftInputFromWindow(scroll.windowToken, 0)
         if (page == GUIDE && target == MENU) {

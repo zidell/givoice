@@ -418,7 +418,10 @@ class VoiceIme : InputMethodService() {
                 if (simulateFailure) throw ServiceFailure(503)
                 val raw = if (local) "Givoice 테스트"
                     else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
-                words.applyTo(raw)
+                words.applyTo(raw).also { replaced ->
+                    if (generation == session && !exchange.cancelled)
+                        Diagnostics.recognition(this, raw, replaced)
+                }
             }
             if (generation != session || exchange.cancelled) return@execute
             main.post {

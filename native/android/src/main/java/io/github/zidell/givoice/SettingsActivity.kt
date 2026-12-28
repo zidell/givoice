@@ -33,9 +33,11 @@ class Preferences(context: Context) {
         }
     val provider get() = Provider.valueOf(data.getString("provider", Provider.Groq.name)!!)
     internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty())
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = storageKey("givoice")
+
+    internal fun storageKey(alias: String): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val alias = "givoice"
+
         return store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
@@ -114,6 +116,7 @@ class SettingsActivity : Activity() {
     }
 
     override fun onStop() {
+        guide.clearReportConsent()
         guide.stop()
         super.onStop()
     }
