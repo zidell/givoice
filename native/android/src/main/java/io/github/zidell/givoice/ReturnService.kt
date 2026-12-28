@@ -173,7 +173,7 @@ class ReturnService : AccessibilityService() {
                     setStroke(3, android.graphics.Color.WHITE)
                 }
                 background = android.graphics.drawable.InsetDrawable(circle, inset)
-                contentDescription = "Givoice로 돌아가 녹음 시작"
+                contentDescription = "Givoice 키보드로 돌아가기"
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { lightTick(); returnNow(tapped = true) }
                 setOnLongClickListener { clear(); dismissed = true; true }

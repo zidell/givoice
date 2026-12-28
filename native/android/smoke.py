@@ -71,6 +71,21 @@ def recording():
     return "(running)" in shell("cmd", "appops", "get", APP, "RECORD_AUDIO")
 
 
+def return_to_idle():
+    tap_return()
+    selected(VOICE)
+    window("INPUT_METHOD")
+    # Cover the delayed focus restoration as well as the initial switch.
+    for _ in range(5):
+        if recording():
+            raise RuntimeError("Returning to Givoice must never start recording")
+        time.sleep(0.2)
+    tap(535, 2135)
+    wait_for(recording, "The center button must start recording after return")
+    tap(230, 2135)
+    wait_for(lambda: not recording(), "Cancel after return failed")
+
+
 if adb("emu", "avd", "name").splitlines()[0] != "Givoice35":
     raise RuntimeError("Only Givoice35 is supported")
 if "1080x2340" not in shell("wm", "size"):
@@ -132,19 +147,11 @@ time.sleep(1)
 selected(LATIN)
 tap(180, 220)
 window("ACCESSIBILITY_OVERLAY")
-tap_return()
-selected(VOICE)
-wait_for(recording, "An explicit microphone tap must start recording")
-tap(230, 2135)
-wait_for(lambda: not recording(), "Cancel after return failed")
+return_to_idle()
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")
-tap_return()
-selected(VOICE)
-wait_for(recording, "Return from a typing keyboard must start recording")
-tap(230, 2135)
-wait_for(lambda: not recording(), "Cancel after return failed")
+return_to_idle()
 tap(80, 2135)
 selected(LATIN)
 window("ACCESSIBILITY_OVERLAY")

@@ -53,7 +53,7 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
         setOnClickListener {
             android.app.AlertDialog.Builder(activity)
                 .setTitle("일반 키보드에서 돌아오기 · 선택")
-                .setMessage("일반 키보드 위의 마이크 버튼을 누르면 입력칸을 확인하고 녹음을 시작합니다. 키보드를 닫아 돌아올 때는 녹음하지 않습니다. 전송 시 현재 입력 내용과 주변 버튼도 확인합니다.\n\n" +
+                .setMessage("일반 키보드 위의 마이크 버튼을 누르면 Givoice로 돌아옵니다. 녹음하려면 가운데 녹음 버튼을 누르세요. 키보드 전환 시 입력칸의 포커스를 복원하고, 전송 시 현재 입력 내용과 주변 버튼도 확인합니다.\n\n" +
                     "1. 접근성에서 ‘설치된 앱’ 또는 ‘다운로드한 앱’을 찾으세요.\n" +
                     "2. ‘Givoice 복귀’를 누르고 맨 위의 사용 스위치를 켜세요. 이미 켜져 있는데 연결되지 않으면 껐다 켜세요. 바로가기는 필요 없습니다.\n" +
                     "3. 화면 읽기와 조작에 관한 안내를 확인하고 동의할 때만 허용하세요.\n\n" +

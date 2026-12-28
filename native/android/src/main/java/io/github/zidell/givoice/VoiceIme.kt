@@ -313,7 +313,6 @@ class VoiceIme : InputMethodService() {
                     recorder == null && ReturnService.restore(field) && generation == session &&
                     currentInputConnection === input) {
                     Diagnostics.record(this, Event.FOCUS)
-                    startRecording()
                 } else Diagnostics.record(this, Event.LOST)
             }
             returnTask = task
