@@ -59,7 +59,15 @@ class TestEditor : Activity() {
         column.addView(LinearLayout(this).apply {
             val toolbar = intent.getBooleanExtra("toolbar", false)
             if (toolbar) orientation = LinearLayout.VERTICAL
-            addView(chat, if (toolbar) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f))
+            if (intent.getBooleanExtra("scrollEditor", false)) {
+                addView(android.widget.ScrollView(context).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    chat.minLines = 6
+                    addView(chat)
+                }, LinearLayout.LayoutParams(-1, 155))
+            } else {
+                addView(chat, if (toolbar) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f))
+            }
             repeat(if (intent.getBooleanExtra("ambiguous", false)) 2 else 1) {
                 addView(Button(context).apply {
                     text = "마이크"

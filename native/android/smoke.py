@@ -260,6 +260,16 @@ if auto_send:
     field_value("Chat sent 2")
     print("PASS: continuous recording across editor restart and toolbar send below input")
 
+    shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor",
+          "--ez", "toolbar", "true", "--ez", "scrollEditor", "true")
+    time.sleep(1)
+    tap_field("Chat")
+    window("INPUT_METHOD")
+    shell("input", "swipe", "535", "2135", "535", "2135", "1400")
+    time.sleep(1)
+    field_value("Chat sent 1")
+    print("PASS: send button below a scrollable editor")
+
 for keep_recording in (False, True):
     shell("am", "start", "-W", "-f", "0x10008000", "-n", APP + "/.TestEditor")
     time.sleep(1)

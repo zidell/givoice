@@ -82,6 +82,14 @@ class SettingsActivity : Activity() {
     private lateinit var catalog: ModelPicker
     private lateinit var guide: SetupGuide
     private var updateTyping: (() -> Unit)? = null
+    private var previewCues: RecordingCues? = null
+    private var lastPreview = 0L
+
+    private fun previewVolume() {
+        val cues = previewCues ?: RecordingCues(this).also { previewCues = it }
+        lastPreview = android.os.SystemClock.uptimeMillis()
+        cues.started()
+    }
 
     private var up = false
     private var unregisterBack: (() -> Unit)? = null
@@ -116,6 +124,9 @@ class SettingsActivity : Activity() {
     }
 
     override fun onStop() {
+        previewCues?.release()
+        previewCues = null
+        lastPreview = 0L
         guide.clearReportConsent()
         guide.stop()
         super.onStop()
@@ -332,17 +343,29 @@ class SettingsActivity : Activity() {
             progress = prefs.data.getInt("cue_volume", RecordingCues.DEFAULT_VOLUME)
             volume.text = getString(R.string.cue_volume, progress)
             contentDescription = volume.text
+            var dragging = false
+            var unplayed = false
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     volume.text = getString(R.string.cue_volume, value)
                     bar.contentDescription = volume.text
                     if (fromUser) {
                         prefs.data.edit().putInt("cue_volume", value).apply()
+                        // A cue lasts 289 ms. Sample a drag at most once per cue, then play the final value.
+                        unplayed = dragging && value > 0 && android.os.SystemClock.uptimeMillis() - lastPreview < 300
+                        if (!unplayed) previewVolume()
                         soundSummary()
                     }
                 }
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                override fun onStartTrackingTouch(bar: SeekBar) {
+                    dragging = true
+                    unplayed = false
+                }
+                override fun onStopTrackingTouch(bar: SeekBar) {
+                    dragging = false
+                    if (unplayed) previewVolume()
+                    unplayed = false
+                }
             })
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         column.addView(Switch(this).apply {

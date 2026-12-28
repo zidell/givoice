@@ -26,6 +26,10 @@ class ReturnService : AccessibilityService() {
         fun observe(listener: () -> Unit) { listeners[listener] = Unit }
         fun removeObserver(listener: () -> Unit) { listeners.remove(listener) }
         fun activeRoot() = active.get()?.rootInActiveWindow
+        fun refreshSendControls() {
+            // Only window changes are subscribed to. Inline buttons can change without one.
+            if (android.os.Build.VERSION.SDK_INT >= 33) active.get()?.clearCache()
+        }
         fun followSwitch(target: String, pkg: String) = active.get()?.start(target, pkg)
         fun takeReturn(pkg: String): Node? = active.get()?.consume(pkg)
         fun restore(field: Node): Boolean {

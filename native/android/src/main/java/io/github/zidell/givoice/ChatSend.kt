@@ -34,6 +34,7 @@ internal object ChatSend {
     }
 
     fun click(pkg: String, original: Node, expected: String?): Result {
+        ReturnService.refreshSendControls()
         val field = focused(pkg) ?: return Result.HOLD
         if (field != original || field.windowId != original.windowId) return Result.HOLD
         val box = field.bounds()
@@ -54,7 +55,9 @@ internal object ChatSend {
         val candidates = mutableMapOf<Node, Node>()
         var budget = 64
         fun visit(node: Node, owner: Node? = null) {
-            if (--budget < 0 || node.packageName != pkg || !node.isVisibleToUser ||
+            if (--budget < 0) return
+            if (android.os.Build.VERSION.SDK_INT < 33 && !node.refresh()) return
+            if (node.packageName != pkg || !node.isVisibleToUser ||
                 node.isScrollable || node.isEditable || node.isPassword) return
             val rect = node.bounds()
             if (!inBand(rect)) return
@@ -69,7 +72,14 @@ internal object ChatSend {
         var branch = field
         while (budget-- > 0) {
             val parent = branch.parent ?: break
-            if (!parent.refresh() || parent.isScrollable || parent.packageName != pkg) break
+            if (!parent.refresh() || parent.packageName != pkg) break
+            if (parent.isScrollable) {
+                // A growing editor may get its own scroll viewport. Never cross a chat history.
+                val viewport = parent.bounds()
+                if (parent.childCount != 1 || parent.getChild(0) != branch ||
+                    parent.className != "android.widget.ScrollView" ||
+                    viewport.isEmpty || !box.contains(viewport)) break
+            }
             for (i in 0 until parent.childCount) {
                 if (budget <= 0) return Result.HOLD
                 val sibling = parent.getChild(i) ?: continue

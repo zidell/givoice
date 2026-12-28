@@ -358,9 +358,10 @@ class VoiceIme : InputMethodService() {
             return
         }
         try {
+            // AudioRecord initialization can block the UI thread on a cold microphone.
+            if (!continuous) cues.started()
             Diagnostics.record(this, Event.START)
             recorder = AudioCapture().apply { start() }
-            if (!continuous) cues.started()
             main.post(meter)
             main.postDelayed(timeout, prefs.recordingMinutes * 60_000L)
             render()
@@ -377,8 +378,8 @@ class VoiceIme : InputMethodService() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)
         Diagnostics.record(this, Event.STOP)
-        val encoded = runCatching { device.stop() }.getOrNull()
         cues.finished(continuous)
+        val encoded = runCatching { device.stop() }.getOrNull()
         recorder = null
         if (encoded == null) {
             Diagnostics.record(this, Event.AUDIO_ERROR)
