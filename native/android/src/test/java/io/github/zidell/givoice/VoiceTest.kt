@@ -12,18 +12,36 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun desktopCleanupPrecedesCommandsAndWordRules() {
+        val words = Vocabulary("기보이스", "클리어, clear ==> /clear\n지보이스 => [Givoice]")
+        for (provider in Provider.entries) {
+            fun result(value: String) = words.applyTo(value, provider)
+            assertEquals("크크크", result("크크크"))
+            assertEquals("크크크", result(" [웃음] 크크크 [noise] "))
+            assertEquals("", result("[쩝] [음악소리]"))
+            assertEquals("", result(""))
+            assertEquals("안녕 하세요", result("안녕\t[noise] \n  하세요"))
+            assertEquals("안녕 [unfinished", result("안녕 [unfinished"))
+            assertEquals("/clear", result("[쩝] CLEAR?"))
+            assertEquals("[Givoice] 실행", result("지보이스 [noise] 실행"))
+            assertEquals("기보이스", result("기보이스"))
+            val echo = "이 녹음에는 다음 용어가 포함됩니다: 기보이스."
+            assertEquals(if (provider == Provider.ElevenLabs) echo else "", result(echo))
+        }
+    }
+
     @Test fun commandAliasesMatchOnlyTheOriginalUtterance() {
         val rules = "클리어 => 일반\n지워 => 클리어\n/clear => other\n클리어, clear ==> /clear\nclear ==> /second\na,b => x,y"
         val vocab = Vocabulary("", rules)
         assertEquals(rules, rules.lines().joinToString("\n") { WordRule.parse(it).encode() })
-        assertEquals("/clear", vocab.applyTo(" Clear?! "))
-        assertEquals("/clear", vocab.applyTo("“클리어。”"))
-        assertEquals("일반 해줘", vocab.applyTo("클리어 해줘"))
-        assertEquals("클리어", vocab.applyTo("지워"))
-        assertEquals("!?", vocab.applyTo("!?"))
-        assertEquals("x,y", vocab.applyTo("a,b"))
-        assertEquals("a", vocab.applyTo("a"))
-        assertEquals("clear all", vocab.applyTo("clear all"))
+        assertEquals("/clear", vocab.applyTo(" Clear?! ", Provider.Groq))
+        assertEquals("/clear", vocab.applyTo("“클리어。”", Provider.Groq))
+        assertEquals("일반 해줘", vocab.applyTo("클리어 해줘", Provider.Groq))
+        assertEquals("클리어", vocab.applyTo("지워", Provider.Groq))
+        assertEquals("!?", vocab.applyTo("!?", Provider.Groq))
+        assertEquals("x,y", vocab.applyTo("a,b", Provider.Groq))
+        assertEquals("a", vocab.applyTo("a", Provider.Groq))
+        assertEquals("clear all", vocab.applyTo("clear all", Provider.Groq))
     }
 
     @Test fun rawAndUnspecifiedEditorsUseEnterInsteadOfAnUnspecifiedAction() {
@@ -175,7 +193,7 @@ class VoiceTest {
                     val url = server.url("/$provider").toString()
                     return provider.send(url, audio, "", words, ModelChoice(provider.preferred))
                 }
-                assertEquals("Givoice 테스트", words.applyTo(send(200)))
+                assertEquals("Givoice 테스트", words.applyTo(send(200), provider))
                 val request = server.takeRequest()
                 val auth = if (provider == Provider.ElevenLabs) "xi-api-key" else "Authorization"
                 assertEquals("POST", request.method)
@@ -219,7 +237,7 @@ class VoiceTest {
             }
             assertTrue(body.contains("name=\"$model\"\r\n\r\n" + expected + "\r\n"))
             assertEquals(provider == Provider.ElevenLabs, body.contains("name=\"no_verbatim\"\r\n\r\ntrue"))
-            assertEquals(provider == Provider.ElevenLabs, body.contains("name=\"tag_audio_events\"\r\n\r\nfalse"))
+            assertFalse(body.contains("tag_audio_events"))
             assertTrue(body.contains("name=\"$language\"\r\n\r\nko\r\n"))
             if (provider == Provider.ElevenLabs) {
                 assertEquals(2, body.split("name=\"keyterms\"").size - 1)
@@ -234,8 +252,8 @@ class VoiceTest {
     @Test fun vocabularyIsLiteralOrderedAndSkipsPromptEcho() {
         val words = Vocabulary(" Givoice \n\nGivoice\nCodex", "지보이스 => Givoice\nGivoice. -> 완료\n삭제 =>")
         assertEquals(listOf("Givoice", "Codex"), words.terms)
-        assertEquals("완료 Givoice! ", words.applyTo("지보이스. 지보이스! 삭제"))
-        assertEquals("", words.applyTo(words.prompt + "。"))
+        assertEquals("완료 Givoice! ", words.applyTo("지보이스. 지보이스! 삭제", Provider.Groq))
+        assertEquals("", words.applyTo(words.prompt + "。", Provider.Groq))
         assertTrue(runCatching { Vocabulary("", "=> 값") }.isFailure)
         assertTrue(runCatching { Vocabulary("", "형식 오류") }.isFailure)
     }

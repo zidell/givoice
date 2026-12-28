@@ -24,6 +24,31 @@ internal data class WordRule(val from: String, val to: String, val command: Bool
     }
 }
 
+// Match desktop cleanup before applying user rules. Preserve an unmatched opening bracket.
+private fun cleanTranscript(raw: String): String = buildString(raw.length) {
+    var index = 0
+    var pendingSpace = false
+    var scanTags = true
+    while (index < raw.length) {
+        val ch = raw[index++]
+        if (scanTags && ch == '[') {
+            val close = raw.indexOf(']', index)
+            if (close >= 0) {
+                index = close + 1
+                continue
+            }
+            scanTags = false
+        }
+        if (ch.isWhitespace()) {
+            pendingSpace = isNotEmpty()
+        } else {
+            if (pendingSpace) append(' ')
+            pendingSpace = false
+            append(ch)
+        }
+    }
+}
+
 internal class Vocabulary(names: String, rules: String) {
     val terms = names.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val prompt = "고유명사 표기 참고: " + terms.joinToString(", ")
@@ -40,8 +65,12 @@ internal class Vocabulary(names: String, rules: String) {
         !rule.command
     }
 
-    fun applyTo(text: String): String {
-        if (terms.isNotEmpty() && text.trim().trimEnd('.', '。', '!', ' ') == prompt) return ""
+    fun applyTo(raw: String, provider: Provider): String {
+        val text = cleanTranscript(raw)
+        if (provider != Provider.ElevenLabs && terms.isNotEmpty()) {
+            val candidate = text.trimEnd('.', '。', '!', ' ')
+            if (candidate == prompt || candidate == "이 녹음에는 다음 용어가 포함됩니다: " + terms.joinToString(", ")) return ""
+        }
         if (commands.isNotEmpty()) commands[commandKey(text)]?.let { return it }
         return replacements.fold(text) { result, (from, to) ->
             buildString {
@@ -85,7 +114,7 @@ enum class Provider(val endpoint: String, val preferred: String, private val pre
             line(value)
         }
         field(if (this == ElevenLabs) "model_id" else "model", model.id)
-        if (this == ElevenLabs) field("tag_audio_events", "false")
+        // Leave audio event tagging at the desktop default. Strip tags locally.
         if (this == ElevenLabs && model.supportsNoVerbatim) field("no_verbatim", model.noVerbatim.toString())
         field(if (this == ElevenLabs) "language_code" else "language", "ko")
         if (this == ElevenLabs) words.terms.forEach { field("keyterms", it) }
