@@ -69,7 +69,19 @@ global shortcuts and automatic paste on supported GNOME and KDE Plasma desktops.
 2. On macOS, allow Microphone and **System Settings → Privacy & Security → Accessibility** permissions. On Windows, allow desktop-app microphone access under **Settings → Privacy & security → Microphone**. On Ubuntu, register the global shortcut and allow keyboard control (automatic paste) in the Shortcuts / Permissions tab when the system dialog asks.
 3. Put the cursor in the field where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to paste the transcription.
 
-In Settings you can change the shortcut, recording-stop method, recording time limit (10, 20, 30, or 60 minutes; 30 by default), recognition language, cue volume for start, stop and Space, and automatic sending. With automatic sending enabled, Givoice presses Enter after pasting. To automatically type into a Windows app running as administrator, Givoice may also need to run as administrator.
+In Settings you can change the shortcut, recording time limit (10, 20, 30, or 60 minutes; 30 by default), recognition language, cue volume for start, stop and Space, and automatic sending. With automatic sending enabled, Givoice presses Enter after pasting. To automatically type into a Windows app running as administrator, Givoice may also need to run as administrator.
+
+### Continuous dictation with Space
+
+1. Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.
+2. Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.
+3. Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.
+
+Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.
+
+Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.
+
+> Ask your agent, “Check Givoice’s readme.txt and my current shortcuts. Walk me through continuous dictation with Space without changing my settings.”
 
 ## Configure with an AI agent
 

@@ -40,7 +40,7 @@
 <ol>
 <li><a href="#motivation" data-en="Motivation">개발 동기</a></li>
 <li><a href="#download" data-en="Download">다운로드</a></li>
-<li><a href="#how" data-en="How it works">사용 방법</a></li>
+<li><a href="#how" data-en="How it works">사용 방법</a> · <a href="#continuous" data-en="Continuous dictation with Space">스페이스바로 연속 입력하기</a></li>
 <li><a href="#memory" data-en="Memory usage">사용 메모리</a></li>
 <li><a href="#info" data-en="Distribution">배포 정보</a></li>
 </ol>
@@ -67,6 +67,15 @@
 <li data-en="Put the cursor where you want text, then hold Right Command (macOS), Right Alt (Windows), or Ctrl+Alt+Space (Ubuntu) while speaking. Release the key to insert the text.">입력할 창에 커서를 놓고 오른쪽 Command(macOS), 오른쪽 Alt(Windows) 또는 Ctrl+Alt+Space(Ubuntu)를 누른 채 말합니다. 키를 놓으면 글이 입력됩니다.</li>
 </ol>
 <p data-en="In Settings, you can change the shortcut, transcription language, recording time limit, and whether to send automatically after pasting.">설정에서 단축키, 인식 언어, 녹음 시간 제한과 붙여넣기 후 자동 전송 여부를 바꿀 수 있습니다.</p>
+<h3 id="continuous" data-en="Continuous dictation with Space">스페이스바로 연속 입력하기</h3>
+<ol>
+<li data-en="Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.">입력할 곳에 커서를 놓고 녹음 단축키를 1초 안에 눌렀다 떼세요. 손을 뗀 뒤에도 녹음 위젯이 보이면 준비된 겁니다.</li>
+<li data-en="Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.">첫 문장을 말하고 스페이스바만 한 번 누르세요. 입력이 끝나면 다음 녹음이 소리 없이 시작됩니다. 위젯이 다시 녹음 상태가 되면 다음 문장을 말하세요.</li>
+<li data-en="Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.">계속하려면 스페이스바를 반복해서 사용하세요. 마지막 문장은 녹음 단축키를 다시 눌러 입력하고 끝냅니다. Esc는 현재 녹음을 취소합니다.</li>
+</ol>
+<p data-en="Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.">자동 전송을 켜면 문장마다 Enter도 눌립니다. 한 문서에 여러 문장을 이어 쓰려면 꺼 두세요.</p>
+<p data-en="Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.">스페이스바가 띄어쓰기만 하나요? 녹음 위젯이 보이는지 확인하고 모든 키에서 손을 떼세요. 글자를 입력하거나 Tab, Backspace, Delete를 누른 직후에는 1초 이상 기다렸다가 스페이스바만 누르세요.</p>
+<p data-en="Ask your agent, “Check Givoice’s readme.txt and my current shortcuts. Walk me through continuous dictation with Space without changing my settings.”">에이전트에게 물어보세요. “Givoice의 readme.txt와 내 단축키 설정을 확인하고, 스페이스바로 연속 입력하는 순서를 알려 줘. 설정은 바꾸지 마.”</p>
 <p data-en="Ubuntu: register global shortcuts and allow automatic paste in the Shortcuts / Permissions tab. The requested recording shortcut is Ctrl+Alt+Space. On desktops without the required portals, start and stop recording from the tray menu; the result is copied to the clipboard.">Ubuntu: 단축키 / 권한 탭에서 전역 단축키를 등록하고 자동 붙여넣기를 허용하세요. 기본 요청 단축키는 Ctrl+Alt+Space입니다. 포털을 지원하지 않는 데스크톱에서는 트레이 메뉴로 녹음을 시작·종료하세요. 결과는 클립보드에 복사됩니다.</p>
 
 <h2 id="memory">4. <span data-en="Memory usage">사용 메모리</span></h2>
@@ -100,6 +109,13 @@
       en: {},
       ko: {},
       ja: {
+        'Continuous dictation with Space': 'スペースキーで連続入力',
+        'Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.': '入力欄にカーソルを置き、録音ショートカットを押して1秒以内に離します。離した後もウィジェットに録音中と表示されれば準備完了です。',
+        'Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.': '一文話したらスペースキーだけを押します。入力が終わると無音で次の録音が始まります。ウィジェットが録音中に戻ってから次の文を話します。',
+        'Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.': '続けるにはスペースキーを使います。最後の文は録音ショートカットをもう一度押して入力し、終了します。Esc で現在の録音を取り消せます。',
+        'Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.': '自動送信をオンにすると入力のたびに Enter が押されます。文章を書き続けたい場合はオフにします。',
+        'Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.': '空白しか入らない場合は、録音ウィジェットを表示し、すべてのキーを離してください。文字入力や Tab、Backspace、Delete の直後は1秒以上待ってからスペースキーだけを押します。',
+        'Ask your agent, “Check Givoice’s readme.txt and my current shortcuts. Walk me through continuous dictation with Space without changing my settings.”': 'エージェントに「Givoice の readme.txt と現在のショートカットを確認し、設定を変更せずにスペースキーで連続入力する手順を教えて」と聞いてみてください。',
         'Type with your voice.': '声で入力しよう。',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoiceは、音声をテキストに変換する音声入力アプリです。必要な機能だけをネイティブで実装しているため、軽快に動作します。お使いのSTT APIサービスを接続して、すぐに入力を始められます。',
         'Hold Right Option to speak, then release to send automatically.': '右の Option キーを押して話し、離すと自動で送信されます。',
@@ -108,6 +124,13 @@
         'Memory usage': 'メモリ使用量', 'We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.': '不要な機能を省き、必要な機能だけに絞ることで軽量にしています。待機時のベンチマーク結果はOSや設定によって異なる場合があります。', 'Idle memory': '待機時メモリ', 'Motivation': '開発の動機', 'There were already plenty of voice typing tools, but they were too heavy in memory and features for what they did, and the speech recognition built into the OS was just not quite accurate enough. So I built an app that does only the essentials: it turns the words you speak into typed text.': '既存の音声入力ツールはたくさんありましたが、機能のわりにメモリも機能も重すぎるのが難点でした。OS標準の音声認識は、認識精度があと一歩足りませんでした。そこで、必要な機能だけに絞り、話した言葉をそのまま文字入力に変えるアプリを開発しました。', 'Contents': '目次', 'Implementation': '実装', 'Distribution': '配布情報', 'Privacy': 'プライバシー'
       },
       'zh-CN': {
+        'Continuous dictation with Space': '用空格键连续输入',
+        'Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.': '将光标放在输入框中，按下录音快捷键并在一秒内松开。松开后小组件仍显示正在录音，即可开始说话。',
+        'Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.': '说完一句后，单独按一下空格键。文字输入后会自动开始下一次录音，没有提示音。等小组件再次显示正在录音后再说下一句。',
+        'Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.': '继续输入时重复使用空格键。说完最后一句，再按一次录音快捷键即可输入并结束。按 Esc 取消当前录音。',
+        'Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.': '开启自动发送后，每次输入都会按下 Enter。要连续撰写一段文字，请关闭自动发送。',
+        'Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.': '按空格键只会插入空格？请显示录音小组件并松开所有按键。输入文字或按下 Tab、Backspace、Delete 后，请等待至少一秒，再单独按空格键。',
+        'Ask your agent, “Check Givoice’s readme.txt and my current shortcuts. Walk me through continuous dictation with Space without changing my settings.”': '可以这样问你的智能助手：“请查看 Givoice 的 readme.txt 和我的快捷键设置，告诉我如何用空格键连续输入。请不要更改设置。”',
         'Type with your voice.': '用语音输入。',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoice 是一款将语音转换为文字的语音输入应用。它以原生方式实现了必要功能，因而轻量、响应迅速。连接您使用的 STT API 服务即可开始输入。',
         'Hold Right Option to speak, then release to send automatically.': '按住右侧 Option 键说话，松开即可自动发送。',
@@ -116,6 +139,13 @@
         'Memory usage': '内存占用', 'We keep it lightweight by removing unnecessary features and including only the essentials. Idle-state benchmark results may vary with the operating system and configuration.': '我们去除了不必要的功能，只保留核心功能，因此应用十分轻量。待机内存测试结果可能因操作系统和配置而异。', 'Idle memory': '待机内存', 'Motivation': '开发动机', 'There were already plenty of voice typing tools, but they were too heavy in memory and features for what they did, and the speech recognition built into the OS was just not quite accurate enough. So I built an app that does only the essentials: it turns the words you speak into typed text.': '市面上已有许多语音输入工具，但相对于功能而言，它们占用的内存和功能都过于臃肿；而操作系统自带的语音识别，准确率又总是差那么一点。因此我开发了这款应用，只保留最少的功能，把说出的话直接变成键入的文字。', 'Contents': '目录', 'Implementation': '实现', 'Distribution': '发布信息', 'Privacy': '隐私说明'
       },
       es: {
+        'Continuous dictation with Space': 'Dictado continuo con la barra espaciadora',
+        'Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.': 'Coloca el cursor en el campo de texto. Pulsa el atajo de grabación y suéltalo en menos de un segundo. El widget debe seguir indicando que estás grabando.',
+        'Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.': 'Di una frase y pulsa solo la barra espaciadora. Tras insertar el texto, la grabación se reanuda sin sonido. Espera a que el widget vuelva a indicar que está grabando antes de hablar.',
+        'Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.': 'Repite el paso anterior para continuar. Tras la última frase, pulsa otra vez el atajo de grabación para insertarla y terminar. Esc cancela la grabación actual.',
+        'Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.': 'El envío automático pulsa Enter después de cada inserción. Desactívalo para redactar varias frases en el mismo campo.',
+        'Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.': '¿Solo se inserta un espacio? Mantén visible el widget de grabación y suelta todas las teclas. Después de escribir o pulsar Tab, Retroceso o Supr, espera al menos un segundo antes de pulsar solo la barra espaciadora.',
+        'Ask your agent, “Check Givoice’s readme.txt and my current shortcuts. Walk me through continuous dictation with Space without changing my settings.”': 'Pregunta a tu agente «Consulta el archivo readme.txt de Givoice y mis atajos actuales. Explícame cómo dictar con la barra espaciadora sin cambiar mi configuración».',
         'Type with your voice.': 'Escribe con tu voz.',
         'Givoice is a voice typing app that turns speech into text. It is lightweight and responsive because it is built natively with only the essentials. Connect the STT API service you use and start typing.': 'Givoice es una aplicación de dictado que convierte la voz en texto. Es ligera y ágil porque está desarrollada de forma nativa con solo lo esencial. Conecta el servicio de API STT que uses y empieza a escribir.',
         'Hold Right Option to speak, then release to send automatically.': 'Mantén pulsada la tecla Option derecha al hablar y suéltala para enviar el texto automáticamente.',

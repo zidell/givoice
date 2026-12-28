@@ -18,6 +18,22 @@ user asks to change Givoice's language, recording behavior, shortcut, widget,
 sound, recognition words, or replacement rules. There is currently no
 file watcher or automatic reload after an external edit.
 
+## 스페이스바로 연속 입력하기 (연속 음성 입력, Space)
+
+기본 녹음 단축키는 macOS 오른쪽 Command, Windows 오른쪽 Alt, Ubuntu Ctrl+Alt+Space입니다.
+단축키를 바꿨다면 현재 설정한 키를 사용하세요. 별도 연속 입력 스위치는 없습니다.
+
+1. 입력할 곳에 커서를 놓고 녹음 단축키를 1초 안에 눌렀다 떼세요. 손을 뗀 뒤에도 녹음 위젯이 보이면 준비된 겁니다.
+2. 첫 문장을 말하고 스페이스바만 한 번 누르세요. 입력이 끝나면 다음 녹음이 소리 없이 시작됩니다. 위젯이 다시 녹음 상태가 되면 다음 문장을 말하세요.
+3. 계속하려면 스페이스바를 반복해서 사용하세요. 마지막 문장은 녹음 단축키를 다시 눌러 입력하고 끝냅니다. Esc는 현재 녹음을 취소합니다.
+
+예를 들어 메모장에 두 문장을 쓰려면 자동 전송을 끄고 다음 순서로 연습하세요.
+
+녹음 단축키 짧게 → “오늘은 여기까지입니다” → Space → 녹음 재개 확인 → “내일 다시 만나요” → 녹음 단축키
+
+자동 전송을 켜면 문장마다 Enter도 눌립니다. 한 문서에 여러 문장을 이어 쓰려면 꺼 두세요.
+스페이스바가 띄어쓰기만 하나요? 녹음 위젯이 보이는지 확인하고 모든 키에서 손을 떼세요. 글자를 입력하거나 Tab, Backspace, Delete를 누른 직후에는 1초 이상 기다렸다가 스페이스바만 누르세요.
+
 ## Locate the installed user's files
 
 | Platform | Preferences | API key |
@@ -160,18 +176,33 @@ The removed bar's space and excess right padding are removed. Edge padding is
 
 ### Shortcuts
 
-During toggle recording with the widget visible, plain Space
-ends the current turn, transcribes and pastes it, then
-starts the next toggle recording after input finishes. auto_send controls whether
-Enter is sent after pasting: false keeps appending text without sending. Pressing
-The start cue rises and the stop cue falls. Space plays a single tone at the same volume. The next turn starts silently.
+Continuous dictation with Space
+
+1. Place the cursor in a text field. Tap the recording shortcut and release it in under a second. The widget should still show that recording is active.
+2. Say a sentence and press Space alone. After the text appears, recording restarts silently. Wait for the widget to show recording again before speaking.
+3. Repeat with Space to keep going. After the last sentence, press the recording shortcut again to insert it and stop. Esc cancels the current recording.
+
+Auto Send presses Enter after each insertion. Turn it off to build a draft in one field.
+Space only inserts a space? Keep the recording widget visible and release all keys. After typing or pressing Tab, Backspace or Delete, wait at least one second before pressing Space alone.
+
+For agents answering “How do I keep recording?” or “Why does Space only type a space?”:
+- Check the installed user's `shortcuts` first, falling back to `shortcut` if empty.
+  Defaults are Right Command on macOS, Right Alt on Windows and Ctrl+Alt+Space
+  on Ubuntu. Release Ctrl and Alt before using Space to finish a sentence.
+- A hold of one second or longer stops on release. Use a short tap instead.
+  There is no continuous-mode switch. Leave `overlay_position` visible.
+  Both regular and minimal widgets work. `hidden` disables Space capture.
+- Each typed space restarts the one-second typing interval. Modified Space
+  and Enter keep their normal behavior. On macOS, Space itself cannot serve
+  as both the recording trigger and the continuation key. On Linux, Space
+  relies on the GNOME Shell or KWin integration used for global Escape.
+- `auto_send` controls Enter only. Empty results skip input and Enter, then
+  recording resumes. A transcription or input failure stops continuation.
+- For a usage question, explain the current shortcut and steps before editing
+  anything. No API key, recording or transcript is needed to explain the controls.
+
+The start cue rises and the stop cue falls. Space plays a single tone at the same volume.
 Output muting waits until the cue ends, even if the next recording starts earlier.
-Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
-Hold-to-record, a hidden widget, Enter, and modified Space (such as Shift+Space) keep their normal behavior. Escape cancels
-the current action and automatic continuation. Empty or whitespace-only results
-skip input and continue the next turn without
-sending Enter. Transcription/input failures still stop continuation. On Linux this
-uses the same bundled GNOME/KWin integration as global Escape cancellation.
 
 - macOS: `right_command` (default), `left_cmd`, `right_option`, `left_option`,
   `right_ctrl`, `left_ctrl`, `right_shift`, `left_shift`.

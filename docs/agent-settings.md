@@ -6,7 +6,7 @@ to a device. Refresh models in the app and save the selected service, model
 and key together. The app stores the model per provider. Auto Enter and cue
 volume apply immediately. The paper plane always appears during recording and requests a send for
 that segment even with Auto Enter off. The center button follows Auto Enter.
-Tapping the floating microphone starts recording on return to the same field.
+Tapping the floating microphone returns to the same field in standby. Tap the center button to record.
 Closing the typing keyboard never starts recording.
 Recording cues use Android media volume and an app slider from
 0 to 100% (default 80%). The rest of this document covers the three desktop apps.
@@ -18,6 +18,23 @@ included in installed apps:
 - Windows: `readme.txt` beside `Givoice.exe` (created on first launch)
 - Linux .deb: `/usr/share/doc/givoice/readme.txt`
 - Linux local install: `<install prefix>/share/doc/givoice/readme.txt`
+
+## Desktop continuous dictation with Space (연속 입력)
+
+For a usage question, follow [the installed guide](readme.txt) and the
+[continuous dictation guide](https://zidell.github.io/givoice/?lang=ko#continuous).
+Use the actual trigger in `shortcuts` or `shortcut`. Tap and release it in under
+one second, speak, press Space alone, then wait for recording to resume before
+speaking again. Press the trigger to finish the last sentence or Esc to discard it.
+There is no separate continuous-mode toggle. `auto_send` controls Enter only.
+
+If Space inserts a literal space, check for a held trigger or modifier, a hidden
+widget (`overlay_position = "hidden"`), or typing within the last second.
+On macOS check whether Space itself is the trigger. On Linux check GNOME Shell
+or KWin shortcut integration. Give instructions without changing preferences
+unless the user asks. No credentials or recordings are needed.
+
+## Recognition and replacement
 
 On all platforms, recognition hints (선호 단어) go to the provider. Both kinds of
 replacement run locally. Desktop TOML stores them in `replacements`, for example

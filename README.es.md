@@ -57,7 +57,19 @@ Consulta la [página de descargas de Givoice](https://zidell.github.io/givoice) 
 2. En macOS, permite los permisos de Micrófono y **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad**. En Windows, permite el acceso al micrófono para aplicaciones de escritorio en **Configuración → Privacidad y seguridad → Micrófono**. En Ubuntu, registra el atajo global y permite el control del teclado (pegado automático) en la pestaña Atajos / Permisos cuando lo pida el diálogo del sistema.
 3. Coloca el cursor en el campo donde quieras escribir y mantén pulsada la tecla Command derecha (macOS), Alt derecha (Windows) o Ctrl+Alt+Space (Ubuntu) mientras hablas. Suelta la tecla para pegar la transcripción.
 
-En Configuración puedes cambiar el atajo, el método para detener la grabación, el límite de tiempo (10, 20, 30 o 60 minutos; 30 de forma predeterminada), el idioma de reconocimiento, el volumen del sonido de inicio y el envío automático. Cuando está activado el envío automático, Givoice pulsa Enter después de pegar. Para escribir automáticamente en una aplicación de Windows ejecutada como administrador, es posible que Givoice también deba ejecutarse como administrador.
+En Configuración puedes cambiar el atajo, el límite de tiempo (10, 20, 30 o 60 minutos; 30 de forma predeterminada), el idioma de reconocimiento, el volumen del sonido de inicio y el envío automático. Cuando está activado el envío automático, Givoice pulsa Enter después de pegar. Para escribir automáticamente en una aplicación de Windows ejecutada como administrador, es posible que Givoice también deba ejecutarse como administrador.
+
+### Dictado continuo con la barra espaciadora
+
+1. Coloca el cursor en el campo de texto. Pulsa el atajo de grabación y suéltalo en menos de un segundo. El widget debe seguir indicando que estás grabando.
+2. Di una frase y pulsa solo la barra espaciadora. Tras insertar el texto, la grabación se reanuda sin sonido. Espera a que el widget vuelva a indicar que está grabando antes de hablar.
+3. Repite el paso anterior para continuar. Tras la última frase, pulsa otra vez el atajo de grabación para insertarla y terminar. Esc cancela la grabación actual.
+
+El envío automático pulsa Enter después de cada inserción. Desactívalo para redactar varias frases en el mismo campo.
+
+¿Solo se inserta un espacio? Mantén visible el widget de grabación y suelta todas las teclas. Después de escribir o pulsar Tab, Retroceso o Supr, espera al menos un segundo antes de pulsar solo la barra espaciadora.
+
+> Pregunta a tu agente «Consulta el archivo readme.txt de Givoice y mis atajos actuales. Explícame cómo dictar con la barra espaciadora sin cambiar mi configuración».
 
 ## Compatibilidad con Ubuntu
 
