@@ -233,7 +233,15 @@ literal strings. For shared edits across OSes use the restricted syntax above,
 since macOS currently has a smaller parser. Array items must be individual
 single-line words/rules; use separate entries instead of embedded line breaks.
 
-Replacement rules run in order and accept `=>` or `->`; an empty right side
+Recognition words are provider hints. The two local replacement types have
+separate left and right fields in Settings. In TOML, a whole-utterance command
+uses `==>`, e.g. `replacements = ["클리어, clear ==> /clear"]`. Only commands
+split the left field on commas. The first matching command returns its output
+before ordinary replacements. Matching ignores case, surrounding whitespace and
+common sentence punctuation. "Clear?" matches, "clear all" does not. No command
+is installed by default.
+
+Ordinary replacement rules run in order and accept `=>` or `->`; an empty right side
 deletes matching text. On all three platforms, recognized bracket tokens such as
 `[enter]` and `[cmd+k]` can execute keystrokes. Add those only when the user asks
 for that behavior. On Linux, `cmd` maps to Ctrl.

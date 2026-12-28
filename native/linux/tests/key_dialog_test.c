@@ -76,6 +76,15 @@ int main(int argc, char **argv) {
     app.portal.shortcuts = g_strdup("/fixture");
     app.audio_loop = pa_glib_mainloop_new(NULL);
     build_settings_window(application);
+    rule_row("클리어, clear", "/clear", TRUE);
+    rule_row("지보이스", "Givoice", FALSE);
+    g_autofree char *encoded = read_rules();
+    g_assert_cmpstr(encoded, ==, "클리어, clear ==> /clear\n지보이스 => Givoice");
+    g_free(app.settings.replacements);
+    app.settings.replacements = g_strdup(encoded);
+    load_rules();
+    g_autofree char *restored = read_rules();
+    g_assert_cmpstr(restored, ==, encoded);
     app.indicator = g_object_new(APP_INDICATOR_TYPE, "id", "key-test", "icon-name",
                                  "audio-input-microphone", "category", "ApplicationStatus", NULL);
     app.menu_status = gtk_menu_item_new();

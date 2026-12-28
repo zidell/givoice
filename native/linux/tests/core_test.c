@@ -19,6 +19,21 @@ static void text(void) {
     g_autofree char *r = apply_replacements(
         "안녕 기보이스", "기보이스 => Givoice\n안녕 -> 반가워\n => invalid");
     g_assert_cmpstr(r, ==, "반가워 Givoice");
+    const char *rules = "클리어 => 일반\n지워 => 클리어\n/clear => other\n클리어, clear ==> /clear\nclear ==> /second\na,b => x,y";
+    const char *cases[][2] = {
+        {" Clear?! ", "/clear"},
+        {"“클리어。”", "/clear"},
+        {"클리어 해줘", "일반 해줘"},
+        {"지워", "클리어"},
+        {"!?", "!?"},
+        {"a,b", "x,y"},
+        {"a", "a"},
+        {"clear all", "clear all"},
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+        g_autofree char *value = apply_replacements(cases[i][0], rules);
+        g_assert_cmpstr(value, ==, cases[i][1]);
+    }
 }
 static void settings_cleanup(const char *dir) {
     const char *names[] = {"config.toml", "user_config.json", "config.ini", "settings.ini"};

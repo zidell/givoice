@@ -298,14 +298,23 @@ impl Settings {
         self.transcription_engine.provider(&self.api_key)
     }
 
-    /// 전사 결과를 붙여넣기 직전에 치환 규칙대로 고친다. 규칙은 적힌 순서대로 적용된다.
     pub fn apply_replacements(&self, text: &str) -> String {
-        self.replacements
-            .iter()
-            .filter_map(|rule| parse_replacement(rule))
-            .fold(text.to_owned(), |result, (from, to)| {
-                result.replace(from, to)
-            })
+        fn key(value: &str) -> String {
+            value.chars().filter(|c| !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains(*c))
+                .collect::<String>().trim().to_lowercase()
+        }
+        let rules = self.replacements.iter().filter_map(|line| Rule::parse(line));
+        if rules.clone().any(|rule| rule.command) {
+            let spoken = key(text);
+            for rule in rules.clone().filter(|rule| rule.command) {
+                if !spoken.is_empty() && rule.from.split(',').any(|alias| key(alias) == spoken) {
+                    return rule.to;
+                }
+            }
+        }
+        rules.filter(|rule| !rule.command).fold(text.to_owned(), |result, rule| {
+            result.replace(&rule.from, &rule.to)
+        })
     }
 
     fn from_config(text: &str) -> Option<Self> {
@@ -332,7 +341,27 @@ impl Settings {
     }
 }
 
-/// 설정 화면에 보이는 `찾을 말 => 바꿀 말` 한 줄을 좌우 쌍으로 나눈다.
+#[derive(Default)]
+pub struct Rule {
+    pub from: String,
+    pub to: String,
+    pub command: bool,
+}
+
+impl Rule {
+    pub fn parse(line: &str) -> Option<Self> {
+        let (left, right) = parse_replacement(line)?;
+        let command = line.split_once("=>").is_some_and(|(raw, _)| raw.ends_with('='));
+        let from = if command { left.strip_suffix('=')?.trim() } else { left };
+        (!from.is_empty()).then(|| Self { from: from.into(), to: right.into(), command })
+    }
+
+    pub fn encode(&self) -> String {
+        let arrow = if self.command { "==>" } else { "=>" };
+        format!("{} {arrow} {}", self.from, self.to)
+    }
+}
+
 /// 사용자가 화살표를 `->`로 쓰는 경우도 같은 뜻으로 받아 준다.
 pub fn parse_replacement(line: &str) -> Option<(&str, &str)> {
     let (from, to) = ["=>", "->"]
@@ -487,6 +516,24 @@ mod tests {
         assert_eq!(parse_replacement("지울 말 =>"), Some(("지울 말", "")));
         assert_eq!(parse_replacement("=> 바꿀 말"), None);
         assert_eq!(parse_replacement("화살표 없음"), None);
+    }
+
+    #[test]
+    fn command_aliases_match_only_original_utterance() {
+        let mut settings = Settings::default();
+        settings.replacements = ["클리어 => 일반", "지워 => 클리어", "/clear => other", "클리어, clear ==> /clear", "clear ==> /second", "a,b => x,y"]
+            .into_iter().map(String::from).collect();
+        for line in &settings.replacements {
+            assert_eq!(&super::Rule::parse(line).unwrap().encode(), line);
+        }
+        assert_eq!(settings.apply_replacements(" Clear?! "), "/clear");
+        assert_eq!(settings.apply_replacements("“클리어。”"), "/clear");
+        assert_eq!(settings.apply_replacements("클리어 해줘"), "일반 해줘");
+        assert_eq!(settings.apply_replacements("지워"), "클리어");
+        assert_eq!(settings.apply_replacements("!?"), "!?");
+        assert_eq!(settings.apply_replacements("a,b"), "x,y");
+        assert_eq!(settings.apply_replacements("a"), "a");
+        assert_eq!(settings.apply_replacements("clear all"), "clear all");
     }
 
     #[test]

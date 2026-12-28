@@ -1181,6 +1181,72 @@ static void reset_key_field(void) {
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.key)), masked, -1);
     app.rendering_key = FALSE;
 }
+static void rule_row(const char *from, const char *to, gboolean command) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *kind = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind), "치환 단어");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(kind), "명령어 치환");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(kind), command);
+    gtk_box_pack_start(GTK_BOX(row), kind, FALSE, FALSE, 0);
+    for (int i = 0; i < 2; i++) {
+        GtkWidget *field = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(field), 8);
+        gtk_entry_set_text(GTK_ENTRY(field), i ? to : from);
+        gtk_entry_set_placeholder_text(GTK_ENTRY(field), i ? "입력할 내용" : "말할 표현");
+        gtk_box_pack_start(GTK_BOX(row), field, TRUE, TRUE, 0);
+    }
+    GtkWidget *remove = gtk_button_new_with_label("×");
+    gtk_widget_set_tooltip_text(remove, "이 규칙 삭제");
+    g_signal_connect_swapped(remove, "clicked", G_CALLBACK(gtk_widget_destroy), row);
+    gtk_box_pack_start(GTK_BOX(row), remove, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(app.rules), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+}
+
+static void add_rule(GtkWidget *widget, void *data) {
+    (void)widget;
+    (void)data;
+    rule_row("", "", FALSE);
+}
+
+static void load_rules(void) {
+    g_autoptr(GList) rows = gtk_container_get_children(GTK_CONTAINER(app.rules));
+    for (GList *row = rows; row; row = row->next)
+        gtk_widget_destroy(row->data);
+    g_auto(GStrv) lines = g_strsplit(app.settings.replacements, "\n", -1);
+    gboolean any = FALSE;
+    for (int i = 0; lines[i]; i++) {
+        char *from, *to;
+        gboolean command;
+        if (split_rule(lines[i], &from, &to, &command)) {
+            rule_row(from, to, command);
+            any = TRUE;
+        }
+    }
+    if (!any)
+        rule_row("", "", FALSE);
+}
+
+static char *read_rules(void) {
+    g_autoptr(GString) rules = g_string_new(NULL);
+    g_autoptr(GList) rows = gtk_container_get_children(GTK_CONTAINER(app.rules));
+    for (GList *row = rows; row; row = row->next) {
+        g_autoptr(GList) fields = gtk_container_get_children(GTK_CONTAINER(row->data));
+        gboolean command = gtk_combo_box_get_active(GTK_COMBO_BOX(fields->data)) == 1;
+        g_autofree char *from = g_strdup(gtk_entry_get_text(GTK_ENTRY(fields->next->data)));
+        g_autofree char *to = g_strdup(gtk_entry_get_text(GTK_ENTRY(fields->next->next->data)));
+        g_strstrip(from);
+        g_strstrip(to);
+        if (!*from && !*to)
+            continue;
+        if (!*from || strstr(from, "=>") || (command && !*to))
+            return NULL;
+        g_string_append_printf(rules, "%s%s %s %s", rules->len ? "\n" : "", from,
+                               command ? "==>" : "=>", to);
+    }
+    return g_string_free(g_steal_pointer(&rules), FALSE);
+}
+
 static void save_settings(GtkWidget *w, void *user) {
     (void)w;
     (void)user;
@@ -1226,7 +1292,12 @@ static void save_settings(GtkWidget *w, void *user) {
     }
     next.keyterms = g_string_free(normalized, FALSE);
     g_free(next.replacements);
-    next.replacements = view_text(app.rules);
+    next.replacements = read_rules();
+    if (!next.replacements) {
+        settings_clear(&next);
+        set_status("왼쪽 표현과 명령어의 입력 내용을 확인하세요");
+        return;
+    }
     if (strchr(next.api_key, '\n') || strchr(next.api_key, '\r')) {
         settings_clear(&next);
         set_status("API 키에는 줄바꿈을 넣을 수 없습니다");
@@ -1277,10 +1348,22 @@ static void replacement_help(GtkWidget *w, void *user) {
     (void)user;
     GtkWidget *dialog =
         gtk_message_dialog_new(GTK_WINDOW(app.window), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
-                               GTK_BUTTONS_CLOSE, "치환 단어 사용법");
+                               GTK_BUTTONS_CLOSE, "단어 및 치환 사용법");
     gtk_message_dialog_format_secondary_text(
         GTK_MESSAGE_DIALOG(dialog),
-        "한 줄에 찾을 말 => 바꿀 말\n예: 지피티 => GPT\n전송해줘 => [enter]\n\n[enter], [tab], "
+        "선호 단어 · 사람 이름이나 제품명을 한 줄에 하나씩 적으세요.\n"
+        "인식 서비스에 힌트로 보내며 표기가 보장되지는 않습니다.\n"
+        "\n"
+        "치환 단어 · 문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다.\n"
+        "예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.\n"
+        "대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.\n"
+        "\n"
+        "명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.\n"
+        "왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.\n"
+        "Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.\n"
+        "왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.\n"
+        "두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.\n"
+        "\n오른쪽에 [enter], [tab], "
         "[esc], [backspace], [delete], 화살표, home/end, pageup/pagedown, f1~f12\n[ctrl+k], "
         "[cmd+k], [alt+tab], [ctrl+shift+p]\ncmd는 Linux에서 Ctrl로 동작합니다. 모르는 대괄호 "
         "내용은 글자로 남습니다.");
@@ -1300,8 +1383,7 @@ static void discard_settings(GtkWidget *w, void *user) {
     default_models(provider_from_key(app.settings.api_key));
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.terms)),
                              app.settings.keyterms, -1);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.rules)),
-                             app.settings.replacements, -1);
+    load_rules();
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.send), app.settings.auto_send);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.no_verbatim), app.settings.no_verbatim);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.mute), app.settings.mute_during_recording);
@@ -1618,9 +1700,9 @@ static void build_settings_window(GtkApplication *application) {
     gtk_box_pack_start(GTK_BOX(settings), app.position, FALSE, FALSE, 0);
     app.terms =
         text_view(settings, "인식 단어 (한 줄에 하나, 최대 100개)", app.settings.keyterms, 70);
-    app.rules = text_view(settings, "치환 단어 (한 줄에 찾을 말 => 바꿀 말)",
-                          app.settings.replacements, 60);
-    button(settings, "치환 단어 사용법", G_CALLBACK(replacement_help));
+    app.rules = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_tooltip_text(app.rules, "치환 단어는 문장 안에서도, 명령어 치환은 해당 말만 했을 때 적용합니다. 여러 명령어 표현은 쉼표로 구분하세요.");
+    load_rules();
     app.no_verbatim = gtk_check_button_new_with_label("군더더기 말 제거 (ElevenLabs)");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.no_verbatim), app.settings.no_verbatim);
     gtk_box_pack_start(GTK_BOX(settings), app.no_verbatim, FALSE, FALSE, 0);
@@ -1638,8 +1720,7 @@ static void build_settings_window(GtkApplication *application) {
     gtk_box_pack_start(GTK_BOX(settings), app.volume, FALSE, FALSE, 0);
     button(settings, "설정 저장", G_CALLBACK(save_settings));
     button(settings, "변경 취소", G_CALLBACK(discard_settings));
-    GtkWidget *words_scroll = gtk_widget_get_parent(app.terms),
-              *rules_scroll = gtk_widget_get_parent(app.rules);
+    GtkWidget *words_scroll = gtk_widget_get_parent(app.terms);
     GtkWidget *compact = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(compact), 16);
     gtk_grid_set_row_spacing(GTK_GRID(compact), 8);
@@ -1648,7 +1729,7 @@ static void build_settings_window(GtkApplication *application) {
     detach(app.retention);
     detach(app.position);
     detach(words_scroll);
-    detach(rules_scroll);
+    g_object_ref_sink(app.rules);
     detach(app.no_verbatim);
     detach(app.mute);
     detach(app.send);
@@ -1694,9 +1775,10 @@ static void build_settings_window(GtkApplication *application) {
     g_object_ref_sink(time_row);
     form_row(compact, 1, "녹음 시간 제한", time_row);
     form_row(compact, 2, "녹음 위젯 위치", app.position);
-    form_row(compact, 3, "인식 단어\n(한 줄에 하나)", words_scroll);
-    form_row(compact, 4, "치환 단어\n찾을 말 => 바꿀 말", rules_scroll);
-    GtkWidget *help_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    form_row(compact, 3, "선호 단어\n인식 힌트", words_scroll);
+    form_row(compact, 4, "단어 및 명령어", app.rules);
+    GtkWidget *help_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    button(help_row, "+ 추가", G_CALLBACK(add_rule));
     button(help_row, "사용법", G_CALLBACK(replacement_help));
     gtk_grid_attach(GTK_GRID(compact), help_row, 0, 5, 1, 1);
     gtk_grid_attach(GTK_GRID(compact), app.no_verbatim, 1, 5, 1, 1);

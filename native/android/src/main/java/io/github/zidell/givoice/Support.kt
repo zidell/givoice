@@ -35,6 +35,19 @@ internal object Support {
             form.addView(this)
         }
         note("기종, 버전, 동작과 오류 종류만 포함합니다. 음성, 입력한 글, 사용한 앱 이름, API 키는 기록하지 않습니다.")
+        val ranges = RadioGroup(activity).apply {
+            orientation = RadioGroup.HORIZONTAL
+            for (hours in listOf(1, 6, 24)) {
+                val option = RadioButton(activity).apply {
+                    id = android.view.View.generateViewId()
+                    text = getString(R.string.diagnostic_range, hours)
+                    tag = hours
+                }
+                addView(option, LinearLayout.LayoutParams(0, -2, 1f))
+                if (hours == 1) check(option.id)
+            }
+            form.addView(this)
+        }
         val buttons = LinearLayout(activity)
         val copy = Button(activity).apply { setText(R.string.copy_diagnostics) }
         val mail = Button(activity).apply {
@@ -45,22 +58,33 @@ internal object Support {
         buttons.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         buttons.addView(mail, LinearLayout.LayoutParams(0, -2, 1f))
         form.addView(buttons)
-        val preview = note("기록 불러오는 중…")
+        val preview = note("Loading...").apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextColor(android.graphics.Color.rgb(29, 52, 61))
+            setBackgroundColor(android.graphics.Color.rgb(241, 245, 247))
+            setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+        }
+        var snapshot: Diagnostics.Snapshot? = null
         var report: String? = null
         fun body() = "문제 유형  ${category.selectedItem}\n" +
             "앱 이름과 화면 (선택)  \n누른 버튼이나 동작  \n기대한 결과와 실제 결과  \n" +
             if (include.isChecked) "\n${report.orEmpty()}" else ""
         fun refresh() {
             preview.visibility = if (include.isChecked) android.view.View.VISIBLE else android.view.View.GONE
+            ranges.visibility = preview.visibility
+            val hours = ranges.findViewById<RadioButton>(ranges.checkedRadioButtonId).tag as Int
+            report = snapshot?.report(hours)
+            preview.text = report ?: "Loading..."
             mail.isEnabled = !include.isChecked || report != null
             copy.isEnabled = mail.isEnabled
         }
+        ranges.setOnCheckedChangeListener { _, _ -> refresh() }
         include.setOnCheckedChangeListener { _, _ -> refresh() }
         refresh()
         Diagnostics.preview(activity) {
             if (!isDestroyed && preview.parent == form) {
-                report = it
-                preview.text = it
+                snapshot = it
                 refresh()
             }
         }

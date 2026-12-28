@@ -12,6 +12,20 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun commandAliasesMatchOnlyTheOriginalUtterance() {
+        val rules = "클리어 => 일반\n지워 => 클리어\n/clear => other\n클리어, clear ==> /clear\nclear ==> /second\na,b => x,y"
+        val vocab = Vocabulary("", rules)
+        assertEquals(rules, rules.lines().joinToString("\n") { WordRule.parse(it).encode() })
+        assertEquals("/clear", vocab.applyTo(" Clear?! "))
+        assertEquals("/clear", vocab.applyTo("“클리어。”"))
+        assertEquals("일반 해줘", vocab.applyTo("클리어 해줘"))
+        assertEquals("클리어", vocab.applyTo("지워"))
+        assertEquals("!?", vocab.applyTo("!?"))
+        assertEquals("x,y", vocab.applyTo("a,b"))
+        assertEquals("a", vocab.applyTo("a"))
+        assertEquals("clear all", vocab.applyTo("clear all"))
+    }
+
     @Test fun rawAndUnspecifiedEditorsUseEnterInsteadOfAnUnspecifiedAction() {
         assertFalse(usesEditorAction(TYPE_NULL, IME_FLAG_NO_FULLSCREEN))
         assertFalse(usesEditorAction(TYPE_NULL, IME_ACTION_DONE))

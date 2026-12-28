@@ -9,17 +9,40 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 
+internal data class WordRule(val from: String, val to: String, val command: Boolean) {
+    fun encode() = from.trim() + (if (command) " ==> " else " => ") + to.trim()
+
+    companion object {
+        fun parse(line: String): WordRule {
+            val parts = line.split(if ("=>" in line) "=>" else "->", limit = 2)
+            require(parts.size == 2)
+            val command = "=>" in line && parts.first().endsWith('=')
+            val from = (if (command) parts.first().dropLast(1) else parts.first()).trim()
+            require(from.isNotEmpty())
+            return WordRule(from, parts.last().trim(), command)
+        }
+    }
+}
+
 internal class Vocabulary(names: String, rules: String) {
     val terms = names.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val prompt = "고유명사 표기 참고: " + terms.joinToString(", ")
-    private val replacements = rules.lines().filter { it.isNotBlank() }.map { line ->
-        val pieces = line.split(if ("=>" in line) "=>" else "->", limit = 2)
-        require(pieces.size == 2 && pieces.first().isNotBlank())
-        pieces.first().trim() to pieces.last().trim()
+    private fun commandKey(value: String) =
+        value.filterNot { it in ".,!?;:…。，、！？；：‘’“”'\"「」『』（）()" }.trim().lowercase()
+
+    private val commands = mutableMapOf<String, String>()
+    private val replacements = rules.lines().filter { it.isNotBlank() }.map(WordRule::parse).filter { rule ->
+        if (rule.command) {
+            val aliases = rule.from.split(',').map(::commandKey).filter { it.isNotEmpty() }
+            require(aliases.isNotEmpty() && rule.to.length <= 100_000)
+            aliases.forEach { if (it !in commands) commands[it] = rule.to }
+        }
+        !rule.command
     }
 
     fun applyTo(text: String): String {
         if (terms.isNotEmpty() && text.trim().trimEnd('.', '。', '!', ' ') == prompt) return ""
+        if (commands.isNotEmpty()) commands[commandKey(text)]?.let { return it }
         return replacements.fold(text) { result, (from, to) ->
             buildString {
                 var start = 0

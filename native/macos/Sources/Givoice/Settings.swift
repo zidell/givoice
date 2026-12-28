@@ -210,24 +210,45 @@ struct Settings {
 }
 
 extension Settings {
-    /// 설정 화면에 보이는 `찾을 말 => 바꿀 말` 한 줄을 좌우 쌍으로 나눈다.
-    /// 사용자가 화살표를 `->`로 쓰는 경우도 같은 뜻으로 받아 준다.
-    static func parseReplacement(_ line: String) -> (from: String, to: String)? {
-        for separator in ["=>", "->"] {
-            guard let range = line.range(of: separator) else { continue }
-            let from = line[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-            let to = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
-            guard !from.isEmpty else { return nil }
-            return (from, to)
+    struct Rule {
+        let from: String
+        let to: String
+        let command: Bool
+
+        var encoded: String { from + (command ? " ==> " : " => ") + to }
+
+        init(from: String, to: String, command: Bool) {
+            self.from = from.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.to = to.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.command = command
         }
-        return nil
+
+        init?(_ line: String) {
+            guard let range = line.range(of: "=>") ?? line.range(of: "->") else { return nil }
+            let left = line[..<range.lowerBound]
+            let command = left.hasSuffix("=") && line[range] == "=>"
+            self.init(from: String(left.dropLast(command ? 1 : 0)),
+                      to: String(line[range.upperBound...]), command: command)
+            if from.isEmpty { return nil }
+        }
     }
 
-    /// 전사 결과를 붙여넣기 직전에 치환 규칙대로 고친다. 규칙은 적힌 순서대로 적용된다.
     func applyingReplacements(to text: String) -> String {
-        replacements.reduce(text) { result, rule in
-            guard let (from, to) = Settings.parseReplacement(rule) else { return result }
-            return result.replacingOccurrences(of: from, with: to)
+        func key(_ value: String) -> String {
+            value.filter { !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains($0) }
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let rules = replacements.compactMap { Rule($0) }
+        if rules.contains(where: { $0.command }) {
+            let spoken = key(text)
+            for rule in rules where rule.command && !spoken.isEmpty {
+                if rule.from.split(separator: ",").contains(where: { key(String($0)) == spoken }) {
+                    return rule.to
+                }
+            }
+        }
+        return rules.filter { !$0.command }.reduce(text) { result, rule in
+            result.replacingOccurrences(of: rule.from, with: rule.to)
         }
     }
 }

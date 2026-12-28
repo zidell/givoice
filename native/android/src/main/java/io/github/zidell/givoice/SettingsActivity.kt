@@ -378,28 +378,72 @@ class SettingsActivity : Activity() {
             typing.text = listOf("일반 키보드", "$name   ›").joinToString("  ·  ")
         }
         column = guide.words.body
-        label("인식 단어는 녹음과 함께 서비스로 보냅니다. 치환 규칙은 이 기기에서만 적용합니다.")
-        fun editor(name: String, example: String) = EditText(this).apply {
-            hint = example
+        label("선호 단어", 18f)
+        label("사람 이름이나 제품명을 한 줄에 하나씩 적으세요. 인식 서비스에 힌트로 보내며, 결과가 항상 이 표기로 바뀌지는 않습니다.")
+        val terms = EditText(this).apply {
+            hint = "예) Givoice"
             minLines = 2
             maxLines = 6
             gravity = android.view.Gravity.TOP
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setText(prefs.data.getString(name, ""))
+            setText(prefs.data.getString("terms", ""))
             column.addView(this)
         }
-        label("인식 단어")
-        val terms = editor("terms", "한 줄에 하나씩 입력하세요")
-        label("치환 규칙")
-        val rules = editor("rules", "지보이스 => Givoice")
-        lateinit var updateWords: () -> Unit
+        val saved = prefs.data.getString("rules", "").orEmpty().lines()
+            .filter { it.isNotBlank() }.map(WordRule::parse).sortedBy { it.command }
+        var baseline = saved.joinToString("\n") { it.encode() }
+        var updateWords: () -> Unit = {}
+        fun section(command: Boolean): () -> List<WordRule> {
+            val title = if (command) "명령어 치환" else "치환 단어"
+            label(title, 18f)
+            label(if (command) "한 번에 이 말만 하면 오른쪽 내용을 입력합니다. 왼쪽에 ‘클리어, clear’를, 오른쪽에 ‘/clear’를 등록하면 ‘Clear?’도 바뀌고 ‘클리어 해줘’에는 적용되지 않습니다. 여러 표현은 쉼표로 구분하세요. 대소문자와 문장부호는 무시합니다."
+                else "문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다. 예를 들어 ‘지보이스 실행’을 ‘Givoice 실행’으로 바꿀 수 있습니다. 대소문자를 구분하며, 오른쪽을 비우면 해당 단어를 지웁니다. 두 종류의 치환 모두 기기에서 처리합니다.")
+            val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(area)
+            val rows = mutableListOf<Pair<EditText, EditText>>()
+            fun add(rule: WordRule) {
+                val row = LinearLayout(this)
+                fun field(value: String, example: String, name: String) = EditText(this).apply {
+                    setSingleLine()
+                    hint = example
+                    contentDescription = "$title $name"
+                    textSize = 15f
+                    setText(value)
+                    watch { updateWords() }
+                    row.addView(this, LinearLayout.LayoutParams(0, dp(50), 1f))
+                }
+                val left = field(rule.from, if (command) "클리어, clear" else "지보이스", "말할 표현")
+                val right = field(rule.to, if (command) "/clear" else "Givoice", "입력할 내용")
+                val pair = left to right
+                rows.add(pair)
+                row.addView(Button(this).apply {
+                    text = "×"
+                    contentDescription = "$title 삭제"
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener { rows.remove(pair); area.removeView(row); updateWords() }
+                }, dp(48), dp(50))
+                area.addView(row)
+            }
+            val blank = WordRule("", "", command)
+            saved.filter { it.command == command }.ifEmpty { listOf(blank) }.forEach(::add)
+            button("+ $title 추가") { add(blank) }
+            return {
+                rows.map { (left, right) -> WordRule(left.text.toString().trim(), right.text.toString().trim(), command) }
+                    .filter { it.from.isNotEmpty() || it.to.isNotEmpty() }
+            }
+        }
+        val words = section(false)
+        val commands = section(true)
+        fun rules() = (words() + commands()).joinToString("\n") { it.encode() }
         val saveWords = button("단어 및 치환 저장") {
             val names = terms.text.toString()
-            val replacements = rules.text.toString()
-            if (runCatching { Vocabulary(names, replacements) }.isFailure) {
-                rules.error = "각 줄을 원문 => 바꿀 말 형식으로 입력하세요"
+            val replacements = rules()
+            if ((words() + commands()).any { it.from.isBlank() || "=>" in it.from || (it.command && it.to.isBlank()) } ||
+                runCatching { Vocabulary(names, replacements) }.isFailure) {
+                Toast.makeText(this, "왼쪽 표현과 명령어의 입력 내용을 확인하세요", Toast.LENGTH_LONG).show()
             } else {
                 prefs.data.edit().putString("terms", names).putString("rules", replacements).apply()
+                baseline = replacements
                 updateWords()
                 Toast.makeText(this, "단어를 저장했습니다", Toast.LENGTH_SHORT).show()
             }
@@ -407,14 +451,12 @@ class SettingsActivity : Activity() {
         saveWords.gravity = android.view.Gravity.CENTER
         updateWords = {
             val a = prefs.data.getString("terms", "").orEmpty()
-            val b = prefs.data.getString("rules", "").orEmpty()
-            val dirty = terms.text.toString() != a || rules.text.toString() != b
-            val counts = "인식 단어 ${a.lines().count { it.isNotBlank() }}개  ·  치환 ${b.lines().count { it.isNotBlank() }}개"
+            val dirty = terms.text.toString() != a || rules() != baseline
+            val counts = "선호 ${a.lines().count { it.isNotBlank() }}개 · 치환 ${words().size}개 · 명령어 ${commands().size}개"
             guide.words.describe(if (dirty) "저장 전 변경 있음" else counts, if (dirty) amber else muted)
-            saveWords.saveState(dirty, "단어 및 치환 저장", if (a.isEmpty() && b.isEmpty()) "등록된 단어 없음" else "✓ 저장됨")
+            saveWords.saveState(dirty, "단어 및 치환 저장", if (a.isEmpty() && baseline.isEmpty()) "등록된 단어 없음" else "✓ 저장됨")
         }
-        terms.watch(updateWords)
-        rules.watch(updateWords)
+        terms.watch { updateWords() }
         updateWords()
         savedInstanceState?.let { guide.restorePage(it.getInt("settings_page", -2)) }
     }

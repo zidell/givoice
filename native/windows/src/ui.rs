@@ -66,6 +66,9 @@ const ID_REPLACEMENT_HELP: usize = 210;
 const ID_ENGINE: usize = 211;
 const ID_LANGUAGE: usize = 212;
 const ID_SHORTCUTS: usize = 213;
+const ID_RULE_LIST: usize = 214;
+const ID_RULE_ADD: usize = 215;
+const ID_RULE_REMOVE: usize = 216;
 const GIVOICE_INPUT_MARKER: usize = 0x47495643;
 const SYSTEM_STATUS_MESSAGE: u32 = WM_APP + 6;
 const ENGINES: [(Engine, &str); 3] = [
@@ -345,7 +348,12 @@ struct Dialog {
     log_retention: HWND,
     overlay_position: HWND,
     keyterms: HWND,
-    replacements: HWND,
+    rule_list: HWND,
+    rule_kind: HWND,
+    rule_left: HWND,
+    rule_right: HWND,
+    rule_index: usize,
+    rules: Vec<settings::Rule>,
     no_verbatim: HWND,
     mute: HWND,
     recording_start_sound_volume: HWND,
@@ -1826,15 +1834,18 @@ unsafe fn send_keys(keys: &[(u16, bool)]) -> bool {
 /// 설정 창의 "사용법" 버튼이 띄우는 안내. 메시지 상자는 줄바꿈을 CRLF로 받는다.
 fn replacement_help() -> String {
     [
-        "인식된 문장을 붙여넣기 직전에 고칩니다. 한 줄에 규칙 하나씩,",
-        "\"찾을 말 => 바꿀 말\" 형식으로 적습니다. => 대신 ->도 됩니다.",
+        "선호 단어 · 사람 이름이나 제품명을 한 줄에 하나씩 적으세요.",
+        "인식 서비스에 힌트로 보내며 표기가 보장되지는 않습니다.",
         "",
-        "        비디오 스튜 => VideoStew",
-        "        지피티 => GPT",
-        "        음 =>            (바꿀 말을 비우면 그 말을 지웁니다)",
+        "치환 단어 · 문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다.",
+        "예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.",
+        "대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.",
         "",
-        "· => 앞뒤 공백은 알아서 정리합니다.",
-        "· 규칙은 적힌 순서대로 차례로 적용됩니다.",
+        "명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.",
+        "왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.",
+        "Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.",
+        "왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.",
+        "두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.",
         "",
         "■ 키 입력 넣기",
         "",
@@ -2144,7 +2155,7 @@ unsafe fn show_settings(root: HWND) {
         | WS_VSCROLL
         | ES_MULTILINE as u32
         | ES_AUTOVSCROLL as u32;
-    label("인식 단어 (한 줄에 하나)", 350);
+    label("선호 단어 (인식 힌트)", 350);
     let keyterms = control(
         dialog,
         "EDIT",
@@ -2156,30 +2167,25 @@ unsafe fn show_settings(root: HWND) {
         80,
         0,
     );
-    label("치환 단어", 431);
-    label("찾을 말 => 바꿀 말", 455);
-    control(
-        dialog,
-        "BUTTON",
-        "사용법",
-        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
-        18,
-        479,
-        80,
-        22,
-        ID_REPLACEMENT_HELP,
-    );
-    let replacements = control(
-        dialog,
-        "EDIT",
-        &settings.replacements.join("\r\n"),
-        word_list_style,
-        165,
-        431,
-        365,
-        80,
-        0,
-    );
+    label("단어 및 명령어", 436);
+    let visible = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
+    let button = visible | BS_PUSHBUTTON as u32;
+    let combo = visible | CBS_DROPDOWNLIST as u32 | WS_VSCROLL;
+    let edit = visible | WS_BORDER | ES_AUTOHSCROLL as u32;
+    let rule_list = control(dialog, "COMBOBOX", "", combo, 165, 434, 235, 180, ID_RULE_LIST);
+    control(dialog, "BUTTON", "+ 추가", button, 405, 434, 60, 24, ID_RULE_ADD);
+    control(dialog, "BUTTON", "삭제", button, 470, 434, 60, 24, ID_RULE_REMOVE);
+    let rule_kind = control(dialog, "COMBOBOX", "", combo, 18, 466, 134, 100, 0);
+    for title in ["치환 단어", "명령어 치환"] {
+        SendMessageW(rule_kind, CB_ADDSTRING, 0, wide(title).as_ptr() as isize);
+    }
+    control(dialog, "BUTTON", "사용법", button, 18, 495, 134, 24, ID_REPLACEMENT_HELP);
+    for (title, x) in [("말할 표현", 165), ("입력할 내용", 351)] {
+        control(dialog, "STATIC", title, WS_CHILD | WS_VISIBLE, x, 465, 179, 22, 0);
+    }
+    let rule_left = control(dialog, "EDIT", "", edit, 165, 489, 179, 26, 0);
+    let rule_right = control(dialog, "EDIT", "", edit, 351, 489, 179, 26, 0);
+    let rules = settings.replacements.iter().filter_map(|line| settings::Rule::parse(line)).collect();
     let no_verbatim = control(
         dialog,
         "BUTTON",
@@ -2331,7 +2337,12 @@ unsafe fn show_settings(root: HWND) {
         log_retention,
         overlay_position,
         keyterms,
-        replacements,
+        rule_list,
+        rule_kind,
+        rule_left,
+        rule_right,
+        rule_index: 0,
+        rules,
         no_verbatim,
         mute,
         recording_start_sound_volume,
@@ -2341,6 +2352,7 @@ unsafe fn show_settings(root: HWND) {
     });
     SetWindowLongPtrW(dialog, GWLP_USERDATA, Box::into_raw(state) as isize);
     app(root).dialog = dialog;
+    show_rule(dialog_state(dialog));
     update_provider(dialog);
     cached_or_refresh_models(dialog);
     ShowWindow(dialog, SW_SHOW);
@@ -2747,6 +2759,27 @@ unsafe extern "system" fn dialog_proc(
                     }
                 }
                 ID_REPLACEMENT_HELP => info(hwnd, &replacement_help()),
+                ID_RULE_LIST if (wparam >> 16) == CBN_SELCHANGE as usize => {
+                    let state = dialog_state(hwnd);
+                    let index = SendMessageW(state.rule_list, CB_GETCURSEL, 0, 0) as usize;
+                    if index < state.rules.len() {
+                        store_rule(state);
+                        state.rule_index = index;
+                        show_rule(state);
+                    }
+                }
+                ID_RULE_ADD => {
+                    let state = dialog_state(hwnd);
+                    store_rule(state);
+                    state.rule_index = state.rules.len();
+                    state.rules.push(settings::Rule::default());
+                    show_rule(state);
+                }
+                ID_RULE_REMOVE => {
+                    let state = dialog_state(hwnd);
+                    state.rules.remove(state.rule_index);
+                    show_rule(state);
+                }
                 ID_API_KEY if (wparam >> 16) == EN_SETFOCUS as usize => {
                     let state = dialog_state(hwnd);
                     if state.shown_provider.is_some_and(|p| !state.key_drafts.contains_key(p.code())) {
@@ -2805,6 +2838,32 @@ unsafe extern "system" fn dialog_proc(
     }
 }
 
+unsafe fn store_rule(state: &mut Dialog) {
+    state.rules[state.rule_index] = settings::Rule {
+        from: text(state.rule_left).trim().to_owned(),
+        to: text(state.rule_right).trim().to_owned(),
+        command: SendMessageW(state.rule_kind, CB_GETCURSEL, 0, 0) == 1,
+    };
+}
+
+unsafe fn show_rule(state: &mut Dialog) {
+    if state.rules.is_empty() {
+        state.rules.push(settings::Rule::default());
+    }
+    state.rule_index = state.rule_index.min(state.rules.len() - 1);
+    SendMessageW(state.rule_list, CB_RESETCONTENT, 0, 0);
+    for (i, rule) in state.rules.iter().enumerate() {
+        let name = if rule.from.is_empty() { "새 규칙" } else { &rule.from };
+        let title = format!("{}. {name}", i + 1);
+        SendMessageW(state.rule_list, CB_ADDSTRING, 0, wide(&title).as_ptr() as isize);
+    }
+    let rule = &state.rules[state.rule_index];
+    SendMessageW(state.rule_list, CB_SETCURSEL, state.rule_index, 0);
+    SendMessageW(state.rule_kind, CB_SETCURSEL, usize::from(rule.command), 0);
+    SetWindowTextW(state.rule_left, wide(&rule.from).as_ptr());
+    SetWindowTextW(state.rule_right, wide(&rule.to).as_ptr());
+}
+
 unsafe fn save_dialog(hwnd: HWND) {
     if selected_engine(hwnd) == Engine::System && !dialog_state(hwnd).system_ready {
         check_system(hwnd);
@@ -2850,13 +2909,13 @@ unsafe fn save_dialog(hwnd: HWND) {
         .take(100)
         .map(str::to_owned)
         .collect();
-    updated.replacements = text(dialog.replacements)
-        .lines()
-        .filter_map(|line| {
-            settings::parse_replacement(line).map(|(from, to)| format!("{from} => {to}"))
-        })
-        .take(100)
-        .collect();
+    store_rule(dialog);
+    let rules = dialog.rules.iter().filter(|rule| !rule.from.is_empty() || !rule.to.is_empty());
+    if rules.clone().any(|rule| rule.from.is_empty() || rule.from.contains("=>") || (rule.command && rule.to.is_empty())) {
+        info(hwnd, "왼쪽 표현과 명령어의 입력 내용을 확인하세요.");
+        return;
+    }
+    updated.replacements = rules.map(settings::Rule::encode).collect();
     updated.no_verbatim = SendMessageW(dialog.no_verbatim, BM_GETCHECK, 0, 0) == 1;
     updated.mute_during_recording = SendMessageW(dialog.mute, BM_GETCHECK, 0, 0) == 1;
     updated.recording_start_sound_volume = SendMessageW(

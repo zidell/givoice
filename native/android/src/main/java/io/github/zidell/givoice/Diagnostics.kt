@@ -14,25 +14,13 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 // Only these codes can reach disk. Never accept user strings, exception messages or editor data.
-internal enum class Event(val description: String) {
-    MIC_DENIED("마이크 권한 없음"), NO_KEY("키 미설정"), START("녹음 시작"), STOP("녹음 종료"),
-    TIME_LIMIT("최대 녹음 시간 도달"),
-    SCREEN_OFF("화면 꺼짐으로 취소"),
-    DELETE_SELECTION("선택 영역 삭제 요청"), DELETE_TEXT("커서 앞 문자 삭제 요청"),
-    DELETE_KEY("백스페이스 키 요청"), DELETE_DISCONNECTED("삭제 시 입력 연결 없음"),
-    CANCEL("진행 중 작업 취소"), AUDIO_ERROR("녹음 처리 실패"), QUIET("말소리 없음"),
-    REQUEST("인식 요청"), AUTH("인증 또는 권한 오류"), LIMIT("사용 한도 초과"),
-    SERVER("서비스 서버 오류"), NETWORK("통신 오류"), FAILED("인식 실패"),
-    EMPTY("인식 결과 없음"), INPUT("입력 요청 수락"), INPUT_FAILED("입력 요청 실패"),
-    SEND("표준 전송 요청 수락"), SEND_FAILED("전송 요청 거절"), HOLD("전송 보류"),
-    BUTTON("전송 버튼 요청 수락"), ENTER("엔터 키 요청"),
-    EDITOR_ACTION("앱 기본 입력 동작 요청"), ENTER_BUSY("처리 중 엔터 보류"),
-    ENTER_MISSING("엔터 시 입력 연결 없음"), PICKER("키보드 선택창 표시 요청"),
-    RETURN_FAILED("복귀 요청 거절"), RETURN_EXPIRED("복귀 후 입력칸 연결 지연"),
-    SWITCH("일반 키보드 전환 요청"), RETURN("마이크 복귀 요청"),
-    FOCUS("입력칸 확인"), LOST("입력칸 확인 실패"),
-    CRASH("앱 비정상 종료"), NATIVE("네이티브 비정상 종료"),
-    ANR("응답 없음으로 종료"), MEMORY("메모리 부족으로 종료")
+internal enum class Event {
+    MIC_DENIED, NO_KEY, START, STOP, TIME_LIMIT, SCREEN_OFF,
+    DELETE_SELECTION, DELETE_TEXT, DELETE_KEY, DELETE_DISCONNECTED,
+    CANCEL, AUDIO_ERROR, QUIET, REQUEST, AUTH, LIMIT, SERVER, NETWORK, FAILED,
+    EMPTY, INPUT, INPUT_FAILED, SEND, SEND_FAILED, HOLD, BUTTON, ENTER,
+    EDITOR_ACTION, ENTER_BUSY, ENTER_MISSING, PICKER, RETURN_FAILED, RETURN_EXPIRED,
+    SWITCH, RETURN, FOCUS, LOST, CRASH, NATIVE, ANR, MEMORY
 }
 
 internal data class Entry(val time: Long, val event: Event)
@@ -96,7 +84,27 @@ internal object Diagnostics {
         executor.execute { runCatching { update(app, entry) } }
     }
 
-    fun preview(context: Context, result: (String) -> Unit) {
+    data class Snapshot(val now: Long, val entries: List<Entry>?, val exits: List<Entry>?) {
+        fun log(hours: Int): String = buildString {
+            require(hours == 1 || hours == 6 || hours == 24)
+            val cutoff = now - hours * 3_600_000L
+            val all = (entries.orEmpty() + exits.orEmpty())
+                .filter { it.time > cutoff && it.time <= now }.sortedByDescending { it.time }
+            appendLine("window=${hours}h events=${all.size} order=desc")
+            if (entries == null) appendLine("error=EVENTS_UNAVAILABLE")
+            if (exits == null) appendLine("error=EXITS_UNAVAILABLE")
+            val format = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", java.util.Locale.ROOT)
+                .withZone(ZoneId.systemDefault())
+            for (item in all) {
+                appendLine("[${format.format(Instant.ofEpochMilli(item.time))}] event=${item.event.name}")
+            }
+        }.trimEnd()
+
+        fun report(hours: Int) = "app=Givoice version=${BuildConfig.VERSION_NAME} build=${BuildConfig.VERSION_CODE}\n" +
+            "android=${Build.VERSION.RELEASE} api=${Build.VERSION.SDK_INT} model=${Build.MODEL}\n" + log(hours)
+    }
+
+    fun preview(context: Context, result: (Snapshot) -> Unit) {
         val app = context.applicationContext
         executor.execute {
             val now = System.currentTimeMillis()
@@ -108,20 +116,7 @@ internal object Diagnostics {
                         else exit(info.reason)?.let { Entry(info.timestamp, it) }
                     }
             }.getOrNull()
-            val format = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
-            val report = buildString {
-                appendLine("Givoice ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MODEL}")
-                appendLine("최근 24시간 · 최신순")
-                if (entries == null) appendLine("동작 기록 조회 실패")
-                if (exits == null) appendLine("종료 기록 조회 실패")
-                val all = (entries.orEmpty() + exits.orEmpty()).sortedByDescending { it.time }
-                if (all.isEmpty()) appendLine("표시할 기록 없음")
-                for (item in all) {
-                    appendLine("${format.format(Instant.ofEpochMilli(item.time))}  ${item.event.description}")
-                }
-            }.trimEnd()
-            Handler(Looper.getMainLooper()).post { result(report) }
+            Handler(Looper.getMainLooper()).post { result(Snapshot(now, entries, exits)) }
         }
     }
 }

@@ -31,7 +31,16 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private let overlayPosition = NSPopUpButton()
     private let logRetention = NSPopUpButton()
     private let keyterms = NSTextView()
-    private let replacements = NSTextView()
+    private final class RuleList: NSView {
+        override var isFlipped: Bool { true }
+    }
+    private let ruleList = RuleList()
+    private var rows: [(kind: NSPopUpButton, left: NSTextField, right: NSTextField, remove: NSButton)] = []
+    private var rules: [Settings.Rule] {
+        rows.map { Settings.Rule(from: $0.left.stringValue, to: $0.right.stringValue,
+                                 command: $0.kind.indexOfSelectedItem == 1) }
+            .filter { !$0.from.isEmpty || !$0.to.isEmpty }
+    }
     private let noVerbatim = NSButton(checkboxWithTitle: "군더더기 말 제거 (ElevenLabs)", target: nil, action: nil)
     private let mute = NSButton(checkboxWithTitle: "녹음 중 시스템 소리 음소거", target: nil, action: nil)
     private let recordingStartSoundVolume = NSSlider()
@@ -61,9 +70,13 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         alert.accessoryView = makeForm()
         NSApp.activate(ignoringOtherApps: true)
         refreshModels(nil)
-        guard alert.runModal() == .alertFirstButtonReturn else {
-            requestID = UUID()
-            return nil
+        while true {
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                requestID = UUID()
+                return nil
+            }
+            if !rules.contains(where: { $0.from.isEmpty || $0.from.contains("=>") || ($0.command && $0.to.isEmpty) }) { break }
+            alert.informativeText = "왼쪽 표현과 명령어의 입력 내용을 확인하세요."
         }
         requestID = UUID()
         if let provider = shownProvider, let selected = model.titleOfSelectedItem {
@@ -85,10 +98,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         updated.overlayPosition = overlayPosition.selectedItem?.representedObject as? String ?? original.overlayPosition
         updated.keyterms = keyterms.string.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        updated.replacements = replacements.string.components(separatedBy: .newlines)
-            .compactMap(Settings.parseReplacement)
-            .prefix(100)
-            .map { "\($0.from) => \($0.to)" }
+        updated.replacements = rules.map { $0.encoded }
         updated.noVerbatim = noVerbatim.state == .on
         updated.muteDuringRecording = mute.state == .on
         updated.recordingStartSoundVolume = Int(recordingStartSoundVolume.doubleValue.rounded())
@@ -114,6 +124,47 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         let names = shortcut.itemArray.dropFirst().filter { $0.state == .on }.map { $0.title }
         shortcut.item(at: 0)?.title = names.joined(separator: ", ")
         shortcut.selectItem(at: 0)
+    }
+
+    private func layoutRows() {
+        ruleList.setFrameSize(NSSize(width: 330, height: CGFloat(rows.count * 28)))
+        for (index, row) in rows.enumerated() {
+            let y = CGFloat(index * 28)
+            row.kind.frame = NSRect(x: 0, y: y, width: 94, height: 26)
+            row.left.frame = NSRect(x: 96, y: y, width: 102, height: 24)
+            row.right.frame = NSRect(x: 202, y: y, width: 100, height: 24)
+            row.remove.frame = NSRect(x: 302, y: y, width: 28, height: 24)
+        }
+    }
+
+    private func appendRule(_ rule: Settings.Rule?) {
+        let kind = NSPopUpButton()
+        kind.addItems(withTitles: ["치환 단어", "명령어 치환"])
+        kind.selectItem(at: rule?.command == true ? 1 : 0)
+        let left = NSTextField(string: rule?.from ?? "")
+        let right = NSTextField(string: rule?.to ?? "")
+        left.placeholderString = "말할 표현"
+        right.placeholderString = "입력할 내용"
+        let remove = NSButton(title: "×", target: self, action: #selector(removeRule(_:)))
+        remove.toolTip = "이 규칙 삭제"
+        rows.append((kind, left, right, remove))
+        for view in [kind as NSView, left, right, remove] { ruleList.addSubview(view) }
+    }
+
+    @objc private func addRule(_ sender: NSButton) {
+        appendRule(nil)
+        layoutRows()
+        if let field = rows.last?.left {
+            field.scrollToVisible(field.bounds)
+            field.window?.makeFirstResponder(field)
+        }
+    }
+
+    @objc private func removeRule(_ sender: NSButton) {
+        guard let index = rows.firstIndex(where: { $0.remove === sender }) else { return }
+        let row = rows.remove(at: index)
+        for view in [row.kind as NSView, row.left, row.right, row.remove] { view.removeFromSuperview() }
+        layoutRows()
     }
 
     private func makeForm() -> NSView {
@@ -246,17 +297,24 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             scroll.documentView = view
             form.addSubview(scroll)
         }
-        addTextArea(keyterms, title: "인식 단어\n(한 줄에 하나)", lines: original.keyterms, y: 249)
-        addTextArea(replacements, title: "치환 단어\n(찾을 말 => 바꿀 말)",
-                    lines: original.replacements, y: 185, labelY: 205, labelHeight: 40)
-        let help = NSButton(title: "사용법", target: self,
-                            action: #selector(showReplacementHelp(_:)))
-        help.frame = NSRect(x: 0, y: 186, width: 124, height: 18)
-        help.isBordered = false
-        help.contentTintColor = .linkColor
-        help.font = .systemFont(ofSize: 11)
-        help.alignment = .left
-        form.addSubview(help)
+        addTextArea(keyterms, title: "선호 단어\n인식 힌트", lines: original.keyterms, y: 249)
+        addLabel("단어 및 명령어", y: 218)
+        let scroll = NSScrollView(frame: NSRect(x: 125, y: 185, width: 350, height: 60))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        for rule in original.replacements.compactMap({ Settings.Rule($0) }) { appendRule(rule) }
+        if rows.isEmpty { appendRule(nil) }
+        layoutRows()
+        scroll.documentView = ruleList
+        form.addSubview(scroll)
+        let add = NSButton(title: "+ 추가", target: self, action: #selector(addRule(_:)))
+        let help = NSButton(title: "사용법", target: self, action: #selector(showReplacementHelp(_:)))
+        for (index, button) in [add, help].enumerated() {
+            button.frame = NSRect(x: index == 0 ? 0 : 60, y: 188, width: 60, height: 24)
+            button.isBordered = false
+            button.contentTintColor = .linkColor
+            form.addSubview(button)
+        }
 
         noVerbatim.frame = NSRect(x: 125, y: 154, width: 350, height: 25)
         noVerbatim.state = original.noVerbatim ? .on : .off
@@ -457,22 +515,25 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
 
     @objc private func showReplacementHelp(_ sender: Any?) {
         let alert = NSAlert()
-        alert.messageText = "치환 단어 사용법"
+        alert.messageText = "단어 및 치환 사용법"
         alert.informativeText = Self.replacementHelp
         alert.addButton(withTitle: "닫기")
         alert.runModal()
     }
 
     private static let replacementHelp = """
-        인식된 문장을 붙여넣기 직전에 고칩니다. 한 줄에 규칙 하나씩, \
-        "찾을 말 => 바꿀 말" 형식으로 적습니다. => 대신 ->도 됩니다.
+        선호 단어 · 사람 이름이나 제품명을 한 줄에 하나씩 적으세요.
+        인식 서비스에 힌트로 보내며 표기가 보장되지는 않습니다.
 
-            비디오 스튜 => VideoStew
-            지피티 => GPT
-            음 =>                      (바꿀 말을 비우면 그 말을 지웁니다)
+        치환 단어 · 문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다.
+        예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.
+        대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.
 
-        • => 앞뒤 공백은 알아서 정리합니다.
-        • 규칙은 적힌 순서대로 차례로 적용됩니다.
+        명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.
+        왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.
+        Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.
+        왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.
+        두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.
 
         ■ 키 입력 넣기
 

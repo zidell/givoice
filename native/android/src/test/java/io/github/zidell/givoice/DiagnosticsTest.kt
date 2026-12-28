@@ -6,6 +6,21 @@ import org.junit.Test
 import java.io.IOException
 
 class DiagnosticsTest {
+    @Test fun filtersEventsAndExitsWithoutChangingTheSnapshot() {
+        val hour = 3_600_000L
+        val now = 25 * hour
+        val snapshot = Diagnostics.Snapshot(now, listOf(
+            Entry(now, Event.INPUT), Entry(now - hour, Event.START),
+            Entry(now - 24 * hour, Event.STOP), Entry(now + 1, Event.FAILED)
+        ), listOf(Entry(now - 6 * hour, Event.ANR)))
+        assertTrue(snapshot.log(1).contains("window=1h events=1"))
+        assertTrue(snapshot.log(6).contains("window=6h events=2"))
+        assertTrue(snapshot.log(24).contains("window=24h events=3"))
+        assertTrue(snapshot.log(24).endsWith("event=ANR"))
+        assertTrue(snapshot.log(1).endsWith("event=INPUT"))
+        assertTrue(snapshot.log(24).all { it.code < 128 })
+    }
+
     @Test fun limitsRepeatedDeletionEventsBeforeWriting() {
         val throttle = EventThrottle()
         assertTrue(throttle.accept(Event.DELETE_KEY, 0))

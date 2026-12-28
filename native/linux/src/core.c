@@ -47,18 +47,67 @@ char *clean_text(const char *text) {
     g_strchomp(out->str);
     return g_string_free(out, FALSE);
 }
-char *apply_replacements(const char *text, const char *rules) {
-    char *result = g_strdup(text);
-    g_auto(GStrv) lines = g_strsplit(rules, "\n", -1);
-    for (int i = 0; lines[i]; i++) {
-        char *sep = strstr(lines[i], "=>");
-        if (!sep)
-            sep = strstr(lines[i], "->");
-        if (!sep)
+gboolean split_rule(char *line, char **from, char **to, gboolean *command) {
+    char *sep = strstr(line, "=>");
+    *command = sep && sep > line && sep[-1] == '=';
+    if (!sep)
+        sep = strstr(line, "->");
+    if (!sep)
+        return FALSE;
+    sep[*command ? -1 : 0] = 0;
+    *from = g_strstrip(line);
+    *to = g_strstrip(sep + 2);
+    return **from != 0;
+}
+
+static char *command_key(const char *text) {
+    GString *key = g_string_new(NULL);
+    gboolean started = FALSE;
+    gsize end = 0;
+    for (; *text; text = g_utf8_next_char(text)) {
+        gunichar c = g_utf8_get_char(text);
+        if (g_utf8_strchr(".,!?;:…。，、！？；：‘’“”'\"「」『』（）()", -1, c))
             continue;
-        *sep = 0;
-        char *from = g_strstrip(lines[i]), *to = g_strstrip(sep + 2);
-        if (!*from)
+        if (g_unichar_isspace(c)) {
+            if (started)
+                g_string_append_unichar(key, c);
+        } else {
+            started = TRUE;
+            g_string_append_unichar(key, g_unichar_tolower(c));
+            end = key->len;
+        }
+    }
+    g_string_truncate(key, end);
+    return g_string_free(key, FALSE);
+}
+
+char *apply_replacements(const char *text, const char *rules) {
+    g_auto(GStrv) lines = g_strsplit(rules, "\n", -1);
+    g_autofree char *spoken = NULL;
+    for (int i = 0; lines[i]; i++) {
+        if (!strstr(lines[i], "==>"))
+            continue;
+        g_autofree char *copy = g_strdup(lines[i]);
+        char *from, *to;
+        gboolean command;
+        if (!split_rule(copy, &from, &to, &command) || !command)
+            continue;
+        if (!spoken)
+            spoken = command_key(text);
+        if (!*spoken)
+            break;
+        g_auto(GStrv) aliases = g_strsplit(from, ",", -1);
+        for (int j = 0; aliases[j]; j++) {
+            g_autofree char *key = command_key(aliases[j]);
+            if (g_str_equal(spoken, key))
+                return g_strdup(to);
+        }
+    }
+    char *result = g_strdup(text);
+    for (int i = 0; lines[i]; i++) {
+        char *from, *to;
+        gboolean command;
+        if (!split_rule(lines[i], &from, &to, &command) || command)
             continue;
         g_auto(GStrv) parts = g_strsplit(result, from, -1);
         g_free(result);

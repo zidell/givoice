@@ -19,6 +19,16 @@ included in installed apps:
 - Linux .deb: `/usr/share/doc/givoice/readme.txt`
 - Linux local install: `<install prefix>/share/doc/givoice/readme.txt`
 
+On all platforms, recognition hints (선호 단어) go to the provider. Both kinds of
+replacement run locally. Desktop TOML stores them in `replacements`, for example
+`replacements = ["지보이스 => Givoice", "클리어, clear ==> /clear"]`.
+Use `=>` for ordered case-sensitive substring replacement. Use `==>` for
+whole-utterance commands with comma-separated aliases on the left. The first
+command matching the original transcript wins before any substring replacements.
+Ignore case, surrounding whitespace and common sentence punctuation for this
+comparison only. There are no built-in commands. The UI has separate fields for
+the spoken expression and the output, so users do not type arrows.
+
 All three OSes support `shortcuts`, a TOML string array for simultaneous recording
 triggers. A nonempty array overrides the legacy `shortcut`; missing or empty arrays
 retain the existing single trigger. Examples: macOS

@@ -449,7 +449,7 @@ gboolean settings_save(const Settings *s, const char *dir, GError **error) {
     append_array(out, "keyterms", s->keyterms,
         "Recognition words: string array, at most 100 words, default []. Commas inside a word are literal.");
     append_array(out, "replacements", s->replacements,
-        "Ordered find => replace string array, default []. Key tokens like [enter] execute keystrokes.");
+        "Ordered find => replace, or whole utterance aliases ==> output (클리어, clear ==> /clear). Default []. [enter] executes a key.");
     g_string_append_printf(out,
         "\n# Remove filler words on ElevenLabs scribe_v3/scribe_v2/scribe_v2_medical. Boolean, default true.\nno_verbatim = %s\n"
         "\n# Mute system output during recording, restore afterward. Boolean, default true.\nmute_during_recording = %s\n"
