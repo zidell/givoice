@@ -653,34 +653,18 @@ static gboolean paste_tick(void *user) {
     }
     return G_SOURCE_CONTINUE;
 }
-static void live_update(const char *raw) {
-    g_autofree char *text = live_prefix(raw, app.recording_settings.replacements);
-    if (!app.from_shortcut || app.live_blocked || app.live_review) {
+static void live_update(const char *raw, gboolean confirmed) {
+    if (!app.from_shortcut || !app.live_editor || app.live_blocked || app.live_review) {
         g_autofree char *clean = clean_text(raw);
         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), clean, -1);
     }
-    if (!app.from_shortcut || app.live_blocked || !*text || !strcmp(text, app.live_written)) return;
+    if (!app.from_shortcut || app.live_blocked || (!app.live_editor && !confirmed)) return;
+    g_autofree char *text = live_prefix(raw, app.recording_settings.replacements, confirmed);
+    if (!*text || !strcmp(text, app.live_written)) return;
     gboolean replace = !g_str_has_prefix(text, app.live_written);
-    char *tail = NULL;
-    if (replace && !app.live_editor) {
-        tail = gv_live_continuation(app.live_written, text);
-        if (!app.live_review) debug_log("live revision in append-only field; holding Enter");
-        app.live_review = TRUE;
-        if (!tail || !*tail) {
-            gv_live_release(tail);
-            // Nothing is erased in an append-only field. If the whole last
-            // phrase changed, resume at the next confirmed word boundary.
-            if (g_utf8_strlen(text, -1) >= g_utf8_strlen(app.live_written, -1)) {
-                g_free(app.live_written);
-                app.live_written = g_steal_pointer(&text);
-            }
-            return;
-        }
-        replace = FALSE;
-    }
+    if (replace && !app.live_editor) return;
     check_before_paste(app.live_editor, app.live_written, replace);
-    app.paste_steps = paste_segments(tail ? tail : replace ? text : text + strlen(app.live_written));
-    gv_live_release(tail);
+    app.paste_steps = paste_segments(replace ? text : text + strlen(app.live_written));
     app.paste_index = 0;
     app.live_paste = TRUE;
     app.paste_timer = g_timeout_add(45, paste_tick, NULL);
@@ -697,9 +681,16 @@ static gboolean live_tick(void *unused) {
         return G_SOURCE_REMOVE;
     }
     if (app.paste_steps || app.trigger_down || app.state != RECORDING) return G_SOURCE_CONTINUE;
+    if (app.from_shortcut && !app.live_editor) {
+        char *confirmed = gv_live_confirmed(app.live);
+        if (confirmed) {
+            live_update(confirmed, TRUE);
+            gv_live_release(confirmed);
+        }
+    }
     char *raw = gv_live_partial(app.live);
     if (raw) {
-        live_update(raw);
+        live_update(raw, FALSE);
         gv_live_release(raw);
     }
     return G_SOURCE_CONTINUE;
@@ -768,15 +759,8 @@ static void deliver(Job *j) {
     app.last_result = g_strdup(text);
     update_last_result_item();
     gboolean replace = j->written && !g_str_has_prefix(text, j->written);
-    g_autofree char *tail = NULL;
-    if (replace && !j->editor) {
-        char *suffix = gv_live_continuation(j->written, text);
-        tail = g_strdup(suffix);
-        gv_live_release(suffix);
-        j->review = TRUE;
-    }
     if (j->blocked || (j->review && strchr(text, '[')) ||
-        (replace && ((!j->editor && !tail) || strchr(text, '[')))) {
+        (replace && (!j->editor || strchr(text, '[')))) {
         app.continue_turn = FALSE;
         debug_log("live final conflict; result retained");
         set_status("이미 입력한 부분이 수정되어 전송을 보류했습니다. 전사 결과를 확인하세요.");
@@ -796,7 +780,7 @@ static void deliver(Job *j) {
         if (j->editor && send && !strchr(text, '[') && strcmp(text, j->written))
             app.send_expected = g_strdup(text);
         g_autofree char *with_enter =
-            g_strconcat(tail ? tail : text + (j->written && !replace ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
+            g_strconcat(text + (j->written && !replace ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
@@ -1069,7 +1053,7 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         app.live_written = g_strdup("");
         app.live_editor = from_shortcut ? editor_capture() : NULL;
         app.live_review = app.live_blocked = app.live_disconnected = FALSE;
-        debug_log(app.live_editor ? "live editor verified" : "live editor append only");
+        debug_log(app.live_editor ? "live editor verified" : "live editor confirmed only");
         app.live_timer = g_timeout_add(100, live_tick, NULL);
     }
     app.started = g_get_monotonic_time();

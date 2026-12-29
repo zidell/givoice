@@ -1359,22 +1359,27 @@ unsafe fn live_tick(hwnd: HWND) {
         return;
     }
     if app(hwnd).pressed || app(hwnd).paste_scheduled { return; }
-    let Some(raw) = app(hwnd).live.as_ref().unwrap().partial() else { return };
+    let confirmed_only = app(hwnd).live_editor.is_none();
+    let live = app(hwnd).live.as_ref().unwrap();
+    let preview = live.partial();
+    let raw = if confirmed_only {
+        let confirmed = live.confirmed();
+        if let Some(text) = preview {
+            let start = text.char_indices().rev().nth(63).map_or(0, |(i, _)| i);
+            set_status(hwnd, &text[start..]);
+        }
+        confirmed
+    } else { preview };
+    let Some(raw) = raw else { return };
     let text = app(hwnd).settings.replace_text(&transcriber::clean_text(&raw), false);
     // Do not synthesize Backspace over user edits or dispatch partial key tokens.
-    let Some((prefix, _)) = text.rsplit_once(' ') else { return };
+    let prefix = if confirmed_only { text.as_str() }
+        else if let Some((words, _)) = text.rsplit_once(' ') { words }
+        else { return };
     if prefix.contains('[') { return; }
     let state = app(hwnd);
     if prefix.is_empty() || prefix == state.live_written { return; }
-    if !prefix.starts_with(&state.live_written) && state.live_editor.is_none() {
-        state.live_review = true;
-        if givoice_realtime::continuation(&state.live_written, prefix).is_none() {
-            if prefix.chars().count() >= state.live_written.chars().count() {
-                state.live_written = prefix.to_owned();
-            }
-            return;
-        }
-    }
+    if confirmed_only && !prefix.starts_with(&state.live_written) { return; }
     let context = state.live_context();
     if paste_live(hwnd, prefix, false, context).is_ok() {
         app(hwnd).live_written = prefix.to_owned();
@@ -1765,16 +1770,13 @@ impl PasteStep {
 unsafe fn paste_live(hwnd: HWND, text: &str, send: bool,
                     context: LiveContext) -> Result<(), String> {
     let LiveContext { target, written, editor, review, blocked } = context;
-    let changed = !text.starts_with(&written);
-    let replace = changed && editor.is_some();
-    if blocked || target != GetForegroundWindow() || ((changed || review) && text.contains('[')) {
+    let replace = !text.starts_with(&written);
+    if blocked || target != GetForegroundWindow() || (replace && editor.is_none())
+        || ((replace || review) && text.contains('[')) {
         return Err("실시간 전송 보류 · 마지막 전사 결과를 확인하세요".into());
     }
-    let remaining = if replace { text } else if changed {
-        givoice_realtime::continuation(&written, text)
-            .ok_or_else(|| "교정 보류 · 마지막 전사 결과를 확인하세요".to_owned())?
-    } else { &text[written.len()..] };
-    let send = if review || (changed && !replace) {
+    let remaining = if replace { text } else { &text[written.len()..] };
+    let send = if review {
         app(hwnd).continue_turn = false;
         app(hwnd).restart_after_paste = false;
         false

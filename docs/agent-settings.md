@@ -94,8 +94,9 @@ holds the last word for revisions. In compatible text fields, the app checks
 the focused control, caret and previously inserted text before selecting and
 replacing the current dictation. Changing that text or moving the caret stops
 automatic correction and sending. Editors without accessible text ranges
-(including some terminals) keep append-only input and hold a conflicting
-final result for review. Automatic Enter waits for completion.
+(including some terminals) receive only confirmed segments, once each.
+If the model confirms only at stop, the full text appears then. Conflicting
+final results stay available for review. Automatic Enter waits for completion.
 
 An input check can retry up to three times without replaying the paste.
 A persistent mismatch holds automatic sending and leaves recording running.

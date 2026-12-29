@@ -21,7 +21,7 @@ char *masked_api_key(const char *key);
 char *clean_text(const char *text);
 gboolean split_rule(char *line, char **from, char **to, gboolean *command);
 char *apply_replacements(const char *text, const char *rules);
-char *live_prefix(const char *raw, const char *rules);
+char *live_prefix(const char *raw, const char *rules, gboolean confirmed);
 gboolean wav_header(FILE *file, guint32 bytes);
 char *transcribe(const char *path, const Settings *s, GCancellable *cancel, GError **error);
 /* upload: optional stream fed while recording; finished here, freed by the caller.

@@ -52,7 +52,7 @@ final class LiveTranscription {
     private let queue = DispatchQueue(label: "Givoice.live")
     private let socket: URLSessionWebSocketTask
     private let openAI: Bool
-    private let partial: (String) -> Void
+    private let partial: (String, Bool) -> Void
     private let failed: () -> Void
     private var pending = Data()
     private var ready = false
@@ -64,7 +64,7 @@ final class LiveTranscription {
     private var delta = ""
     private var completion: ((Result<String, Error>) -> Void)?
 
-    init(settings: Settings, model: String, partial: @escaping (String) -> Void, failed: @escaping () -> Void) {
+    init(settings: Settings, model: String, partial: @escaping (String, Bool) -> Void, failed: @escaping () -> Void) {
         self.partial = partial
         self.failed = failed
         openAI = settings.engine == .openai
@@ -197,9 +197,9 @@ final class LiveTranscription {
             flush()
         case "conversation.item.input_audio_transcription.delta":
             delta += event["delta"] as? String ?? ""
-            partial(stable + delta)
+            partial(stable + delta, false)
         case "partial_transcript":
-            if let value = event["text"] as? String, !value.isEmpty { partial(stable + value) }
+            if let value = event["text"] as? String, !value.isEmpty { partial(stable + value, false) }
         case "committed_transcript", "conversation.item.input_audio_transcription.completed":
             guard let text = event[openAI ? "transcript" : "text"] as? String else { fail(); return }
             stable += text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -210,7 +210,7 @@ final class LiveTranscription {
             } else {
                 if !stable.isEmpty && !stable.hasSuffix(" ") { stable += " " }
                 delta = ""
-                partial(stable)
+                partial(stable, true)
             }
         default:
             if kind.contains("error") || kind.hasSuffix(".failed") || event["error"] is String { fail() }

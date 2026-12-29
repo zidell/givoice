@@ -22,29 +22,6 @@ mod tests;
 pub const OPENAI: &str = "gpt-live-transcribe";
 pub const SCRIBE: [&str; 2] = ["scribe_v3_live", "scribe_v2_realtime"];
 
-/// An append-only editor cannot revise old words. Recover the next boundary
-/// only if the last spoken word still occurs unambiguously in the revision.
-/// Callers must hold Enter whenever this path is used.
-pub fn continuation<'a>(written: &str, next: &'a str) -> Option<&'a str> {
-    let word = written
-        .split_whitespace()
-        .next_back()?
-        .trim_end_matches(['.', ',', '!', '?', '。', '！', '？']);
-    if word.is_empty() || next.contains('[') {
-        return None;
-    }
-    let mut offset = None;
-    for token in next.split_whitespace() {
-        if token.trim_end_matches(['.', ',', '!', '?', '。', '！', '？']) == word {
-            if offset.is_some() {
-                return None;
-            }
-            offset = Some(token.as_ptr() as usize - next.as_ptr() as usize + token.len());
-        }
-    }
-    next.get(offset?..)
-}
-
 // Scribe manual commits bound the amount of revisable text on long turns.
 // Prefer a quiet 100 ms packet after 20 s, with a hard boundary at 24 s.
 #[derive(Default)]
@@ -85,6 +62,7 @@ impl Segments {
 struct Buffers {
     audio: Vec<u8>,
     partial: Option<String>,
+    confirmed: Option<String>,
     result: Option<Result<String, ()>>,
     end: bool,
 }
@@ -128,6 +106,9 @@ impl Live {
     }
     pub fn input(&self) -> Input {
         self.0.clone()
+    }
+    pub fn confirmed(&self) -> Option<String> {
+        self.0.buffers.lock().unwrap().confirmed.take()
     }
     pub fn partial(&self) -> Option<String> {
         self.0.buffers.lock().unwrap().partial.take()
@@ -318,6 +299,7 @@ fn pump<S: std::io::Read + std::io::Write>(
                 if !stable.is_empty() && !stable.ends_with(' ') {
                     stable.push(' ');
                 }
+                input.buffers.lock().unwrap().confirmed = Some(stable.trim_end().to_owned());
                 delta.clone_from(&stable);
                 stable.clone()
             }

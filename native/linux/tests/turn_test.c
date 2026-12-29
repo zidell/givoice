@@ -157,40 +157,43 @@ int main(int argc, char **argv) {
     LiveEditor mock = {.refs = 1};
     app.live_editor = &mock;
     expected_text = "첫";
-    live_update("첫 문장");
+    live_update("첫 문장", FALSE);
     drain_paste();
     expected_text = " 문장";
-    live_update("첫 문장 계속");
+    live_update("첫 문장 계속", FALSE);
     drain_paste();
     reject_checks = 4;
     expected_text = " 계속";
-    live_update("첫 문장 계속 말하는");
+    live_update("첫 문장 계속 말하는", FALSE);
     drain_paste();
     g_assert_cmpint(app.state, ==, RECORDING);
     g_assert_true(app.live_review);
     g_assert_cmpstr(app.live_written, ==, "첫 문장");
     reject_checks = 2;
     expected_text = " 계속 말하는";
-    live_update("첫 문장 계속 말하는 중");
+    live_update("첫 문장 계속 말하는 중", FALSE);
     drain_paste();
     g_assert_cmpint(reject_checks, ==, 0);
     g_assert_cmpstr(app.live_written, ==, "첫 문장 계속 말하는");
     g_assert_cmpint(mock.refs, ==, 1);
     app.live_editor = NULL;
-    expected_text = " 중";
-    live_update("새 문장 계속 말하는 중 입니다");
+    g_clear_pointer(&app.live_written, g_free);
+    app.live_written = g_strdup("");
+    for (int i = 0; i < 7; i++) {
+        live_update("같은 말 반복 같은 말 끝", FALSE);
+        live_update("같은 말 반복 중", FALSE);
+        g_assert_null(app.paste_steps);
+    }
+    expected_text = "같은 말";
+    live_update("같은 말", TRUE);
     drain_paste();
-    g_assert_cmpint(app.state, ==, RECORDING);
-    g_assert_cmpstr(app.live_written, ==, "새 문장 계속 말하는 중");
-    live_update("서로 겹치지 않는 새 구절이 등장한 뒤");
+    live_update("같은 말", TRUE);
+    live_update("같은 말 바뀔 부분", FALSE);
     g_assert_null(app.paste_steps);
-    expected_text = " 뒤";
-    live_update("서로 겹치지 않는 새 구절이 등장한 뒤 입니다");
-    drain_paste();
-    g_assert_cmpint(app.state, ==, RECORDING);
-    expected_text = " 입니다";
+    g_assert_cmpstr(app.live_written, ==, "같은 말");
+    expected_text = " 마지막 단어";
     Job final = {.paste = TRUE, .written = app.live_written, .review = TRUE,
-                 .text = "서로 겹치지 않는 새 구절이 등장한 뒤 입니다", .settings = app.settings};
+                 .text = "같은 말 마지막 단어", .settings = app.settings};
     final.settings.auto_send = TRUE;
     set_state(IDLE);
     deliver(&final);
@@ -203,7 +206,7 @@ int main(int argc, char **argv) {
     app.file = NULL;
     expected_text = "다음 턴 검사";
     reset();
-    g_print("PASS: third input rejected, capture kept, delayed recovery, terminal revision and held Enter\n");
+    g_print("PASS: third input rejected, capture kept, delayed recovery, confirmed segments and held Enter\n");
 
     start_recording(TRUE);
     g_assert_cmpint(cue_count, ==, 1); // A user-started session still plays its cue.

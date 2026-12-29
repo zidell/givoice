@@ -2,7 +2,7 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
-    func testDelayedCheckpointAndTerminalContinuation() {
+    func testDelayedCheckpoint() {
         var segments = LiveSegments()
         let loud = Data(repeating: 127, count: 3200)
         for index in 1...490 {
@@ -11,8 +11,6 @@ final class LiveTranscriptionTests: XCTestCase {
         XCTAssertFalse(segments.finalReply(ended: false))
         XCTAssertFalse(segments.finalReply(ended: true))
         XCTAssertTrue(segments.finalReply(ended: true))
-        XCTAssertEqual(LiveEditor.continuation(written: "어제 사과를", next: "오늘 사과를, 받았다"), " 받았다")
-        XCTAssertNil(LiveEditor.continuation(written: "어제 사과를", next: "오늘 사과를 사과를"))
     }
 
     func testCorrectionGuards() {

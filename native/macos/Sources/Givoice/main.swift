@@ -582,15 +582,11 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
         deferredPartial = nil
         let text = settings.applyingReplacements(to: cleanText(raw), complete: false)
-        guard let space = text.lastIndex(of: " "), !text.contains("[") else { return }
-        let prefix = String(text[..<space])
-        if !prefix.hasPrefix(liveWritten) && liveEditor == nil {
-            liveReview = true
-            if LiveEditor.continuation(written: liveWritten, next: prefix) == nil {
-                if prefix.count >= liveWritten.count { liveWritten = prefix }
-                return
-            }
-        }
+        guard !text.contains("[") else { return }
+        let prefix: String
+        if liveEditor == nil { prefix = text }
+        else if let space = text.lastIndex(of: " ") { prefix = String(text[..<space]) }
+        else { return }
         guard !prefix.isEmpty, prefix != liveWritten,
               pasteLive(prefix, written: liveWritten, editor: liveEditor, target: liveTarget, send: false)
         else { return }
@@ -689,8 +685,16 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 liveBlocked = false
                 deferredPartial = nil
                 liveEditor = LiveEditor()
-                live = LiveTranscription(settings: settings, model: model, partial: { [weak self] text in
-                    DispatchQueue.main.async { [weak self] in self?.livePartial(text, id: id) }
+                live = LiveTranscription(settings: settings, model: model, partial: { [weak self] text, confirmed in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.session == id, self.live != nil else { return }
+                        if self.liveEditor == nil && !confirmed &&
+                            self.liveTarget == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                            self.setStatus(String(text.suffix(64)))
+                            return
+                        }
+                        self.livePartial(text, id: id)
+                    }
                 }, failed: { [weak self] in
                     guard let self, self.session == id, self.live != nil else { return }
                     self.liveBlocked = true
@@ -1001,19 +1005,10 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     /// 결과가 연달아 나와도 앞선 붙여넣기가 끝난 뒤에 이어 붙이도록 줄을 세운다.
     private func pasteLive(_ text: String, written: String, editor: LiveEditor?,
                            target: pid_t?, send: Bool) -> Bool {
-        let changed = !text.utf16.starts(with: written.utf16)
-        let replace = changed && editor != nil
+        let replace = !text.utf16.starts(with: written.utf16)
         guard target == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              !changed || !text.contains("[") else { return false }
-        let remaining: String
-        if changed && !replace {
-            guard let tail = LiveEditor.continuation(written: written, next: text) else { return false }
-            remaining = tail
-            continueTurn = false
-            restartAfterPaste = false
-        } else {
-            remaining = replace ? text : String(decoding: text.utf16.dropFirst(written.utf16.count), as: UTF16.self)
-        }
+              !replace || (editor != nil && !text.contains("[")) else { return false }
+        let remaining = replace ? text : String(decoding: text.utf16.dropFirst(written.utf16.count), as: UTF16.self)
         let check = { (expected: String, action: LiveEditor.Action) in
             target == NSWorkspace.shared.frontmostApplication?.processIdentifier &&
                 (editor?.prepare(expected, action: action) ?? (action != .replace))
@@ -1024,7 +1019,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             steps[0].prepare = { check(written, action) }
             steps[0].previous = written
         }
-        if send && (!changed || replace) {
+        if send {
             steps.append(PendingSegment(segment: .key(flags: [], code: 36), prepare: {
                 text.contains("[") ? target == NSWorkspace.shared.frontmostApplication?.processIdentifier :
                     check(text, .verify)

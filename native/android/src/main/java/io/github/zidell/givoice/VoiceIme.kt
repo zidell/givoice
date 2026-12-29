@@ -380,7 +380,7 @@ class VoiceIme : InputMethodService() {
 
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    private fun writeLive(stream: LiveSession, text: String, final: Boolean): Boolean {
+    private fun writeLive(stream: LiveSession, text: String, confirmed: Boolean): Boolean {
         val input = liveInput ?: return false
         if (live !== stream || currentInputConnection !== input || !isInputViewShown ||
             !power.isInteractive || password(currentInputEditorInfo?.inputType ?: return false)) return false
@@ -391,7 +391,7 @@ class VoiceIme : InputMethodService() {
             currentInputEditorInfo.packageName == "com.termux"
         if (!terminal && !draft.edited && !readable && draft.written.isNotEmpty() && before != null)
             return false
-        return draft.update(text, final, readable && !terminal) { remove, append, first ->
+        return draft.update(text, confirmed, readable && !terminal) { remove, append, first ->
             if (remove > 128 && input.getTextBeforeCursor(remove, 0)?.toString() != draft.written.takeLast(remove)) return@update false
             if (remove > 0 && (!readable || !input.getSelectedText(0).isNullOrEmpty())) return@update false
             val previousReview = draft.review
@@ -406,12 +406,12 @@ class VoiceIme : InputMethodService() {
         }
     }
 
-    private fun showPartial(stream: LiveSession, value: String, revision: Int, retry: Int = 0) {
+    private fun showPartial(stream: LiveSession, value: String, confirmed: Boolean, revision: Int, retry: Int = 0) {
         if (live !== stream || revision != liveRevision || recorder == null) return
-        if (runCatching { writeLive(stream, value, false) }.getOrDefault(false)) return
+        if (runCatching { writeLive(stream, value, confirmed) }.getOrDefault(false)) return
         // Retry a stale editor snapshot only. Never repeat a destructive write.
         if (retry < 3 && !stream.draft.review) {
-            main.postDelayed({ showPartial(stream, value, revision, retry + 1) }, 60)
+            main.postDelayed({ showPartial(stream, value, confirmed, revision, retry + 1) }, 60)
         } else if (!stream.draft.review) {
             stream.draft.review = true
             message("입력 확인 보류 · 녹음과 전사는 계속됩니다")
@@ -423,11 +423,11 @@ class VoiceIme : InputMethodService() {
         val session = generation
         liveInput = checkNotNull(currentInputConnection)
         lateinit var stream: LiveSession
-        stream = LiveSession(provider, model, words) { raw ->
+        stream = LiveSession(provider, model, words) { raw, confirmed ->
             main.post {
                 if (live !== stream || generation != session || recorder == null) return@post
                 val value = runCatching { words.applyTo(raw, provider, final = false) }.getOrNull()
-                if (!value.isNullOrBlank()) showPartial(stream, value, ++liveRevision)
+                if (!value.isNullOrBlank()) showPartial(stream, value, confirmed, ++liveRevision)
             }
         }
         live = stream

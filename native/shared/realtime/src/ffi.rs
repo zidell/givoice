@@ -13,11 +13,8 @@ fn export(text: Option<String>) -> *mut c_char {
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 #[no_mangle]
-unsafe extern "C" fn gv_live_continuation(
-    written: *const c_char,
-    next: *const c_char,
-) -> *mut c_char {
-    export(super::continuation(value(written), value(next)).map(str::to_owned))
+extern "C" fn gv_live_confirmed(session: &Live) -> *mut c_char {
+    export(session.confirmed())
 }
 #[no_mangle]
 unsafe extern "C" fn gv_live_new(

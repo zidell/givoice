@@ -3,17 +3,6 @@ use std::{net::TcpListener, thread};
 use tungstenite::{protocol::Role, WebSocket};
 
 #[test]
-fn terminal_resumes_after_an_earlier_correction_without_guessing() {
-    assert_eq!(
-        continuation("어제 사과를", "오늘 사과를, 받았다"),
-        Some(" 받았다")
-    );
-    assert_eq!(continuation("어제 사과를", "오늘 사과를 사과를"), None);
-    assert_eq!(continuation("어제 사과를", "오늘 사과는"), None);
-    assert_eq!(continuation("어제 사과를", "오늘 사과를 [enter]"), None);
-}
-
-#[test]
 fn multiple_checkpoints_do_not_finish_a_long_turn() {
     let mut segments = Segments::default();
     let loud = [127; 3200];
@@ -77,6 +66,8 @@ fn long_scribe_turn_survives_late_commits_and_keeps_the_tail() {
                 assert!(Instant::now() < deadline);
                 thread::sleep(Duration::from_millis(10));
             }
+            assert_eq!(live.confirmed().as_deref(), Some("첫 구간"));
+            assert_eq!(live.confirmed(), None);
         }
     }
     let finish = thread::spawn(move || live.finish(|| false));

@@ -15,43 +15,28 @@ internal fun Provider.liveModels(): List<String> = when (this) {
 }
 
 // Only replace text still owned by this session. Terminals expose no editable
-// buffer: commit complete words there, without synthesizing destructive keys.
+// buffer. Insert only confirmed segments in those fields.
 internal class LiveDraft {
     var written = ""
         private set
     var edited = false
         private set
     var review = false
-    private val punctuation = charArrayOf('.', ',', '!', '?', '。', '！', '？')
-    private fun continuation(target: String): String? {
-        val word = written.substringAfterLast(' ').trimEnd(*punctuation)
-        if (word.isEmpty() || '[' in target) return null
-        val tokens = target.split(' ')
-        val end = tokens.indices.singleOrNull { tokens[it].trimEnd(*punctuation) == word } ?: return null
-        return target.drop(tokens.take(end + 1).joinToString(" ").length)
-    }
     private var frozen = ""
     fun userEdit() {
         edited = true
         frozen = written
     }
 
-    fun update(next: String, final: Boolean, readable: Boolean,
+    fun update(target: String, confirmed: Boolean, readable: Boolean,
                write: (remove: Int, append: String, first: Boolean) -> Boolean): Boolean {
-        val target = if (readable || final) next else next.substringBeforeLast(' ', "")
+        if (!readable && !confirmed) return true
         if (target == written) return true
-        if (!target.startsWith(frozen)) return !final
+        if (!target.startsWith(frozen)) return !confirmed
         val prefix = written.commonPrefixWith(target).length
         if (prefix < written.length && (!readable || edited)) {
             review = true
-            val tail = continuation(target)
-            if (tail.isNullOrEmpty()) {
-                if (!final && !edited && target.length >= written.length) written = target
-                return !final
-            }
-            if (!write(0, tail, false)) return false
-            written = target
-            return true
+            return false
         }
         val insert = target.substring(prefix)
         if (!write(written.length - prefix, insert, written.isEmpty() && !edited)) return false
@@ -62,7 +47,7 @@ internal class LiveDraft {
 
 internal class LiveSession(
     val provider: Provider, val model: ModelChoice, val words: Vocabulary,
-    private val partial: (String) -> Unit
+    private val partial: (String, Boolean) -> Unit
 ) : WebSocketListener() {
     companion object {
         private val client = OkHttpClient.Builder().followRedirects(false)
@@ -183,10 +168,10 @@ internal class LiveSession(
                 }
                 "conversation.item.input_audio_transcription.delta" -> {
                     delta.append(event.getString("delta"))
-                    partial(delta.toString())
+                    partial(delta.toString(), false)
                 }
                 "partial_transcript" -> event.getString("text").trimStart().takeIf { it.isNotEmpty() }
-                    ?.let { partial(stable + it) }
+                    ?.let { partial(stable + it, false) }
                 "conversation.item.input_audio_transcription.completed", "committed_transcript" -> {
                     val value = stable + event.getString(if (openAI) "transcript" else "text").trim()
                     if (committed && checkpoints == 0) {
@@ -197,7 +182,7 @@ internal class LiveSession(
                         stable = if (value.isBlank()) "" else value.trimEnd() + " "
                         delta.setLength(0)
                         delta.append(stable)
-                        partial(stable)
+                        partial(stable.trimEnd(), true)
                     }
                 }
                 else -> if (event.has("error") || kind.contains("error") || kind.endsWith(".failed")) cancel()

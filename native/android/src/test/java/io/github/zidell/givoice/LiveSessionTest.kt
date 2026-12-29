@@ -12,7 +12,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class LiveSessionTest {
-    @Test fun terminalContinuesAfterPrefixCorrectionAndHoldsEnter() {
+    @Test fun terminalOnlyWritesConfirmedSegmentsOnce() {
         val draft = LiveDraft()
         var value = ""
         val append = { remove: Int, text: String, _: Boolean ->
@@ -22,9 +22,15 @@ class LiveSessionTest {
         }
         assertTrue(draft.update("어제 사과를 먹고", false, false, append))
         assertTrue(draft.update("오늘 사과를 먹고 다시", false, false, append))
+        assertEquals("", value)
+        repeat(7) {
+            assertTrue(draft.update("오늘 사과를", true, false, append))
+            assertTrue(draft.update("오늘 사과를 사과를", false, false, append))
+        }
+        assertEquals("오늘 사과를", value)
         assertTrue(draft.update("오늘 사과를 먹고 다시", true, false, append))
-        assertEquals("어제 사과를 먹고 다시", value)
-        assertTrue(draft.review)
+        assertEquals("오늘 사과를 먹고 다시", value)
+        assertFalse(draft.review)
     }
 
     @Test fun correctedWordsDoNotRestoreDeletedText() {
@@ -59,7 +65,7 @@ class LiveSessionTest {
             true
         }
         assertTrue(draft.update("오늘 날", false, false, append))
-        assertEquals("오늘", value)
+        assertEquals("", value)
         assertTrue(draft.update("오늘 날씨", true, false, append))
         assertEquals("오늘 날씨", value)
         assertFalse(draft.update("내일 날씨", true, false, append))
@@ -77,7 +83,7 @@ class LiveSessionTest {
         val messages = LinkedBlockingQueue<JSONObject>()
         val results = LinkedBlockingQueue<String>()
         val sockets = LinkedBlockingQueue<WebSocket>()
-        val session = LiveSession(provider, ModelChoice(id), Vocabulary("", "")) { results.add(it) }
+        val session = LiveSession(provider, ModelChoice(id), Vocabulary("", "")) { text, confirmed -> results.add(if (confirmed) "confirmed $text" else text) }
         val server = MockWebServer()
         server.start(InetAddress.getLoopbackAddress(), 0)
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
@@ -127,7 +133,7 @@ class LiveSessionTest {
             } else {
                 assertTrue(next().getBoolean("commit"))
                 socket.send("""{"message_type":"committed_transcript","text":"앞부분"}""")
-                assertEquals("앞부분 ", results.poll(4, TimeUnit.SECONDS))
+                assertEquals("confirmed 앞부분", results.poll(4, TimeUnit.SECONDS))
                 assertFalse(session.result.isDone)
                 socket.send("""{"message_type":"committed_transcript","text":"안녕!"}""")
             }

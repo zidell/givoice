@@ -118,13 +118,13 @@ static char *replace_text(const char *text, const char *rules, gboolean final) {
 char *apply_replacements(const char *text, const char *rules) {
     return replace_text(text, rules, TRUE);
 }
-char *live_prefix(const char *raw, const char *rules) {
+char *live_prefix(const char *raw, const char *rules, gboolean confirmed) {
     g_autofree char *clean = clean_text(raw);
     char *text = replace_text(clean, rules, FALSE);
     // Keep the unfinished word and key tokens out of the editor until confirmed.
     char *end = strrchr(text, ' ');
-    if (!end || strchr(text, '[')) *text = 0;
-    else *end = 0;
+    if (strchr(text, '[') || (!confirmed && !end)) *text = 0;
+    else if (!confirmed) *end = 0;
     return text;
 }
 static void le16(unsigned char *p, guint16 n) {
