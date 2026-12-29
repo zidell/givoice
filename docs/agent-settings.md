@@ -97,6 +97,12 @@ automatic correction and sending. Editors without accessible text ranges
 (including some terminals) keep append-only input and hold a conflicting
 final result for review. Automatic Enter waits for completion.
 
+An input check can retry up to three times without replaying the paste.
+A persistent mismatch holds automatic sending and leaves recording running.
+On a live connection failure, desktop recording continues locally until stop
+or cancel. There is no automatic second upload. Scribe commits audio in
+20–24 second segments. Only stopping the recording ends the input turn.
+
 All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,
 change that field to `scribe_v3` and relaunch. The `no_verbatim` option applies

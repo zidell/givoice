@@ -54,7 +54,9 @@ internal class AudioCapture(private val live: LiveSession? = null) {
                     synchronized(levels) { stream.bands.copyInto(levels) }
                 }
                 if (!cancelled) live?.finish()
-                if (cancelled || live != null) byteArrayOf() else stream.finish()
+                if (cancelled) byteArrayOf()
+                else if (live != null) runCatching { stream.finish() }.getOrDefault(byteArrayOf())
+                else stream.finish()
             }
         } finally {
             synchronized(this) { device.release() }

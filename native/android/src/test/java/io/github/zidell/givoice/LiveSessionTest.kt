@@ -12,6 +12,21 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class LiveSessionTest {
+    @Test fun terminalContinuesAfterPrefixCorrectionAndHoldsEnter() {
+        val draft = LiveDraft()
+        var value = ""
+        val append = { remove: Int, text: String, _: Boolean ->
+            assertEquals(0, remove)
+            value += text
+            true
+        }
+        assertTrue(draft.update("어제 사과를 먹고", false, false, append))
+        assertTrue(draft.update("오늘 사과를 먹고 다시", false, false, append))
+        assertTrue(draft.update("오늘 사과를 먹고 다시", true, false, append))
+        assertEquals("어제 사과를 먹고 다시", value)
+        assertTrue(draft.review)
+    }
+
     @Test fun correctedWordsDoNotRestoreDeletedText() {
         val words = Vocabulary("", "지보이스 => Givoice\n전체 ==> /all")
         assertEquals("전체", words.applyTo("전체", Provider.OpenAI, false))
@@ -95,6 +110,15 @@ class LiveSessionTest {
             }
             assertEquals("안", results.poll(4, TimeUnit.SECONDS))
             assertEquals("안녕", results.poll(4, TimeUnit.SECONDS))
+            if (!openAI) {
+                // Advance to 24 s with a delayed checkpoint reply, then stop.
+                repeat(239) {
+                    session.push(ShortArray(1600) { 2048 }, 1600)
+                    assertEquals(it == 238, next().getBoolean("commit"))
+                }
+                session.push(ShortArray(1600), 1600)
+                assertFalse(next().getBoolean("commit"))
+            }
             session.finish()
             if (openAI) {
                 assertEquals("input_audio_buffer.append", next().getString("type"))
@@ -102,9 +126,12 @@ class LiveSessionTest {
                 socket.send("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"안녕!"}""")
             } else {
                 assertTrue(next().getBoolean("commit"))
+                socket.send("""{"message_type":"committed_transcript","text":"앞부분"}""")
+                assertEquals("앞부분 ", results.poll(4, TimeUnit.SECONDS))
+                assertFalse(session.result.isDone)
                 socket.send("""{"message_type":"committed_transcript","text":"안녕!"}""")
             }
-            assertEquals("안녕!", session.result.get(4, TimeUnit.SECONDS))
+            assertEquals(if (openAI) "안녕!" else "앞부분 안녕!", session.result.get(4, TimeUnit.SECONDS))
             assertTrue(messages.isEmpty())
         } finally {
             session.cancel()

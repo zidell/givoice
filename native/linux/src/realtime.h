@@ -5,6 +5,7 @@ typedef struct GvLive GvLive;
 GvLive *gv_live_new(const char *model, const char *key, const char *language);
 void gv_live_push(GvLive *session, const void *bytes, size_t size);
 char *gv_live_partial(GvLive *session);
+char *gv_live_continuation(const char *written, const char *next);
 gboolean gv_live_failed(GvLive *session);
 char *gv_live_finish(GvLive *session, gboolean (*cancelled)(void *), void *data);
 void gv_live_release(char *text);

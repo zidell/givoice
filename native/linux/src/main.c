@@ -56,6 +56,8 @@ typedef struct {
     gboolean paste_replace;
     guint live_timer;
     gboolean live_paste;
+    gboolean live_review, live_blocked, live_disconnected;
+    guint editor_retries;
     guint32 bytes;
     gint64 started;
     guint timer;
@@ -241,8 +243,10 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
         return;
     }
     if (g_str_equal(id, "cancel")) {
-        if (pressed)
+        if (pressed) {
+            debug_log("cancel shortcut pressed");
             cancel_action(NULL, NULL);
+        }
         return;
     }
     if (!g_str_equal(id, "record"))
@@ -491,6 +495,7 @@ typedef struct {
     GError *error;
     GCancellable *cancel;
     gboolean paste, ready, submit;
+    gboolean review, blocked;
     guint turn_generation;
     guint references;
 } Job;
@@ -531,6 +536,7 @@ static void clear_editor_check(void) {
     g_clear_pointer(&app.send_expected, g_free);
 }
 static void check_before_paste(LiveEditor *editor, const char *written, gboolean replace) {
+    app.editor_retries = 0;
     if (!editor) return;
     editor->refs++;
     app.paste_editor = editor;
@@ -538,8 +544,21 @@ static void check_before_paste(LiveEditor *editor, const char *written, gboolean
     app.paste_replace = replace;
 }
 static void finish_paste(gboolean success) {
+    if (!success && app.live_paste) {
+        // A rejected preflight hasn't sent any keys. Keep the last successful
+        // prefix so a later update can recheck it. Never replay ambiguous I/O.
+        Job *job = app.live ? NULL : g_queue_peek_head(&app.jobs);
+        char **written = job ? &job->written : &app.live_written;
+        if (app.paste_expected) {
+            g_free(*written);
+            *written = g_steal_pointer(&app.paste_expected);
+        } else if (job) job->blocked = TRUE;
+        else app.live_blocked = TRUE;
+        if (job) job->review = TRUE;
+        else app.live_review = TRUE;
+        debug_log("live input held; capture continues");
+    }
     clear_editor_check();
-    gboolean failed_live = app.live_paste && !success;
     app.live_paste = FALSE;
     release_paste_keys();
     debug_log(success ? "automatic input completed" : "automatic input failed");
@@ -547,11 +566,6 @@ static void finish_paste(gboolean success) {
     app.paste_timer = 0;
     app.paste_index = 0;
     app.pasting_text = FALSE;
-    if (failed_live) {
-        cancel_action(NULL, NULL);
-        set_status("실시간 입력 중단 · 입력칸을 확인하세요");
-        return;
-    }
     if (!success) app.continue_turn = app.restart_after_paste = FALSE;
     if (success && maybe_start_next_turn()) return;
     if (app.state != RECORDING && app.state != CONNECTING) {
@@ -602,10 +616,15 @@ static gboolean paste_tick(void *user) {
     const guint paste_keys[] = {GDK_KEY_Control_L, GDK_KEY_v};
     if (app.paste_editor && !app.paste_key_phase) {
         if (!editor_prepare(app.paste_editor, app.paste_expected, app.paste_replace)) {
+            if (app.editor_retries++ < 3) return G_SOURCE_CONTINUE;
+            debug_log(app.paste_editor->rejection ? app.paste_editor->rejection :
+                      "live editor check failed after retries");
             finish_paste(FALSE);
-            set_status("입력칸이 변경되어 실시간 입력과 전송을 중지했습니다.");
+            set_status("입력 확인 보류 · 전사 결과를 확인하세요");
             return G_SOURCE_REMOVE;
         }
+        if (app.editor_retries) debug_log("live editor recovered after retry");
+        app.editor_retries = 0;
         if (app.send_expected) {
             g_free(app.paste_expected);
             app.paste_expected = g_steal_pointer(&app.send_expected);
@@ -632,33 +651,55 @@ static gboolean paste_tick(void *user) {
     }
     return G_SOURCE_CONTINUE;
 }
-static gboolean live_tick(void *unused) {
-    (void)unused;
-    if (gv_live_failed(app.live)) {
-        app.live_timer = 0;
-        cancel_action(NULL, NULL);
-        set_status("실시간 전사 연결 실패 · 모델과 API 키를 확인하세요");
-        return G_SOURCE_REMOVE;
-    }
-    if (app.paste_steps || app.trigger_down || app.state != RECORDING) return G_SOURCE_CONTINUE;
-    char *raw = gv_live_partial(app.live);
-    if (!raw) return G_SOURCE_CONTINUE;
+static void live_update(const char *raw) {
     g_autofree char *text = live_prefix(raw, app.recording_settings.replacements);
-    gv_live_release(raw);
-    if (!app.from_shortcut) {
-        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
-        return G_SOURCE_CONTINUE;
+    if (!app.from_shortcut || app.live_blocked || app.live_review) {
+        g_autofree char *clean = clean_text(raw);
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), clean, -1);
     }
+    if (!app.from_shortcut || app.live_blocked || !*text || !strcmp(text, app.live_written)) return;
     gboolean replace = !g_str_has_prefix(text, app.live_written);
-    if (!*text || (replace && !app.live_editor) || !strcmp(text, app.live_written))
-        return G_SOURCE_CONTINUE;
+    char *tail = NULL;
+    if (replace && !app.live_editor) {
+        tail = gv_live_continuation(app.live_written, text);
+        if (!app.live_review) debug_log("live revision in append-only field; holding Enter");
+        app.live_review = TRUE;
+        if (!tail || !*tail) {
+            gv_live_release(tail);
+            // Nothing is erased in an append-only field. If the whole last
+            // phrase changed, resume at the next confirmed word boundary.
+            if (g_utf8_strlen(text, -1) >= g_utf8_strlen(app.live_written, -1)) {
+                g_free(app.live_written);
+                app.live_written = g_steal_pointer(&text);
+            }
+            return;
+        }
+        replace = FALSE;
+    }
     check_before_paste(app.live_editor, app.live_written, replace);
-    app.paste_steps = paste_segments(replace ? text : text + strlen(app.live_written));
+    app.paste_steps = paste_segments(tail ? tail : replace ? text : text + strlen(app.live_written));
+    gv_live_release(tail);
     app.paste_index = 0;
     app.live_paste = TRUE;
     app.paste_timer = g_timeout_add(45, paste_tick, NULL);
     g_free(app.live_written);
     app.live_written = g_steal_pointer(&text);
+}
+static gboolean live_tick(void *unused) {
+    (void)unused;
+    if (gv_live_failed(app.live)) {
+        app.live_timer = 0;
+        app.live_disconnected = TRUE;
+        debug_log("live stream failed; keeping local recording");
+        set_status("실시간 연결 끊김 · 녹음 원본은 계속 저장합니다");
+        return G_SOURCE_REMOVE;
+    }
+    if (app.paste_steps || app.trigger_down || app.state != RECORDING) return G_SOURCE_CONTINUE;
+    char *raw = gv_live_partial(app.live);
+    if (raw) {
+        live_update(raw);
+        gv_live_release(raw);
+    }
     return G_SOURCE_CONTINUE;
 }
 static void update_last_result_item(void) {
@@ -725,13 +766,27 @@ static void deliver(Job *j) {
     app.last_result = g_strdup(text);
     update_last_result_item();
     gboolean replace = j->written && !g_str_has_prefix(text, j->written);
-    if (replace && (!j->editor || strchr(text, '['))) {
+    g_autofree char *tail = NULL;
+    if (replace && !j->editor) {
+        char *suffix = gv_live_continuation(j->written, text);
+        tail = g_strdup(suffix);
+        gv_live_release(suffix);
+        j->review = TRUE;
+    }
+    if (j->blocked || (j->review && strchr(text, '[')) ||
+        (replace && ((!j->editor && !tail) || strchr(text, '[')))) {
         app.continue_turn = FALSE;
+        debug_log("live final conflict; result retained");
         set_status("이미 입력한 부분이 수정되어 전송을 보류했습니다. 전사 결과를 확인하세요.");
         return;
     }
     if (j->paste && app.portal.keyboard) {
-        gboolean send = j->settings.auto_send;
+        if (j->review) {
+            app.continue_turn = FALSE;
+            resume = FALSE;
+            debug_log("live final result retained for review");
+        }
+        gboolean send = j->settings.auto_send && !j->review;
         app.restart_after_paste = resume;
         debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
@@ -739,7 +794,7 @@ static void deliver(Job *j) {
         if (j->editor && send && !strchr(text, '[') && strcmp(text, j->written))
             app.send_expected = g_strdup(text);
         g_autofree char *with_enter =
-            g_strconcat(text + (j->written && !replace ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
+            g_strconcat(tail ? tail : text + (j->written && !replace ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
@@ -863,6 +918,8 @@ static gboolean recording_tick(void *user) {
     if (app.state == RECORDING) {
         g_autofree char *message = g_strdup_printf(
             "녹음 중 %02d:%02d — %s", seconds / 60, seconds % 60,
+            app.live && app.live_disconnected ? "실시간 연결 끊김 · 원본 저장 중" :
+            app.live && (app.live_blocked || app.live_review) ? "자동 전송 보류 · 전사 결과 확인" :
             app.press_started_recording_at &&
                     g_get_monotonic_time() - app.press_started_recording_at >= HOLD_TO_TALK_US
                 ? "단축키를 놓으면 전사"
@@ -1009,6 +1066,8 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         app.live = gv_live_new(model, app.settings.api_key, app.settings.language);
         app.live_written = g_strdup("");
         app.live_editor = from_shortcut ? editor_capture() : NULL;
+        app.live_review = app.live_blocked = app.live_disconnected = FALSE;
+        debug_log(app.live_editor ? "live editor verified" : "live editor append only");
         app.live_timer = g_timeout_add(100, live_tick, NULL);
     }
     app.started = g_get_monotonic_time();
@@ -1099,6 +1158,8 @@ static void stop_recording(StopReason reason) {
     j->live = g_steal_pointer(&app.live);
     j->written = g_steal_pointer(&app.live_written);
     j->editor = g_steal_pointer(&app.live_editor);
+    j->review = j->live && app.live_review;
+    j->blocked = j->live && app.live_blocked;
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;

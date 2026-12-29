@@ -1,5 +1,6 @@
 // Exercise production turn handling without microphone access, network requests,
 // clipboard changes or injected desktop keys. Only invisible GTK objects exist.
+#define _POSIX_C_SOURCE 200809L
 #define transcribe fixture_transcribe
 #define transcribe_upload(path, upload, settings, cancel, error) \
     fixture_transcribe(path, settings, cancel, error)
@@ -10,11 +11,21 @@
 #define sound_play fixture_sound_play
 #define output_mute fixture_output_mute
 #define overlay_update fixture_overlay_update
+#include "../src/live_editor.h"
+static int reject_checks;
+static gboolean fixture_prepare(LiveEditor *editor, const char *written, gboolean replace) {
+    (void)editor; (void)written; (void)replace;
+    if (!reject_checks) return TRUE;
+    reject_checks--;
+    return FALSE;
+}
+#define editor_prepare fixture_prepare
 #define main givoice_app_main
 #include "../src/main.c"
 #undef main
 
 static int sent_enters, sent_texts;
+static const char *expected_text = "다음 턴 검사";
 static SoundCue last_cue;
 static int cue_count, mute_requests, last_sound_volume;
 static GAsyncReadyCallback pending_chime;
@@ -61,7 +72,7 @@ gboolean fixture_key(Portal *portal, int symbol, gboolean down, GError **error) 
 }
 gboolean fixture_text(Portal *portal, const char *text, GError **error) {
     (void)portal; (void)error;
-    g_assert_cmpstr(text, ==, "다음 턴 검사");
+    g_assert_cmpstr(text, ==, expected_text);
     sent_texts++;
     return TRUE;
 }
@@ -93,6 +104,10 @@ static void wait_for_result(void) {
     }
 }
 static void drain_paste(void) {
+    if (app.paste_timer) {
+        g_source_remove(app.paste_timer);
+        app.paste_timer = 0;
+    }
     for (int i = 0; i < 100 && app.paste_steps; i++) paste_tick(NULL);
     g_assert_null(app.paste_steps);
 }
@@ -135,6 +150,59 @@ int main(int argc, char **argv) {
     app.wav = g_build_filename(app.logs_dir, "fixture.wav", NULL);
     app.portal.keyboard = g_strdup("/fixture/keyboard");
     app.audio_loop = pa_glib_mainloop_new(NULL);
+
+    recording(TRUE);
+    app.live_written = g_strdup("");
+    LiveEditor mock = {.refs = 1};
+    app.live_editor = &mock;
+    expected_text = "첫";
+    live_update("첫 문장");
+    drain_paste();
+    expected_text = " 문장";
+    live_update("첫 문장 계속");
+    drain_paste();
+    reject_checks = 4;
+    expected_text = " 계속";
+    live_update("첫 문장 계속 말하는");
+    drain_paste();
+    g_assert_cmpint(app.state, ==, RECORDING);
+    g_assert_true(app.live_review);
+    g_assert_cmpstr(app.live_written, ==, "첫 문장");
+    reject_checks = 2;
+    expected_text = " 계속 말하는";
+    live_update("첫 문장 계속 말하는 중");
+    drain_paste();
+    g_assert_cmpint(reject_checks, ==, 0);
+    g_assert_cmpstr(app.live_written, ==, "첫 문장 계속 말하는");
+    g_assert_cmpint(mock.refs, ==, 1);
+    app.live_editor = NULL;
+    expected_text = " 중";
+    live_update("새 문장 계속 말하는 중 입니다");
+    drain_paste();
+    g_assert_cmpint(app.state, ==, RECORDING);
+    g_assert_cmpstr(app.live_written, ==, "새 문장 계속 말하는 중");
+    live_update("서로 겹치지 않는 새 구절이 등장한 뒤");
+    g_assert_null(app.paste_steps);
+    expected_text = " 뒤";
+    live_update("서로 겹치지 않는 새 구절이 등장한 뒤 입니다");
+    drain_paste();
+    g_assert_cmpint(app.state, ==, RECORDING);
+    expected_text = " 입니다";
+    Job final = {.paste = TRUE, .written = app.live_written, .review = TRUE,
+                 .text = "서로 겹치지 않는 새 구절이 등장한 뒤 입니다", .settings = app.settings};
+    final.settings.auto_send = TRUE;
+    set_state(IDLE);
+    deliver(&final);
+    drain_paste();
+    g_assert_cmpint(sent_enters, ==, 0);
+    g_assert_cmpstr(app.last_result, ==, final.text);
+    g_clear_pointer(&app.live_written, g_free);
+    settings_clear(&app.recording_settings);
+    fclose(app.file);
+    app.file = NULL;
+    expected_text = "다음 턴 검사";
+    reset();
+    g_print("PASS: third input rejected, capture kept, delayed recovery, terminal revision and held Enter\n");
 
     start_recording(TRUE);
     g_assert_cmpint(cue_count, ==, 1); // A user-started session still plays its cue.

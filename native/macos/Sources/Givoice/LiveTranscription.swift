@@ -18,6 +18,35 @@ extension Settings {
     }
 }
 
+struct LiveSegments {
+    private var bytes = 0
+    private var pending = 0
+
+    mutating func checkpoint(_ pcm: Data) -> Bool {
+        bytes += pcm.count
+        guard bytes >= 20 * 32000 else { return false }
+        if bytes < 24 * 32000 {
+            let samples = [UInt8](pcm)
+            for i in stride(from: 0, to: samples.count - 1, by: 2) {
+                let sample = Int16(bitPattern: UInt16(samples[i]) | UInt16(samples[i + 1]) << 8)
+                if abs(Int(sample)) > 512 { return false }
+            }
+        }
+        bytes = 0
+        pending += 1
+        return true
+    }
+
+    mutating func finalReply(ended: Bool) -> Bool {
+        if pending > 0 {
+            pending -= 1
+            return false
+        }
+        bytes = 0
+        return ended
+    }
+}
+
 // All socket state, including the last uncommitted audio block, lives on queue.
 final class LiveTranscription {
     private let queue = DispatchQueue(label: "Givoice.live")
@@ -30,6 +59,7 @@ final class LiveTranscription {
     private var stopped = false
     private var sending = false
     private var committed = false
+    private var segments = LiveSegments()
     private var stable = ""
     private var delta = ""
     private var completion: ((Result<String, Error>) -> Void)?
@@ -127,8 +157,9 @@ final class LiveTranscription {
             send(["type": "input_audio_buffer.append", "audio": Self.resample(bytes).base64EncodedString()])
         } else {
             committed = pending.isEmpty && completion != nil
+            let checkpoint = completion == nil && segments.checkpoint(bytes)
             send(["message_type": "input_audio_chunk", "audio_base_64": bytes.base64EncodedString(),
-                  "sample_rate": 16000, "commit": committed])
+                  "sample_rate": 16000, "commit": committed || checkpoint])
         }
     }
 
@@ -168,16 +199,16 @@ final class LiveTranscription {
             delta += event["delta"] as? String ?? ""
             partial(stable + delta)
         case "partial_transcript":
-            if let value = event["text"] as? String { partial(stable + value) }
+            if let value = event["text"] as? String, !value.isEmpty { partial(stable + value) }
         case "committed_transcript", "conversation.item.input_audio_transcription.completed":
             guard let text = event[openAI ? "transcript" : "text"] as? String else { fail(); return }
-            stable += text
-            if committed, let completion {
+            stable += text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if segments.finalReply(ended: committed), let completion {
                 stopped = true
                 socket.cancel(with: .normalClosure, reason: nil)
                 completion(.success(cleanText(stable)))
             } else {
-                stable += " "
+                if !stable.isEmpty && !stable.hasSuffix(" ") { stable += " " }
                 delta = ""
                 partial(stable)
             }

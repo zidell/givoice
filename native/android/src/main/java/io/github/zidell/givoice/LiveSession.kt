@@ -21,6 +21,15 @@ internal class LiveDraft {
         private set
     var edited = false
         private set
+    var review = false
+    private val punctuation = charArrayOf('.', ',', '!', '?', '。', '！', '？')
+    private fun continuation(target: String): String? {
+        val word = written.substringAfterLast(' ').trimEnd(*punctuation)
+        if (word.isEmpty() || '[' in target) return null
+        val tokens = target.split(' ')
+        val end = tokens.indices.singleOrNull { tokens[it].trimEnd(*punctuation) == word } ?: return null
+        return target.drop(tokens.take(end + 1).joinToString(" ").length)
+    }
     private var frozen = ""
     fun userEdit() {
         edited = true
@@ -33,7 +42,17 @@ internal class LiveDraft {
         if (target == written) return true
         if (!target.startsWith(frozen)) return !final
         val prefix = written.commonPrefixWith(target).length
-        if (prefix < written.length && (!readable || edited)) return !final
+        if (prefix < written.length && (!readable || edited)) {
+            review = true
+            val tail = continuation(target)
+            if (tail.isNullOrEmpty()) {
+                if (!final && !edited && target.length >= written.length) written = target
+                return !final
+            }
+            if (!write(0, tail, false)) return false
+            written = target
+            return true
+        }
         val insert = target.substring(prefix)
         if (!write(written.length - prefix, insert, written.isEmpty() && !edited)) return false
         written = target
@@ -57,6 +76,8 @@ internal class LiveSession(
     private var ready = false
     private var ended = false
     private var committed = false
+    private var segmentBytes = 0
+    private var checkpoints = 0
     private var stable = ""
     private val delta = StringBuilder()
 
@@ -123,8 +144,20 @@ internal class LiveSession(
             val audio = bytes.toByteString(offset, length).base64()
             offset += length
             if (openAI) send(JSONObject().put("type", "input_audio_buffer.append").put("audio", audio))
-            else send(JSONObject().put("message_type", "input_audio_chunk").put("audio_base_64", audio)
-                .put("sample_rate", 16000).put("commit", ended && offset == bytes.size))
+            else {
+                segmentBytes += length
+                val checkpoint = !ended && segmentBytes >= 20 * 32000 &&
+                    (segmentBytes >= 24 * 32000 || (offset - length until offset step 2).all { i ->
+                        val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
+                        sample in -512..512
+                    })
+                if (checkpoint) {
+                    checkpoints++
+                    segmentBytes = 0
+                }
+                send(JSONObject().put("message_type", "input_audio_chunk").put("audio_base_64", audio)
+                    .put("sample_rate", 16000).put("commit", checkpoint || (ended && offset == bytes.size)))
+            }
         }
         if (ended) {
             committed = true
@@ -152,14 +185,18 @@ internal class LiveSession(
                     delta.append(event.getString("delta"))
                     partial(delta.toString())
                 }
-                "partial_transcript" -> partial(stable + event.getString("text"))
+                "partial_transcript" -> event.getString("text").trimStart().takeIf { it.isNotEmpty() }
+                    ?.let { partial(stable + it) }
                 "conversation.item.input_audio_transcription.completed", "committed_transcript" -> {
-                    val value = stable + event.getString(if (openAI) "transcript" else "text")
-                    if (committed) {
-                        result.complete(value)
+                    val value = stable + event.getString(if (openAI) "transcript" else "text").trim()
+                    if (committed && checkpoints == 0) {
+                        result.complete(value.trimEnd())
                         webSocket.close(1000, null)
                     } else {
-                        stable = value.trimEnd() + " "
+                        if (checkpoints > 0) checkpoints-- else segmentBytes = 0
+                        stable = if (value.isBlank()) "" else value.trimEnd() + " "
+                        delta.setLength(0)
+                        delta.append(stable)
                         partial(stable)
                     }
                 }

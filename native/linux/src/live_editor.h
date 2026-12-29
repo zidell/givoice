@@ -6,6 +6,7 @@ typedef struct {
     guint refs;
     AtspiAccessible *window, *field;
     gint start;
+    const char *rejection;
 } LiveEditor;
 
 static void editor_free(LiveEditor *editor) {
@@ -33,7 +34,7 @@ static LiveEditor *editor_find(AtspiAccessible *window, AtspiAccessible *node, i
         g_object_unref(text);
         if (start < 0 || selections != 0) return NULL;
         LiveEditor *editor = g_new0(LiveEditor, 1);
-        *editor = (LiveEditor){1, g_object_ref(window), g_object_ref(node), start};
+        *editor = (LiveEditor){1, g_object_ref(window), g_object_ref(node), start, NULL};
         return editor;
     }
     if (editor_state(node, ATSPI_STATE_MANAGES_DESCENDANTS)) return NULL;
@@ -79,21 +80,26 @@ static LiveEditor *editor_capture(void) {
 // Validate immediately before Ctrl+V. Only select the range owned by this turn.
 static gboolean editor_prepare(LiveEditor *editor, const char *written, gboolean replace) {
     if (!editor) return !replace;
+    editor->rejection = "live check: inactive or non-editable field";
     atspi_accessible_clear_cache(editor->window);
     atspi_accessible_clear_cache(editor->field);
     if (!editor_state(editor->window, ATSPI_STATE_ACTIVE) ||
         !editor_state(editor->field, ATSPI_STATE_FOCUSED) ||
         !editor_state(editor->field, ATSPI_STATE_EDITABLE) ||
         atspi_accessible_get_role(editor->field, NULL) == ATSPI_ROLE_PASSWORD_TEXT) return FALSE;
+    editor->rejection = "live check: text interface unavailable";
     AtspiText *text = atspi_accessible_get_text_iface(editor->field);
     if (!text) return FALSE;
     gint end = editor->start + g_utf8_strlen(written, -1);
+    editor->rejection = "live check: caret or selection mismatch";
     gboolean ok = atspi_text_get_caret_offset(text, NULL) == end &&
                   atspi_text_get_n_selections(text, NULL) == 0;
     if (ok && *written) {
         g_autofree char *current = atspi_text_get_text(text, editor->start, end, NULL);
+        editor->rejection = "live check: prior text mismatch";
         ok = !g_strcmp0(current, written);
         if (ok && replace) {
+            editor->rejection = "live check: cannot select correction range";
             ok = atspi_text_add_selection(text, editor->start, end, NULL);
             AtspiRange *selection = ok ? atspi_text_get_selection(text, 0, NULL) : NULL;
             ok = selection && selection->start_offset == editor->start && selection->end_offset == end;
@@ -101,5 +107,6 @@ static gboolean editor_prepare(LiveEditor *editor, const char *written, gboolean
         }
     }
     g_object_unref(text);
+    if (ok) editor->rejection = NULL;
     return ok;
 }

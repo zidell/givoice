@@ -22,6 +22,65 @@ mod tests;
 pub const OPENAI: &str = "gpt-live-transcribe";
 pub const SCRIBE: [&str; 2] = ["scribe_v3_live", "scribe_v2_realtime"];
 
+/// An append-only editor cannot revise old words. Recover the next boundary
+/// only if the last spoken word still occurs unambiguously in the revision.
+/// Callers must hold Enter whenever this path is used.
+pub fn continuation<'a>(written: &str, next: &'a str) -> Option<&'a str> {
+    let word = written
+        .split_whitespace()
+        .next_back()?
+        .trim_end_matches(['.', ',', '!', '?', '。', '！', '？']);
+    if word.is_empty() || next.contains('[') {
+        return None;
+    }
+    let mut offset = None;
+    for token in next.split_whitespace() {
+        if token.trim_end_matches(['.', ',', '!', '?', '。', '！', '？']) == word {
+            if offset.is_some() {
+                return None;
+            }
+            offset = Some(token.as_ptr() as usize - next.as_ptr() as usize + token.len());
+        }
+    }
+    next.get(offset?..)
+}
+
+// Scribe manual commits bound the amount of revisable text on long turns.
+// Prefer a quiet 100 ms packet after 20 s, with a hard boundary at 24 s.
+#[derive(Default)]
+struct Segments {
+    bytes: usize,
+    pending: usize,
+}
+
+impl Segments {
+    fn checkpoint(&mut self, pcm: &[u8]) -> bool {
+        self.bytes += pcm.len();
+        if self.bytes < 20 * 32000 {
+            return false;
+        }
+        if self.bytes < 24 * 32000
+            && pcm
+                .chunks_exact(2)
+                .any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 512)
+        {
+            return false;
+        }
+        self.bytes = 0;
+        self.pending += 1;
+        true
+    }
+
+    fn final_reply(&mut self, ended: bool) -> bool {
+        if self.pending == 0 {
+            self.bytes = 0;
+            return ended;
+        }
+        self.pending -= 1;
+        false
+    }
+}
+
 #[derive(Default)]
 struct Buffers {
     audio: Vec<u8>,
@@ -169,6 +228,7 @@ fn pump<S: std::io::Read + std::io::Write>(
 ) -> Result<String, ()> {
     let mut ready = false;
     let mut committed = false;
+    let mut segments = Segments::default();
     let mut delta = String::new();
     let mut stable = String::new();
     let start = Instant::now();
@@ -191,7 +251,12 @@ fn pump<S: std::io::Read + std::io::Write>(
                 if input.cancelled.load(Ordering::Acquire) {
                     return Err(());
                 }
-                let packet = packet(chunk, openai, end && chunks.peek().is_none());
+                let checkpoint = !openai && !end && segments.checkpoint(chunk);
+                let packet = packet(
+                    chunk,
+                    openai,
+                    checkpoint || (end && chunks.peek().is_none()),
+                );
                 ws.send(Message::text(packet.to_string())).map_err(|_| ())?;
             }
             if end {
@@ -232,18 +297,27 @@ fn pump<S: std::io::Read + std::io::Write>(
                 delta.push_str(event["delta"].as_str().ok_or(())?);
                 delta.clone()
             }
-            "partial_transcript" => stable.clone() + event["text"].as_str().ok_or(())?,
+            "partial_transcript" => {
+                let value = event["text"].as_str().ok_or(())?.trim_start();
+                if value.is_empty() {
+                    continue;
+                }
+                stable.clone() + value
+            }
             "committed_transcript" | "conversation.item.input_audio_transcription.completed" => {
                 stable.push_str(
                     event[if openai { "transcript" } else { "text" }]
                         .as_str()
-                        .ok_or(())?,
+                        .ok_or(())?
+                        .trim(),
                 );
-                if committed {
+                if segments.final_reply(committed) {
                     let _ = ws.close(None);
-                    return Ok(stable);
+                    return Ok(stable.trim_end().to_owned());
                 }
-                stable.push(' ');
+                if !stable.is_empty() && !stable.ends_with(' ') {
+                    stable.push(' ');
+                }
                 delta.clone_from(&stable);
                 stable.clone()
             }

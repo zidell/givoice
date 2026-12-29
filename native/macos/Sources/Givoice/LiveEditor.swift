@@ -4,6 +4,16 @@ import Foundation
 /// Capture only the focused control and the UTF-16 insertion point.
 /// A changed selection, field, caret or transcript invalidates the entire edit.
 struct LiveEditor {
+    static func continuation(written: String, next: String) -> String? {
+        let marks = CharacterSet(charactersIn: ".,!?。！？")
+        guard !next.contains("["), let last = written.split(separator: " ").last else { return nil }
+        let word = last.trimmingCharacters(in: marks)
+        guard !word.isEmpty else { return nil }
+        let matches = next.split(separator: " ").filter { $0.trimmingCharacters(in: marks) == word }
+        guard matches.count == 1, let end = matches.first?.endIndex else { return nil }
+        return String(next[end...])
+    }
+
     private let field: AXUIElement
     private let start: Int
 

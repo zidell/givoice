@@ -19,6 +19,11 @@ for i in {1..100}; do
     sleep 0.01
 done
 dbus-run-session -- "$out/key-dialog-test"
+"${CC:-cc}" -std=c11 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$out" \
+    -Inative/shared/audio/include native/linux/tests/turn_test.c \
+    native/linux/src/{core,settings,portal,output,overlay}.c native/linux/vendor/tomlc17/tomlc17.c \
+    "$out/libgivoice_audio.a" "$out/realtime/release/libgivoice_realtime.a" -ldl -pthread "${flags[@]}" -lm -o "$out/turn-test"
+dbus-run-session -- "$out/turn-test"
 
 if [[ -x /usr/libexec/at-spi2-registryd ]]; then
     "${CC:-cc}" -O1 native/linux/tests/live_editor_test.c "${flags[@]}" -o "$out/live-editor-test"

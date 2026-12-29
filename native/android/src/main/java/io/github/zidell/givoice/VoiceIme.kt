@@ -87,6 +87,7 @@ class VoiceIme : InputMethodService() {
     private var live: LiveSession? = null
     private var liveInput: android.view.inputmethod.InputConnection? = null
     private var resumeLive = false
+    private var liveRevision = 0
     private var finishing = false
     private var editCount = 0
     private var busy = false
@@ -94,10 +95,11 @@ class VoiceIme : InputMethodService() {
     private data class Request(
         val provider: Provider, val words: Vocabulary, val local: Boolean,
         val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>,
-        val stream: LiveSession? = null
+        val stream: LiveSession? = null, val fileRetry: Boolean = false
     )
     private val waiting = ArrayDeque<Request>()
     private var pending: Request? = null
+    private var heldResult: String? = null
     @Volatile private var generation = 0
     private val timeout = Runnable {
         if (recorder != null && power.isInteractive) {
@@ -150,7 +152,7 @@ class VoiceIme : InputMethodService() {
             true
         }
         cancel = key {
-            if (recorder != null || busy || pending != null) {
+            if (recorder != null || busy || pending != null || heldResult != null) {
                 abort()
             } else {
                 cancelReturn()
@@ -166,6 +168,7 @@ class VoiceIme : InputMethodService() {
             when {
                 recorder != null -> finishRecording()
                 busy -> Unit
+                heldResult != null -> copyHeldResult()
                 retry != null -> submit(retry)
                 else -> startRecording()
             }
@@ -269,6 +272,18 @@ class VoiceIme : InputMethodService() {
         }
     }
 
+    private fun copyHeldResult() {
+        val text = heldResult ?: return
+        if (!power.isInteractive || !isInputViewShown || password(currentInputEditorInfo?.inputType ?: return)) return
+        val clip = android.content.ClipData.newPlainText("Givoice", text)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        runCatching { getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip) }
+            .onFailure { message("복사 실패 · 다시 시도하세요") }
+            .onSuccess { heldResult = null; render(); message("최종 전사 결과를 복사했습니다") }
+    }
+
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
@@ -287,16 +302,19 @@ class VoiceIme : InputMethodService() {
             password(currentInputEditorInfo?.inputType ?: 0) -> "녹음 잠김"
             running -> mic.elapsedLabel
             busy -> "인식 중…"
+            heldResult != null -> "결과 복사"
+            pending?.fileRetry == true -> "↻ 일반 전사"
             pending != null -> "↻ 다시 전송"
             else -> "●  녹음"
         }
         mic.contentDescription = if (running) "녹음 완료" else mic.text
-        mic.style(running, pending != null, busy)
-        val cancelling = running || busy || pending != null
+        mic.style(running, pending != null || heldResult != null, busy)
+        val cancelling = running || busy || pending != null || heldResult != null
         cancel.showKey(if (cancelling) BarKey.CANCEL else BarKey.SETTINGS)
         cancel.contentDescription = when {
             running -> "녹음 취소"
             busy -> "전송 취소"
+            heldResult != null -> "보류한 결과 삭제"
             pending != null -> "녹음 삭제"
             else -> "설정"
         }
@@ -376,11 +394,27 @@ class VoiceIme : InputMethodService() {
         return draft.update(text, final, readable && !terminal) { remove, append, first ->
             if (remove > 128 && input.getTextBeforeCursor(remove, 0)?.toString() != draft.written.takeLast(remove)) return@update false
             if (remove > 0 && (!readable || !input.getSelectedText(0).isNullOrEmpty())) return@update false
+            val previousReview = draft.review
+            draft.review = true
             input.beginBatchEdit()
             try {
-                (remove == 0 || input.deleteSurroundingText(remove, 0)) &&
+                val success = (remove == 0 || input.deleteSurroundingText(remove, 0)) &&
                     (append.isEmpty() || input.commitText(if (first) spacedText(before, append) else append, 1))
+                if (success) draft.review = previousReview
+                success
             } finally { input.endBatchEdit() }
+        }
+    }
+
+    private fun showPartial(stream: LiveSession, value: String, revision: Int, retry: Int = 0) {
+        if (live !== stream || revision != liveRevision || recorder == null) return
+        if (runCatching { writeLive(stream, value, false) }.getOrDefault(false)) return
+        // Retry a stale editor snapshot only. Never repeat a destructive write.
+        if (retry < 3 && !stream.draft.review) {
+            main.postDelayed({ showPartial(stream, value, revision, retry + 1) }, 60)
+        } else if (!stream.draft.review) {
+            stream.draft.review = true
+            message("입력 확인 보류 · 녹음과 전사는 계속됩니다")
         }
     }
 
@@ -393,18 +427,14 @@ class VoiceIme : InputMethodService() {
             main.post {
                 if (live !== stream || generation != session || recorder == null) return@post
                 val value = runCatching { words.applyTo(raw, provider, final = false) }.getOrNull()
-                if (value == null || !writeLive(stream, value, false)) {
-                    abort()
-                    message("입력칸이 바뀌어 실시간 전사를 멈췄습니다")
-                }
+                if (!value.isNullOrBlank()) showPartial(stream, value, ++liveRevision)
             }
         }
         live = stream
         stream.result.whenComplete { _, error ->
             if (error != null) main.post {
                 if (live === stream && recorder != null) {
-                    abort()
-                    message("실시간 연결 실패 · 모델과 키를 확인하세요")
+                    message("실시간 연결 끊김 · 녹음은 계속됩니다. 완료 후 일반 전사로 다시 보낼 수 있습니다")
                 }
             }
         }
@@ -501,7 +531,7 @@ class VoiceIme : InputMethodService() {
                 check(power.isInteractive && !exchange.cancelled)
                 Diagnostics.record(this, Event.REQUEST)
                 if (simulateFailure) throw ServiceFailure(503)
-                val raw = if (request.stream != null) request.stream.result.get(20, java.util.concurrent.TimeUnit.SECONDS)
+                val raw = if (request.stream != null && !request.fileRetry) request.stream.result.get(20, java.util.concurrent.TimeUnit.SECONDS)
                     else if (local) "Givoice 테스트"
                     else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
                 words.applyTo(raw, provider).also { replaced ->
@@ -515,6 +545,11 @@ class VoiceIme : InputMethodService() {
                     !password(currentInputEditorInfo?.inputType ?: 0)
                 val error = result.exceptionOrNull()
                 if (current && error != null && request.stream == null && retryable(error)) pending = request
+                if (current && error != null && request.stream != null &&
+                    (!request.fileRetry || retryable(error)) &&
+                    runCatching { request.encoded.get().isNotEmpty() }.getOrDefault(false)) {
+                    pending = request.copy(model = ModelChoice(provider.preferred), fileRetry = true, autoSend = false)
+                }
                 if (generation != session) return@post
                 busy = false
                 render()
@@ -530,25 +565,34 @@ class VoiceIme : InputMethodService() {
                 }
                 val input = currentInputConnection
                 val editsAtCommit = editCount
-                val sendResult = request.autoSend && request.stream?.draft?.edited != true
+                var sendResult = request.autoSend && request.stream?.draft?.edited != true
                 val chat = if (sendResult && !text.isNullOrBlank()) chatPackage() else null
                 val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
                 val inserted = if (request.stream != null) {
-                    val ok = text != null && writeLive(request.stream, text, true)
-                    live = null
-                    liveInput = null
+                    val ok = !text.isNullOrBlank() && runCatching { writeLive(request.stream, text, true) }.getOrDefault(false)
+                    if (request.stream.draft.review) sendResult = false
+                    if (pending == null) {
+                        live = null
+                        liveInput = null
+                    }
                     request.stream.cancel()
                     ok
                 } else if (!text.isNullOrBlank()) input?.commitText(spacedText(input.getTextBeforeCursor(1, 0), text), 1) == true
                     else false
                 if (!text.isNullOrBlank()) Diagnostics.record(this, if (inserted) Event.INPUT else Event.INPUT_FAILED)
                 when {
+                    pending?.fileRetry == true -> message("↻ 일반 전사를 누르면 녹음 전체를 같은 서비스의 일반 모델로 다시 보냅니다")
                     pending != null -> message(if (recorder == null) "전송 실패 · 다시 전송하거나 ×로 삭제하세요"
                         else "이전 전송 실패 · 현재 녹음을 마친 뒤 다시 전송하세요")
                     error is ServiceFailure -> message("서비스 오류 ${error.status} · 키와 단어 설정을 확인하세요")
                     error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
                     text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
+                    request.stream != null && (!inserted || request.stream.draft.review) -> {
+                        heldResult = text
+                        render()
+                        message("자동 전송 보류 · 결과 복사로 전체 문장을 확인하세요")
+                    }
                     !inserted || input == null -> {
                         message("입력하지 못했습니다")
                     }
@@ -642,6 +686,7 @@ class VoiceIme : InputMethodService() {
         resumeLive = false
         worker.cancel()
         waiting.clear()
+        heldResult = null
         pending = null
         runCatching { recorder?.stop(cancel = true) }
         if (recorder != null && power.isInteractive) cues.finished(false)
