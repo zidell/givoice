@@ -204,7 +204,7 @@ time.sleep(1)
 root = editor()
 field = next(n for n in root.iter("node") if n.get("content-desc") == "Message")
 expected = "Givoice 테스트" + ("\n" if auto_send else "")
-if field.get("text") != expected * 2:
+if field.get("text") != ("" if auto_send else " ").join([expected, expected]):
     raise RuntimeError("Expected exactly two offline results")
 retried = next(n for n in root.iter("node") if n.get("content-desc") == "Retry")
 if retried.get("text") != expected:
@@ -216,7 +216,7 @@ if auto_send:
     shell("input", "text", "draft")
     shell("input", "swipe", "535", "2135", "535", "2135", "1400")
     time.sleep(1)
-    if field_value("Sent 2") != "draftGivoice 테스트":
+    if field_value("Sent 2") != "draft Givoice 테스트":
         raise RuntimeError("A delayed SEND must not submit an existing draft")
 print("PASS: continuous recording, auto-send =", auto_send)
 print("PASS: one-tap return, hide/reopen, password, cancel, hold, toggle, retry, focus cleanup")
@@ -242,7 +242,7 @@ for ambiguous in ((False, True) if auto_send else ()):
         shell("input", "text", "draft")
         shell("input", "swipe", "535", "2135", "535", "2135", "1400")
         time.sleep(1)
-        if field_value("Chat sent 2") != "draftGivoice 테스트":
+        if field_value("Chat sent 2") != "draft Givoice 테스트":
             raise RuntimeError("Auto-send must preserve an existing draft")
 print("PASS: adjacent send action and ambiguous buttons, auto-send =", auto_send)
 

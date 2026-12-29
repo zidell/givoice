@@ -12,6 +12,19 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun separateDictationOnlyWhenBothSidesHaveText() {
+        assertEquals(" 다음", spacedText("앞", "다음"))
+        assertEquals(" 다음", spacedText("앞", " 다음"))
+        for (before in listOf(null, "", " ", "\n", "\t", "\u00a0"))
+            assertEquals("다음", spacedText(before, "다음"))
+    }
+
+    @Test fun terminalEnterWaitsLongerForLongPastesWithinABound() {
+        assertEquals(351L, enterDelayMs("네"))
+        assertEquals(850L, enterDelayMs("가".repeat(500)))
+        assertEquals(1200L, enterDelayMs("가".repeat(10000)))
+    }
+
     @Test fun desktopCleanupPrecedesCommandsAndWordRules() {
         val words = Vocabulary("기보이스", "클리어, clear ==> /clear\n지보이스 => [Givoice]")
         for (provider in Provider.entries) {

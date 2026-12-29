@@ -38,6 +38,13 @@ internal fun password(type: Int): Boolean {
     }
 }
 
+internal fun spacedText(before: CharSequence?, text: String): String =
+    if (before?.lastOrNull()?.isWhitespace() == false && text.firstOrNull()?.isWhitespace() == false)
+        " $text" else text
+
+// Terminals may still be processing a paste when commitText returns.
+internal fun enterDelayMs(text: String): Long = 350L + text.length.coerceAtMost(850)
+
 internal fun usesEditorAction(type: Int, options: Int): Boolean =
     type and InputType.TYPE_MASK_CLASS != InputType.TYPE_NULL &&
         options and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 &&
@@ -78,6 +85,8 @@ class VoiceIme : InputMethodService() {
     private lateinit var backspace: BackspaceButton
     private val keyLog = EventThrottle()
     private var recorder: AudioCapture? = null
+    private var finishing = false
+    private var editCount = 0
     private var busy = false
     private var offline = false
     private data class Request(
@@ -92,7 +101,7 @@ class VoiceIme : InputMethodService() {
             Diagnostics.record(this, Event.TIME_LIMIT)
             message("최대 녹음 시간에 도달해 녹음을 마쳤습니다")
         }
-        finishRecording()
+        stopRecording(continuous = false)
     }
     private val meter = object : Runnable {
         override fun run() {
@@ -162,6 +171,7 @@ class VoiceIme : InputMethodService() {
         mic.cancelRecording = ::abort
         backspace = BackspaceButton(this).apply { showKey(BarKey.DELETE) }
         key(backspace) {
+            editCount++
             logKey(deleteOne())
         }
         enter = key {
@@ -373,6 +383,14 @@ class VoiceIme : InputMethodService() {
     }
 
     private fun finishRecording(continuous: Boolean = false) {
+        if (recorder == null || finishing) return
+        finishing = true
+        main.removeCallbacks(timeout)
+        main.postDelayed({ stopRecording(continuous) }, 200)
+    }
+
+    private fun stopRecording(continuous: Boolean) {
+        finishing = false
         val device = recorder ?: return
         if (!power.isInteractive) return abort()
         main.removeCallbacks(timeout)
@@ -444,6 +462,7 @@ class VoiceIme : InputMethodService() {
                     text.isBlank() -> Diagnostics.record(this, Event.EMPTY)
                 }
                 val input = currentInputConnection
+                val editsAtCommit = editCount
                 val chat = if (request.autoSend && !text.isNullOrBlank()) chatPackage() else null
                 val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
                 when {
@@ -453,28 +472,29 @@ class VoiceIme : InputMethodService() {
                     error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
                     text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
-                    input?.commitText(text, 1)?.also {
+                    input?.commitText(spacedText(input.getTextBeforeCursor(1, 0), text), 1)?.also {
                         Diagnostics.record(this, if (it) Event.INPUT else Event.INPUT_FAILED)
                     } != true -> {
                         if (input == null) Diagnostics.record(this, Event.INPUT_FAILED)
                         message("입력하지 못했습니다")
                     }
-                    request.autoSend && supportsSend() && generation == session && currentInputConnection === input -> {
+                    request.autoSend && field == null && generation == session && currentInputConnection === input -> {
                         // Some editors accept SEND immediately but enable their send action
                         // only after the next layout. Never dispatch twice.
                         busy = true
                         render()
                         val pkg = currentInputEditorInfo.packageName
                         val id = currentInputEditorInfo.fieldId
+                        val send = supportsSend()
                         main.postDelayed({
                             if (generation != session) return@postDelayed
                             if (!power.isInteractive) return@postDelayed abort()
-                            val ready = isInputViewShown && currentInputConnection === input &&
+                            val ready = editCount == editsAtCommit && isInputViewShown && currentInputConnection === input &&
                                 currentInputEditorInfo?.packageName == pkg && currentInputEditorInfo?.fieldId == id &&
-                                supportsSend() && !password(currentInputEditorInfo.inputType) &&
-                                input.getTextBeforeCursor(text.length + 1, 0)?.toString() == text &&
-                                input.getTextAfterCursor(1, 0)?.isEmpty() == true &&
-                                input.getSelectedText(0).isNullOrEmpty() &&
+                                supportsSend() == send && !password(currentInputEditorInfo.inputType) &&
+                                (!send || (input.getTextBeforeCursor(text.length + 1, 0)?.toString() == text &&
+                                    input.getTextAfterCursor(1, 0)?.isEmpty() == true &&
+                                    input.getSelectedText(0).isNullOrEmpty())) &&
                                 generation == session && currentInputConnection === input && power.isInteractive
                             if (ready) pressEnter(automatic = true)
                             else {
@@ -485,7 +505,7 @@ class VoiceIme : InputMethodService() {
                             busy = false
                             render()
                             if (waiting.isNotEmpty()) submit(waiting.removeFirst())
-                        }, 250)
+                        }, if (send) 250L else enterDelayMs(text))
                         return@post
                     }
                     chat != null && field != null -> {
@@ -495,14 +515,14 @@ class VoiceIme : InputMethodService() {
                         fun attempt(last: Boolean) {
                             if (generation == session) {
                                 if (!power.isInteractive) return abort()
-                                val outcome = if (currentInputConnection === input &&
+                                val outcome = if (editCount == editsAtCommit && currentInputConnection === input &&
                                     isInputViewShown && chatPackage() == chat) runCatching {
                                         ChatSend.click(chat, field, text)
                                     }.getOrDefault(ChatSend.Result.HOLD) else ChatSend.Result.HOLD
                                 trackSend(outcome)
                                 when (outcome) {
                                     ChatSend.Result.NO_BUTTON -> if (!last) {
-                                        main.postDelayed({ attempt(true) }, 220)
+                                        main.postDelayed({ attempt(true) }, enterDelayMs(text) - 130L)
                                         return
                                     } else pressEnter(automatic = true)
                                     ChatSend.Result.HOLD -> message("자동 전송 보류 · 입력 내용을 확인하고 직접 보내세요")
@@ -515,9 +535,6 @@ class VoiceIme : InputMethodService() {
                         }
                         main.postDelayed({ attempt(false) }, 130)
                         return@post
-                    }
-                    request.autoSend && generation == session && currentInputConnection === input -> {
-                        pressEnter(automatic = true)
                     }
                 }
                 if (session == generation && pending == null && waiting.isNotEmpty()) {
@@ -535,6 +552,7 @@ class VoiceIme : InputMethodService() {
         if (::backspace.isInitialized) backspace.stopRepeating()
         generation++
         main.removeCallbacksAndMessages(null)
+        finishing = false
         worker.cancel()
         waiting.clear()
         pending = null
