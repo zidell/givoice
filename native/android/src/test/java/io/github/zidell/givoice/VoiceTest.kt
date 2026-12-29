@@ -12,10 +12,13 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
-    @Test fun returnPositionPreservesExistingChoicesAndDefaultsToRight() {
+    @Test fun returnPositionPreservesExistingChoicesAndDefaultsToCenter() {
+        assertEquals(ReturnPosition.CENTER, ReturnPosition.read(null, null))
+        assertEquals(ReturnPosition.CENTER, ReturnPosition.read("unknown", null))
         assertEquals(ReturnPosition.RIGHT, ReturnPosition.read(null, false))
         assertEquals(ReturnPosition.LEFT, ReturnPosition.read(null, true))
         for (position in ReturnPosition.entries) {
+            assertEquals(position, ReturnPosition.read(position.name, null))
             assertEquals(position, ReturnPosition.read(position.name, false))
             assertEquals(position, ReturnPosition.read(position.name, true))
         }

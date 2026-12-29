@@ -6,6 +6,7 @@ to a device. Refresh models in the app and save the selected service, model
 and key together. The app stores the model per provider. Auto Enter and cue
 volume apply immediately. The paper plane always appears during recording and requests a send for
 that segment even with Auto Enter off. The center button follows Auto Enter.
+The floating microphone defaults to the center above the keyboard. Existing left or right selections are preserved.
 Tapping the floating microphone returns to the same field in standby. Tap the center button to record.
 Closing the typing keyboard never starts recording.
 Recording cues use Android media volume and an app slider from

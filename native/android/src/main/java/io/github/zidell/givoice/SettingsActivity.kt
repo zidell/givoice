@@ -20,8 +20,12 @@ internal enum class ReturnPosition(val label: String) {
     LEFT("왼쪽 위"), CENTER("가운데"), RIGHT("오른쪽 위");
 
     companion object {
-        fun read(saved: String?, legacyLeft: Boolean): ReturnPosition =
-            entries.firstOrNull { it.name == saved } ?: if (legacyLeft) LEFT else RIGHT
+        fun read(saved: String?, legacyLeft: Boolean?): ReturnPosition =
+            entries.firstOrNull { it.name == saved } ?: when (legacyLeft) {
+                true -> LEFT
+                false -> RIGHT
+                null -> CENTER
+            }
     }
 }
 
@@ -32,7 +36,10 @@ class Preferences(context: Context) {
     }
     val data = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
     internal var returnPosition: ReturnPosition
-        get() = ReturnPosition.read(data.getString("return_position", null), data.getBoolean("return_on_left", false))
+        get() = ReturnPosition.read(
+            data.getString("return_position", null),
+            if (data.contains("return_on_left")) data.getBoolean("return_on_left", false) else null
+        )
         set(value) { data.edit().putString("return_position", value.name).remove("return_on_left").apply() }
     var recordingMinutes: Int
         get() = data.getInt(LIMIT_KEY, 30).takeIf { it in recordingLimits } ?: 30
