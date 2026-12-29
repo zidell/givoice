@@ -11,6 +11,9 @@ use windows::{
     },
 };
 
+#[derive(Clone, Copy)]
+pub enum Edit { Append, Replace, Verify }
+
 // Kept on the UI thread, where COM is initialized. Never store surrounding text.
 #[derive(Clone)]
 pub struct Editor {
@@ -55,17 +58,24 @@ impl Editor {
         Some(Self { automation, field, start })
     }
 
-    pub unsafe fn prepare(&self, written: &str, replace: bool) -> Option<()> {
+    pub unsafe fn prepare(&self, written: &str, action: Edit) -> Option<()> {
         let current = self.automation.GetFocusedElement().ok()?;
         if !self.automation.CompareElements(&current, &self.field).ok()?.as_bool() {
             return None;
         }
         let range = before_caret(&current)?;
+        if matches!(action, Edit::Append) && !written.is_empty() {
+            let pattern: IUIAutomationTextPattern = current.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+            if range.CompareEndpoints(END, &pattern.DocumentRange().ok()?, END).ok()? == 0
+                && range.GetText((self.start + 1) as i32).ok()?.len() > self.start {
+                return Some(());
+            }
+        }
         let limit = i32::try_from(self.start + written.encode_utf16().count() + 1).ok()?;
         if !owns(range.GetText(limit).ok()?.as_wide(), self.start, written) {
             return None;
         }
-        if replace {
+        if matches!(action, Edit::Replace) {
             // UIA character units can be graphemes. Find the exact range instead
             // of moving left by a guessed number of keyboard events.
             let found = range.FindText(&BSTR::from(written), true, false).ok()?;

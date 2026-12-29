@@ -1,4 +1,4 @@
-use crate::live_editor::Editor;
+use crate::live_editor::{Edit, Editor};
 use crate::{
     audio::Recording,
     chime::Cue,
@@ -1741,7 +1741,7 @@ unsafe fn cancel(hwnd: HWND) {
 /// 붙여넣기 한 번을 이루는 동작 하나. 물리 키처럼 잠깐 눌렀다 떼야 받아들이는
 /// 앱이 있어서 누르기와 떼기를 나눠 둔다.
 enum PasteStep {
-    Check(HWND, Option<Editor>, String, bool, u8),
+    Check(HWND, Option<Editor>, String, Edit, u8),
     Text(String),
     Wait(u32),
     KeyDown(Vec<u16>),
@@ -1784,10 +1784,11 @@ unsafe fn paste_live(hwnd: HWND, text: &str, send: bool,
     let steps = &mut app(hwnd).paste_steps;
     if !remaining.is_empty() {
         let after_clipboard = usize::from(matches!(steps.get(index), Some(PasteStep::Text(_))));
-        steps.insert(index + after_clipboard, PasteStep::Check(target, editor.clone(), written, replace, 0));
+        let action = if replace { Edit::Replace } else if text.contains('[') { Edit::Verify } else { Edit::Append };
+        steps.insert(index + after_clipboard, PasteStep::Check(target, editor.clone(), written, action, 0));
     }
     if send && !text.contains('[') {
-        steps.insert(steps.len() - 2, PasteStep::Check(target, editor, text.to_owned(), false, 0));
+        steps.insert(steps.len() - 2, PasteStep::Check(target, editor, text.to_owned(), Edit::Verify, 0));
     }
     if app(hwnd).paste_scheduled { return Ok(()); }
     run_paste_step(hwnd)
@@ -1866,12 +1867,12 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
             return Ok(());
         };
         match &step {
-            PasteStep::Check(target, editor, written, replace, retries) => {
+            PasteStep::Check(target, editor, written, action, retries) => {
                 if *target != GetForegroundWindow()
-                    || editor.as_ref().is_some_and(|e| e.prepare(written, *replace).is_none()) {
+                    || editor.as_ref().is_some_and(|e| e.prepare(written, *action).is_none()) {
                     if *target == GetForegroundWindow() && *retries < 3 {
                         app(hwnd).paste_steps.push_front(PasteStep::Check(
-                            *target, editor.clone(), written.clone(), *replace, retries + 1));
+                            *target, editor.clone(), written.clone(), *action, retries + 1));
                         app(hwnd).paste_steps.push_front(PasteStep::Wait(60));
                         return run_paste_step(hwnd);
                     }

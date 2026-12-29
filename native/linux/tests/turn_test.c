@@ -13,8 +13,9 @@
 #define overlay_update fixture_overlay_update
 #include "../src/live_editor.h"
 static int reject_checks;
-static gboolean fixture_prepare(LiveEditor *editor, const char *written, gboolean replace) {
-    (void)editor; (void)written; (void)replace;
+static gboolean fixture_prepare(LiveEditor *editor, const char *written, EditorAction action) {
+    (void)editor; (void)written;
+    g_assert_cmpint(action, ==, EDIT_APPEND);
     if (!reject_checks) return TRUE;
     reject_checks--;
     return FALSE;

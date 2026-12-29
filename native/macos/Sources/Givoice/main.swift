@@ -1014,19 +1014,20 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         } else {
             remaining = replace ? text : String(decoding: text.utf16.dropFirst(written.utf16.count), as: UTF16.self)
         }
-        let check = { (expected: String, select: Bool) in
+        let check = { (expected: String, action: LiveEditor.Action) in
             target == NSWorkspace.shared.frontmostApplication?.processIdentifier &&
-                (editor?.prepare(expected, replace: select) ?? !select)
+                (editor?.prepare(expected, action: action) ?? (action != .replace))
         }
         var steps = KeyToken.segments(of: remaining).map { PendingSegment(segment: $0) }
         if !steps.isEmpty {
-            steps[0].prepare = { check(written, replace) }
+            let action: LiveEditor.Action = replace ? .replace : text.contains("[") ? .verify : .append
+            steps[0].prepare = { check(written, action) }
             steps[0].previous = written
         }
         if send && (!changed || replace) {
             steps.append(PendingSegment(segment: .key(flags: [], code: 36), prepare: {
                 text.contains("[") ? target == NSWorkspace.shared.frontmostApplication?.processIdentifier :
-                    check(text, false)
+                    check(text, .verify)
             }))
         }
         pasteQueue += steps

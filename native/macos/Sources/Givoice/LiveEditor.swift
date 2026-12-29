@@ -2,7 +2,7 @@ import ApplicationServices
 import Foundation
 
 /// Capture only the focused control and the UTF-16 insertion point.
-/// A changed selection, field, caret or transcript invalidates the entire edit.
+/// Replacements and key actions require exact ownership of the prior text.
 struct LiveEditor {
     static func continuation(written: String, next: String) -> String? {
         let marks = CharacterSet(charactersIn: ".,!?。！？")
@@ -56,10 +56,15 @@ struct LiveEditor {
             current.utf16.elementsEqual(written.utf16)
     }
 
-    func prepare(_ written: String, replace: Bool) -> Bool {
+    enum Action { case append, replace, verify }
+
+    func prepare(_ written: String, action: Action) -> Bool {
         guard let current = Self.focused(), CFEqual(current, field),
               let caret = Self.selection(field) else { return false }
-        if written.isEmpty { return caret.location == start && caret.length == 0 && !replace }
+        if written.isEmpty { return caret.location == start && caret.length == 0 && action != .replace }
+        if action == .append, caret.length == 0, caret.location > start,
+           let length = Self.attribute(field, kAXNumberOfCharactersAttribute) as? NSNumber,
+           caret.location == length.intValue { return true }
         var range = CFRange(location: start, length: written.utf16.count)
         guard caret.location == range.location + range.length, caret.length == 0,
               let parameter = AXValueCreate(.cfRange, &range) else { return false }
@@ -68,7 +73,7 @@ struct LiveEditor {
                                                          parameter, &value) == .success,
               let text = value as? String, Self.owns(start: start, caret: caret, written: written, current: text)
         else { return false }
-        if !replace { return true }
+        if action != .replace { return true }
         guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, parameter) == .success,
               let selected = Self.selection(field) else { return false }
         return selected.location == start && selected.length == range.length

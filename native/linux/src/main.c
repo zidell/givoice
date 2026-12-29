@@ -615,7 +615,9 @@ static gboolean paste_tick(void *user) {
     // Sleeping after both presses cannot prevent a bare V from reaching the app.
     const guint paste_keys[] = {GDK_KEY_Control_L, GDK_KEY_v};
     if (app.paste_editor && !app.paste_key_phase) {
-        if (!editor_prepare(app.paste_editor, app.paste_expected, app.paste_replace)) {
+        gboolean plain = segment->text && (app.paste_steps->len == 1 || app.send_expected);
+        EditorAction action = app.paste_replace ? EDIT_REPLACE : plain ? EDIT_APPEND : EDIT_VERIFY;
+        if (!editor_prepare(app.paste_editor, app.paste_expected, action)) {
             if (app.editor_retries++ < 3) return G_SOURCE_CONTINUE;
             debug_log(app.paste_editor->rejection ? app.paste_editor->rejection :
                       "live editor check failed after retries");

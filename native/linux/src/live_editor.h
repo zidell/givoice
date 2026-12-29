@@ -78,8 +78,9 @@ static LiveEditor *editor_capture(void) {
 }
 
 // Validate immediately before Ctrl+V. Only select the range owned by this turn.
-static gboolean editor_prepare(LiveEditor *editor, const char *written, gboolean replace) {
-    if (!editor) return !replace;
+typedef enum { EDIT_VERIFY, EDIT_REPLACE, EDIT_APPEND } EditorAction;
+static gboolean editor_prepare(LiveEditor *editor, const char *written, EditorAction action) {
+    if (!editor) return action != EDIT_REPLACE;
     editor->rejection = "live check: inactive or non-editable field";
     atspi_accessible_clear_cache(editor->window);
     atspi_accessible_clear_cache(editor->field);
@@ -92,13 +93,17 @@ static gboolean editor_prepare(LiveEditor *editor, const char *written, gboolean
     if (!text) return FALSE;
     gint end = editor->start + g_utf8_strlen(written, -1);
     editor->rejection = "live check: caret or selection mismatch";
-    gboolean ok = atspi_text_get_caret_offset(text, NULL) == end &&
-                  atspi_text_get_n_selections(text, NULL) == 0;
-    if (ok && *written) {
+    gint caret = atspi_text_get_caret_offset(text, NULL);
+    gboolean ok = caret >= 0 && atspi_text_get_n_selections(text, NULL) == 0;
+    // A plain extension at the end doesn't depend on how the editor rendered earlier text.
+    gboolean append = action == EDIT_APPEND && *written && caret > editor->start &&
+                      caret == atspi_text_get_character_count(text, NULL);
+    ok = ok && (append || caret == end);
+    if (ok && !append && *written) {
         g_autofree char *current = atspi_text_get_text(text, editor->start, end, NULL);
         editor->rejection = "live check: prior text mismatch";
         ok = !g_strcmp0(current, written);
-        if (ok && replace) {
+        if (ok && action == EDIT_REPLACE) {
             editor->rejection = "live check: cannot select correction range";
             ok = atspi_text_add_selection(text, editor->start, end, NULL);
             AtspiRange *selection = ok ? atspi_text_get_selection(text, 0, NULL) : NULL;
