@@ -19,10 +19,9 @@ class VoiceTest {
             assertEquals("다음", spacedText(before, "다음"))
     }
 
-    @Test fun terminalEnterWaitsLongerForLongPastesWithinABound() {
-        assertEquals(351L, enterDelayMs("네"))
-        assertEquals(850L, enterDelayMs("가".repeat(500)))
-        assertEquals(1200L, enterDelayMs("가".repeat(10000)))
+    @Test fun automaticSendDelayDependsOnlyOnTheEditorAction() {
+        assertEquals(250L, autoSendDelayMs(standardSend = true))
+        assertEquals(180L, autoSendDelayMs(standardSend = false))
     }
 
     @Test fun desktopCleanupPrecedesCommandsAndWordRules() {

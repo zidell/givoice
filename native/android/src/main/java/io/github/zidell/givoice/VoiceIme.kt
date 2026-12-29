@@ -42,8 +42,7 @@ internal fun spacedText(before: CharSequence?, text: String): String =
     if (before?.lastOrNull()?.isWhitespace() == false && text.firstOrNull()?.isWhitespace() == false)
         " $text" else text
 
-// Terminals may still be processing a paste when commitText returns.
-internal fun enterDelayMs(text: String): Long = 350L + text.length.coerceAtMost(850)
+internal fun autoSendDelayMs(standardSend: Boolean): Long = if (standardSend) 250L else 180L
 
 internal fun usesEditorAction(type: Int, options: Int): Boolean =
     type and InputType.TYPE_MASK_CLASS != InputType.TYPE_NULL &&
@@ -505,7 +504,7 @@ class VoiceIme : InputMethodService() {
                             busy = false
                             render()
                             if (waiting.isNotEmpty()) submit(waiting.removeFirst())
-                        }, if (send) 250L else enterDelayMs(text))
+                        }, autoSendDelayMs(standardSend = send))
                         return@post
                     }
                     chat != null && field != null -> {
@@ -522,7 +521,7 @@ class VoiceIme : InputMethodService() {
                                 trackSend(outcome)
                                 when (outcome) {
                                     ChatSend.Result.NO_BUTTON -> if (!last) {
-                                        main.postDelayed({ attempt(true) }, enterDelayMs(text) - 130L)
+                                        main.postDelayed({ attempt(true) }, 220L)
                                         return
                                     } else pressEnter(automatic = true)
                                     ChatSend.Result.HOLD -> message("자동 전송 보류 · 입력 내용을 확인하고 직접 보내세요")
@@ -533,7 +532,7 @@ class VoiceIme : InputMethodService() {
                                 if (waiting.isNotEmpty()) submit(waiting.removeFirst())
                             }
                         }
-                        main.postDelayed({ attempt(false) }, 130)
+                        main.postDelayed({ attempt(false) }, autoSendDelayMs(standardSend = false))
                         return@post
                     }
                 }
