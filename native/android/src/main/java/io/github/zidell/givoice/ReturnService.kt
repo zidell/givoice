@@ -156,13 +156,18 @@ class ReturnService : AccessibilityService() {
         // Inset the artwork to 46dp without shrinking the 52dp touch target.
         val inset = (3 * resources.displayMetrics.density).toInt()
         val gap = (12 * resources.displayMetrics.density).toInt() - inset
+        val position = prefs.returnPosition
         val layout = WindowManager.LayoutParams(size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             alpha = 0.5f
-            gravity = Gravity.TOP or (if (prefs.returnOnLeft) Gravity.LEFT else Gravity.RIGHT)
-            x = gap
+            gravity = Gravity.TOP or when (position) {
+                ReturnPosition.LEFT -> Gravity.LEFT
+                ReturnPosition.CENTER -> Gravity.CENTER_HORIZONTAL
+                ReturnPosition.RIGHT -> Gravity.RIGHT
+            }
+            x = if (position == ReturnPosition.CENTER) 0 else gap
             y = (top - size - gap - wm.currentWindowMetrics.windowInsets
                 .getInsets(android.view.WindowInsets.Type.statusBars()).top).coerceAtLeast(0)
         }

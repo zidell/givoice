@@ -12,6 +12,15 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun returnPositionPreservesExistingChoicesAndDefaultsToRight() {
+        assertEquals(ReturnPosition.RIGHT, ReturnPosition.read(null, false))
+        assertEquals(ReturnPosition.LEFT, ReturnPosition.read(null, true))
+        for (position in ReturnPosition.entries) {
+            assertEquals(position, ReturnPosition.read(position.name, false))
+            assertEquals(position, ReturnPosition.read(position.name, true))
+        }
+    }
+
     @Test fun separateDictationOnlyWhenBothSidesHaveText() {
         assertEquals(" 다음", spacedText("앞", "다음"))
         assertEquals(" 다음", spacedText("앞", " 다음"))

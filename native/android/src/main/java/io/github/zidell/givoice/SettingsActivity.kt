@@ -16,15 +16,24 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal enum class ReturnPosition(val label: String) {
+    LEFT("왼쪽 위"), CENTER("가운데"), RIGHT("오른쪽 위");
+
+    companion object {
+        fun read(saved: String?, legacyLeft: Boolean): ReturnPosition =
+            entries.firstOrNull { it.name == saved } ?: if (legacyLeft) LEFT else RIGHT
+    }
+}
+
 class Preferences(context: Context) {
     companion object {
         val recordingLimits = listOf(10, 20, 30, 60)
         private const val LIMIT_KEY = "recording_time_limit_minutes"
     }
     val data = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
-    var returnOnLeft: Boolean
-        get() = data.getBoolean("return_on_left", false)
-        set(value) { data.edit().putBoolean("return_on_left", value).apply() }
+    internal var returnPosition: ReturnPosition
+        get() = ReturnPosition.read(data.getString("return_position", null), data.getBoolean("return_on_left", false))
+        set(value) { data.edit().putString("return_position", value.name).remove("return_on_left").apply() }
     var recordingMinutes: Int
         get() = data.getInt(LIMIT_KEY, 30).takeIf { it in recordingLimits } ?: 30
         set(value) {
@@ -307,14 +316,14 @@ class SettingsActivity : Activity() {
         label("일반 키보드의 복귀 마이크 위치", 18f)
         column.addView(RadioGroup(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf("왼쪽 위", "오른쪽 위").forEachIndexed { index, title ->
-                val left = index == 0
+            val selected = prefs.returnPosition
+            ReturnPosition.entries.forEach { position ->
                 addView(RadioButton(context).apply {
                     id = android.view.View.generateViewId()
-                    text = title
-                    isChecked = prefs.returnOnLeft == left
+                    text = position.label
+                    isChecked = selected == position
                     setOnClickListener {
-                        prefs.returnOnLeft = left
+                        prefs.returnPosition = position
                         ReturnService.refreshPosition()
                     }
                 }, RadioGroup.LayoutParams(0, dp(48), 1f))
