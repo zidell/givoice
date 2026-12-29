@@ -1,4 +1,3 @@
-use crate::live_editor::{Edit, Editor};
 use crate::{
     audio::Recording,
     chime::Cue,
@@ -276,12 +275,6 @@ struct App {
     model_cache: HashMap<String, Vec<String>>,
     dialog: HWND,
     recording: Option<Recording>,
-    live: Option<givoice_realtime::Live>,
-    live_target: HWND,
-    live_written: String,
-    live_editor: Option<Editor>,
-    live_review: bool,
-    live_blocked: bool,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
     recording_seconds_shown: Option<u64>,
@@ -320,7 +313,6 @@ impl App {
 
 struct Job {
     id: u64,
-    live: Option<LiveContext>,
     submit: bool,
     generation: u64,
     cancelled: Arc<AtomicBool>,
@@ -486,12 +478,6 @@ pub fn run() -> Result<(), String> {
             model_cache: HashMap::new(),
             dialog: ptr::null_mut(),
             recording: None,
-            live: None,
-            live_target: ptr::null_mut(),
-            live_written: String::new(),
-            live_editor: None,
-            live_review: false,
-            live_blocked: false,
             recording_started_at: None,
             recording_deadline: None,
             recording_seconds_shown: None,
@@ -871,7 +857,6 @@ unsafe extern "system" fn root_proc(
                     DestroyWindow(hwnd);
                 }
             } else if wparam == 1 {
-                if app(hwnd).live.is_some() { live_tick(hwnd); }
                 if app(hwnd)
                     .recording_deadline
                     .is_some_and(|deadline| Instant::now() >= deadline)
@@ -907,10 +892,6 @@ unsafe extern "system" fn root_proc(
             } else if wparam == PASTE_TIMER {
                 KillTimer(hwnd, PASTE_TIMER);
                 if let Err(error) = run_paste_step(hwnd) {
-                    if app(hwnd).live.is_some() {
-                        app(hwnd).live_review = true;
-                        app(hwnd).live_blocked = true;
-                    }
                     app(hwnd).continue_turn = false;
                     app(hwnd).restart_after_paste = false;
                     discard_paste(hwnd);
@@ -1327,69 +1308,6 @@ unsafe fn start(hwnd: HWND) {
     start_with_sound(hwnd, true);
 }
 
-#[derive(Clone)]
-struct LiveContext {
-    target: HWND,
-    written: String,
-    editor: Option<Editor>,
-    review: bool,
-    blocked: bool,
-}
-
-impl App {
-    fn live_context(&self) -> LiveContext {
-        LiveContext {
-            target: self.live_target, written: self.live_written.clone(),
-            editor: self.live_editor.clone(), review: self.live_review, blocked: self.live_blocked,
-        }
-    }
-}
-
-unsafe fn live_tick(hwnd: HWND) {
-    if app(hwnd).live_blocked { return; }
-    if app(hwnd).live.as_ref().unwrap().failed() {
-        app(hwnd).live_blocked = true;
-        set_status(hwnd, "실시간 연결 끊김 · 녹음 원본은 계속 저장합니다");
-        return;
-    }
-    if app(hwnd).live_target != GetForegroundWindow() {
-        app(hwnd).live_review = true;
-        app(hwnd).live_blocked = true;
-        set_status(hwnd, "입력 창 변경 · 전사 결과를 보관합니다");
-        return;
-    }
-    if app(hwnd).pressed || app(hwnd).paste_scheduled { return; }
-    let confirmed_only = app(hwnd).live_editor.is_none();
-    let live = app(hwnd).live.as_ref().unwrap();
-    let preview = live.partial();
-    let raw = if confirmed_only {
-        let confirmed = live.confirmed();
-        if let Some(text) = preview {
-            let start = text.char_indices().rev().nth(63).map_or(0, |(i, _)| i);
-            set_status(hwnd, &text[start..]);
-        }
-        confirmed
-    } else { preview };
-    let Some(raw) = raw else { return };
-    let text = app(hwnd).settings.replace_text(&transcriber::clean_text(&raw), false);
-    // Do not synthesize Backspace over user edits or dispatch partial key tokens.
-    let prefix = if confirmed_only { text.as_str() }
-        else if let Some((words, _)) = text.rsplit_once(' ') { words }
-        else { return };
-    if prefix.contains('[') { return; }
-    let state = app(hwnd);
-    if prefix.is_empty() || prefix == state.live_written { return; }
-    if confirmed_only && !prefix.starts_with(&state.live_written) { return; }
-    let context = state.live_context();
-    if paste_live(hwnd, prefix, false, context).is_ok() {
-        app(hwnd).live_written = prefix.to_owned();
-    } else {
-        app(hwnd).live_blocked = true;
-        discard_paste(hwnd);
-        set_status(hwnd, "입력 보류 · 녹음과 전사는 계속됩니다");
-    }
-}
-
 unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).toggle_recording = false;
     crate::debug_log::log(|| "recording start requested".into());
@@ -1416,23 +1334,8 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).generation += 1;
     let volume = if play_start_sound { app(hwnd).settings.recording_start_sound_volume } else { 0 };
     if volume > 0 { play_recording_cue(hwnd, Cue::Start); }
-    let settings = &app(hwnd).settings;
-    let live = if let Some(model) = settings.live_model() {
-        if settings.provider() != Provider::from_api_key(&settings.api_key) ||
-            app(hwnd).transcribing() || app(hwnd).paste_scheduled {
-            set_status(hwnd, "이전 입력과 실시간 전사 설정을 확인하세요");
-            return;
-        }
-        Some(givoice_realtime::Live::start(model, &settings.api_key, &settings.language))
-    } else { None };
-    match Recording::start(live.as_ref().map(|s| s.input())) {
+    match Recording::start() {
         Ok(recording) => {
-            app(hwnd).live_target = GetForegroundWindow();
-            app(hwnd).live_written.clear();
-            app(hwnd).live_review = false;
-            app(hwnd).live_blocked = false;
-            app(hwnd).live_editor = live.as_ref().and_then(|_| Editor::capture());
-            app(hwnd).live = live;
             app(hwnd).recording = Some(recording);
             app(hwnd).recording_started_at = Some(Instant::now());
             app(hwnd).recording_deadline = Some(
@@ -1501,7 +1404,6 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     app(hwnd).recording_seconds_shown = None;
     mute::restore(app(hwnd).mute_before.take());
     if !limit_reached && app(hwnd).continue_turn { play_recording_cue(hwnd, Cue::Space); }
-    let live = app(hwnd).live.take();
     let stopped = recording.stop();
     if limit_reached {
         play_recording_limit_sound(hwnd);
@@ -1544,11 +1446,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let cancelled = Arc::new(AtomicBool::new(false));
     app(hwnd).next_job += 1;
     let job = app(hwnd).next_job;
-    let context = live.as_ref().map(|_| app(hwnd).live_context());
-    app(hwnd).live_editor = None;
-    app(hwnd).live_written.clear();
     app(hwnd).jobs.push_back(Job {
-        live: context,
         id: job,
         submit: app(hwnd).continue_turn,
         generation: app(hwnd).generation,
@@ -1566,13 +1464,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     std::thread::spawn(move || {
         // 녹음 원본은 전사 결과와 관계없이 로그 폴더에 남겨 둔다.
         crate::debug_log::log(|| format!("transcription started job={job} engine={:?}", settings.transcription_engine));
-        let result = if let Some(stream) = live {
-            stream.finish(|| cancelled.load(Ordering::Relaxed))
-                .map(|s| transcriber::clean_text(&s))
-                .map_err(|_| "실시간 전사 실패 · 입력된 내용을 확인하세요".to_owned())
-        } else {
-            transcriber::transcribe(&wav, upload, &settings, &cancelled)
-        };
+        let result = transcriber::transcribe(&wav, upload, &settings, &cancelled);
         crate::debug_log::log(|| {
             let outcome = match &result {
                 _ if cancelled.load(Ordering::Relaxed) => "cancelled",
@@ -1619,7 +1511,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
         let job = app(hwnd).jobs.pop_front().unwrap();
         let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
         crate::debug_log::log(|| format!("result delivery job={}", job.id));
-        deliver(hwnd, job.result.unwrap(), resume, job.live);
+        deliver(hwnd, job.result.unwrap(), resume);
     }
     maybe_start_next_turn(hwnd);
     refresh_escape_capture(hwnd);
@@ -1635,7 +1527,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     }
 }
 
-unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool, live: Option<LiveContext>) {
+unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
     match result {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
@@ -1654,12 +1546,7 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool, live
             });
             app(hwnd).last_result = Some(text.clone());
             if resume { app(hwnd).restart_after_paste = true; }
-            let send = app(hwnd).settings.auto_send;
-            let result = match live {
-                Some(context) => paste_live(hwnd, &text, send, context),
-                None => paste(hwnd, &text, send),
-            };
-            match result {
+            match paste(hwnd, &text, app(hwnd).settings.auto_send) {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
                     app(hwnd).continue_turn = false;
@@ -1703,9 +1590,7 @@ unsafe fn cancel(hwnd: HWND) {
     let cancelling_turn = app(hwnd).continue_turn;
     app(hwnd).continue_turn = false;
     app(hwnd).restart_after_paste = false;
-    if cancelling_turn || app(hwnd).live.is_some() {
-        app(hwnd).live = None;
-        app(hwnd).live_editor = None;
+    if cancelling_turn {
         discard_paste(hwnd);
     }
     crate::debug_log::log(|| {
@@ -1746,7 +1631,6 @@ unsafe fn cancel(hwnd: HWND) {
 /// 붙여넣기 한 번을 이루는 동작 하나. 물리 키처럼 잠깐 눌렀다 떼야 받아들이는
 /// 앱이 있어서 누르기와 떼기를 나눠 둔다.
 enum PasteStep {
-    Check(HWND, Option<Editor>, String, Edit, u8),
     Text(String),
     Wait(u32),
     KeyDown(Vec<u16>),
@@ -1758,7 +1642,6 @@ impl PasteStep {
     fn delay(&self) -> u32 {
         match self {
             Self::Text(_) => 40,
-            Self::Check(..) => 0,
             Self::Wait(milliseconds) => *milliseconds,
             Self::KeyDown(_) => 40,
             Self::KeyUp(_) => 120,
@@ -1767,35 +1650,6 @@ impl PasteStep {
 }
 
 /// 결과가 연달아 나와도 앞선 붙여넣기가 끝난 뒤에 이어 붙이도록 줄을 세운다.
-unsafe fn paste_live(hwnd: HWND, text: &str, send: bool,
-                    context: LiveContext) -> Result<(), String> {
-    let LiveContext { target, written, editor, review, blocked } = context;
-    let replace = !text.starts_with(&written);
-    if blocked || target != GetForegroundWindow() || (replace && editor.is_none())
-        || ((replace || review) && text.contains('[')) {
-        return Err("실시간 전송 보류 · 마지막 전사 결과를 확인하세요".into());
-    }
-    let remaining = if replace { text } else { &text[written.len()..] };
-    let send = if review {
-        app(hwnd).continue_turn = false;
-        app(hwnd).restart_after_paste = false;
-        false
-    } else { send };
-    let index = app(hwnd).paste_steps.len();
-    queue_paste(hwnd, remaining, send);
-    let steps = &mut app(hwnd).paste_steps;
-    if !remaining.is_empty() {
-        let after_clipboard = usize::from(matches!(steps.get(index), Some(PasteStep::Text(_))));
-        let action = if replace { Edit::Replace } else if text.contains('[') { Edit::Verify } else { Edit::Append };
-        steps.insert(index + after_clipboard, PasteStep::Check(target, editor.clone(), written, action, 0));
-    }
-    if send && !text.contains('[') {
-        steps.insert(steps.len() - 2, PasteStep::Check(target, editor, text.to_owned(), Edit::Verify, 0));
-    }
-    if app(hwnd).paste_scheduled { return Ok(()); }
-    run_paste_step(hwnd)
-}
-
 unsafe fn paste(hwnd: HWND, text: &str, auto_send: bool) -> Result<(), String> {
     queue_paste(hwnd, text, auto_send);
     if app(hwnd).paste_scheduled {
@@ -1869,26 +1723,6 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
             return Ok(());
         };
         match &step {
-            PasteStep::Check(target, editor, written, action, retries) => {
-                if *target != GetForegroundWindow()
-                    || editor.as_ref().is_some_and(|e| e.prepare(written, *action).is_none()) {
-                    if *target == GetForegroundWindow() && *retries < 3 {
-                        app(hwnd).paste_steps.push_front(PasteStep::Check(
-                            *target, editor.clone(), written.clone(), *action, retries + 1));
-                        app(hwnd).paste_steps.push_front(PasteStep::Wait(60));
-                        return run_paste_step(hwnd);
-                    }
-                    if app(hwnd).live.is_some() && *target == GetForegroundWindow() {
-                        app(hwnd).live_written = written.clone();
-                        app(hwnd).live_review = true;
-                        discard_paste(hwnd);
-                        set_status(hwnd, "입력 확인 보류 · 녹음과 전사는 계속됩니다");
-                        return Ok(());
-                    }
-                    return Err("입력칸이 변경되어 실시간 입력과 전송을 중지했습니다".into());
-                }
-                return run_paste_step(hwnd);
-            }
             PasteStep::Text(value) => paste_text(hwnd, value)?,
             PasteStep::Wait(_) => {}
             PasteStep::KeyDown(codes) => {
@@ -2592,21 +2426,8 @@ unsafe fn selected_model(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buffer[..length as usize])
 }
 
-fn live_models(provider: Option<Provider>) -> &'static [&'static str] {
-    match provider {
-        Some(Provider::OpenAi) => &[givoice_realtime::OPENAI],
-        Some(Provider::ElevenLabs) => &givoice_realtime::SCRIBE,
-        _ => &[],
-    }
-}
-
 unsafe fn display_models(hwnd: HWND, models: &[String], preserve: bool) {
     let controls = dialog_state(hwnd);
-    let mut models = models.to_vec();
-    models.retain(|id| !live_models(controls.shown_provider).contains(&id.as_str()));
-    for &id in live_models(controls.shown_provider) {
-        models.push(id.to_owned());
-    }
     let previous = selected_model(controls.model);
     SendMessageW(controls.model, CB_RESETCONTENT, 0, 0);
     if preserve && !previous.is_empty() && !models.contains(&previous) {
@@ -2617,7 +2438,7 @@ unsafe fn display_models(hwnd: HWND, models: &[String], preserve: bool) {
             wide(&previous).as_ptr() as isize,
         );
     }
-    for name in &models {
+    for name in models {
         SendMessageW(
             controls.model,
             CB_ADDSTRING,
@@ -2679,12 +2500,6 @@ unsafe fn update_no_verbatim(dialog: HWND) {
 unsafe fn model_changed(dialog: HWND) {
     let state = dialog_state(dialog);
     let selected = selected_model(state.model);
-    let notice = "실시간 전사 · 녹음 중 음성 전송 및 입력 · 취소해도 입력한 글자는 남습니다";
-    if live_models(state.shown_provider).contains(&selected.as_str()) {
-        SetWindowTextW(state.model_hint, wide(notice).as_ptr());
-    } else if text(state.model_hint) == notice {
-        SetWindowTextW(state.model_hint, wide("").as_ptr());
-    }
     if selected.is_empty() {
         update_no_verbatim(dialog);
         return;
@@ -2785,11 +2600,6 @@ unsafe fn update_provider(dialog: HWND) {
                 if name != saved {
                     SendMessageW(state.model, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
                 }
-            }
-        }
-        for &name in live_models(next) {
-            if name != saved {
-                SendMessageW(state.model, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
             }
         }
     }

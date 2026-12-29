@@ -14,10 +14,6 @@ static void providers(void) {
     g_assert_cmpint(provider_from_key("bad"), ==, PROVIDER_NONE);
 }
 static void text(void) {
-    g_autofree char *prefix = live_prefix("지보이스 [noise] 테스트 중", "지보이스 => Givoice", FALSE);
-    g_assert_cmpstr(prefix, ==, "Givoice 테스트");
-    g_autofree char *hold = live_prefix("명령 테스트", "명령 => [enter]", FALSE);
-    g_assert_cmpstr(hold, ==, "");
     g_autofree char *s = clean_text("  안녕 [noise] \n 세계  [unfinished");
     g_assert_cmpstr(s, ==, "안녕 세계 [unfinished");
     g_autofree char *r = apply_replacements(

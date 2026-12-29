@@ -81,28 +81,7 @@ offered in Settings.
 All platforms discover recorded Scribe models from the public ElevenLabs
 `/openapi.json` upload schema without sending the API key. The picker keeps
 known models offline. The list does not verify account access. Transcription
-uses the key for the upload or live WebSocket connection.
-
-Choose `openai_model = "gpt-live-transcribe"` or set `elevenlabs_model` to
-`scribe_v3_live` or `scribe_v2_realtime` to stream audio during recording.
-The active service must match the model. Groq uses file transcription.
-These additional choices are built in and account access can vary.
-Live mode applies local word replacements as text arrives. It skips upload
-prompts and filler-word options. Cancel stops future input and leaves text
-already inserted. Desktop shortcut dictation waits for shortcut release and
-holds the last word for revisions. In compatible text fields, the app checks
-the focused control, caret and previously inserted text before selecting and
-replacing the current dictation. Changing that text or moving the caret stops
-automatic correction and sending. Editors without accessible text ranges
-(including some terminals) receive only confirmed segments, once each.
-If the model confirms only at stop, the full text appears then. Conflicting
-final results stay available for review. Automatic Enter waits for completion.
-
-An input check can retry up to three times without replaying the paste.
-A persistent mismatch holds automatic sending and leaves recording running.
-On a live connection failure, desktop recording continues locally until stop
-or cancel. There is no automatic second upload. Scribe commits audio in
-20–24 second segments. Only stopping the recording ends the input turn.
+still sends the key to `/v1/speech-to-text`.
 
 All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,

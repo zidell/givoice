@@ -65,13 +65,13 @@ internal class Vocabulary(names: String, rules: String) {
         !rule.command
     }
 
-    fun applyTo(raw: String, provider: Provider, final: Boolean = true): String {
+    fun applyTo(raw: String, provider: Provider): String {
         val text = cleanTranscript(raw)
         if (provider != Provider.ElevenLabs && terms.isNotEmpty()) {
             val candidate = text.trimEnd('.', '。', '!', ' ')
             if (candidate == prompt || candidate == "이 녹음에는 다음 용어가 포함됩니다: " + terms.joinToString(", ")) return ""
         }
-        if (final && commands.isNotEmpty()) commands[commandKey(text)]?.let { return it }
+        if (commands.isNotEmpty()) commands[commandKey(text)]?.let { return it }
         return replacements.fold(text) { result, (from, to) ->
             buildString {
                 var start = 0

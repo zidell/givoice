@@ -18,7 +18,7 @@ jobs:
       - name: Build native app
         run: swift build --package-path native/macos
       - name: Test public model discovery and voice commands
-        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases|LiveTranscriptionTests|RecordingUploadStreamTests'
+        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases'
 
   windows-test:
     name: Windows tests
@@ -42,7 +42,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libatspi2.0-dev libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libcurl4-openssl-dev libjson-glib-dev
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libcurl4-openssl-dev libjson-glib-dev
       - name: Build and test
         env:
           GIVOICE_VERSION: 0.0.1

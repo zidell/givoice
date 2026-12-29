@@ -377,7 +377,7 @@ private func logAudioPreparation(_ outcome: String, original: Int, upload: Int, 
     if !voice.isEmpty { DebugLog.shared.record("audio_voice \(voice)") }
 }
 
-func cleanText(_ text: String) -> String {
+private func cleanText(_ text: String) -> String {
     let regex = try! NSRegularExpression(pattern: "\\[.*?\\]")
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
     let stripped = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")

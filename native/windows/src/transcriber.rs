@@ -636,7 +636,7 @@ fn has_date_suffix(name: &str) -> bool {
             .all(|(i, c)| [0, 5, 8].contains(&i) || c.is_ascii_digit())
 }
 
-pub(crate) fn clean_text(text: &str) -> String {
+fn clean_text(text: &str) -> String {
     let mut result = String::new();
     let mut remaining = text;
     while let Some(start) = remaining.find('[') {

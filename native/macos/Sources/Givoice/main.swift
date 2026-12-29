@@ -14,12 +14,6 @@ private enum Phase {
 /// 녹음 한 번을 전사하는 작업. 녹음이 끝나는 대로 하나씩 생기고, 전사는 서로
 /// 겹쳐 돌 수 있지만 결과는 녹음한 순서대로 붙여넣는다.
 private final class TranscriptionJob {
-    var live: LiveTranscription?
-    var written = ""
-    var editor: LiveEditor?
-    var review = false
-    var blocked = false
-    var target: pid_t?
     let transcriber = Transcriber()
     var result: Result<String, Error>?
     var submit = false
@@ -71,13 +65,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var jobs: [TranscriptionJob] = []
     /// 앞선 결과가 붙여넣기 전에 실패했다면, 모든 작업이 끝났을 때 알린다.
     private var pendingFailure: String?
-    private struct PendingSegment {
-        let segment: PasteSegment
-        var prepare: (() -> Bool)?
-        var retries = 0
-        var previous: String?
-    }
-    private var pasteQueue: [PendingSegment] = []
+    private var pasteQueue: [PasteSegment] = []
     /// 마지막으로 붙여넣은 결과. 포커스가 다른 데로 가서 놓쳤을 때 메뉴에서 다시 붙여넣는다.
     private var lastResult: String?
     private var pasteScheduled = false
@@ -121,13 +109,6 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var recordingLimitTimer: Timer?
     private var recordingURL: URL?
     private var uploadStream: RecordingUploadStream?
-    private var live: LiveTranscription?
-    private var liveWritten = ""
-    private var liveEditor: LiveEditor?
-    private var liveReview = false
-    private var liveBlocked = false
-    private var deferredPartial: String?
-    private var liveTarget: pid_t?
     private var recordingStartedAt: TimeInterval?
     private var recordingLimitMinutes = 30
     private var recordingSecondsShown: Int?
@@ -569,37 +550,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return sound
     }
 
-    private func livePartial(_ raw: String, id: UUID) {
-        guard session == id, live != nil, recordingURL != nil, !liveBlocked else { return }
-        guard liveTarget == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            liveBlocked = true
-            setStatus("입력 창 변경 · 전사 결과를 보관합니다")
-            return
-        }
-        guard !keyDown, !pasteScheduled, pasteQueue.isEmpty else {
-            deferredPartial = raw
-            return
-        }
-        deferredPartial = nil
-        let text = settings.applyingReplacements(to: cleanText(raw), complete: false)
-        guard !text.contains("[") else { return }
-        let prefix: String
-        if liveEditor == nil { prefix = text }
-        else if let space = text.lastIndex(of: " ") { prefix = String(text[..<space]) }
-        else { return }
-        guard !prefix.isEmpty, prefix != liveWritten,
-              pasteLive(prefix, written: liveWritten, editor: liveEditor, target: liveTarget, send: false)
-        else { return }
-        liveWritten = prefix
-    }
-
     private func startRecording(playStartSound: Bool = true) {
         toggleRecording = false
-        if settings.liveModel != nil && (!jobs.isEmpty || pasteScheduled ||
-            TranscriptionProvider(apiKey: settings.apiKey) != settings.engine.provider) {
-            setStatus("이전 입력과 실시간 전사 설정을 확인하세요")
-            return
-        }
         DebugLog.shared.record("recording start requested")
         guard recordingLimitSound?.isPlaying != true else {
             setStatus("종료음 재생 중")
@@ -677,31 +629,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
             recordingURL = url
             // Encode while recording so stopping does not wait for the whole file.
-            if let model = settings.liveModel {
-                let id = session
-                liveTarget = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                liveWritten = ""
-                liveReview = false
-                liveBlocked = false
-                deferredPartial = nil
-                liveEditor = LiveEditor()
-                live = LiveTranscription(settings: settings, model: model, partial: { [weak self] text, confirmed in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.session == id, self.live != nil else { return }
-                        if self.liveEditor == nil && !confirmed &&
-                            self.liveTarget == NSWorkspace.shared.frontmostApplication?.processIdentifier {
-                            self.setStatus(String(text.suffix(64)))
-                            return
-                        }
-                        self.livePartial(text, id: id)
-                    }
-                }, failed: { [weak self] in
-                    guard let self, self.session == id, self.live != nil else { return }
-                    self.liveBlocked = true
-                    self.setStatus("실시간 연결 끊김 · 녹음 원본은 계속 저장합니다")
-                })
-            }
-            uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url, live: live)
+            uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url)
             refreshPhase()
             recordingStartedAt = ProcessInfo.processInfo.systemUptime
             recordingLimitMinutes = settings.recordingTimeLimitMinutes
@@ -778,29 +706,6 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         refreshPhase()
         setStatus(limitReached ? "시간 제한 도달 · 변환 중" : transcribingStatus())
         showActiveOverlay(.transcribing)
-        if let stream = live {
-            live = nil
-            job.live = stream
-            job.written = liveWritten
-            job.editor = liveEditor
-            job.review = liveReview
-            job.blocked = liveBlocked
-            deferredPartial = nil
-            liveEditor = nil
-            job.target = liveTarget
-            guard upload?.finishLive() == true else {
-                stream.cancel()
-                complete(job, with: .failure(TranscriptionError.invalidResponse))
-                return
-            }
-            stream.finish { [weak self, weak job] result in
-                DispatchQueue.main.async {
-                    guard let self, let job else { return }
-                    self.complete(job, with: result)
-                }
-            }
-            return
-        }
         job.transcriber.transcribe(audioURL: url, upload: upload, settings: settings) { [weak self, weak job] result in
             DispatchQueue.main.async {
                 guard let self, let job else { return }
@@ -825,7 +730,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // 먼저 녹음한 것이 끝나기 전까지는 뒤의 결과를 붙여넣지 않고 기다린다.
         while let first = jobs.first, let result = first.result {
             jobs.removeFirst()
-            deliver(result, job: first,
+            deliver(result,
                     resume: first.submit && first.session == session && continueTurn)
         }
         maybeStartNextTurn()
@@ -849,7 +754,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return true
     }
 
-    private func deliver(_ result: Result<String, Error>, job: TranscriptionJob, resume: Bool) {
+    private func deliver(_ result: Result<String, Error>, resume: Bool) {
         switch result {
         case .success(let transcript):
             DebugLog.shared.record("transcription completed characters=\(transcript.count)")
@@ -862,23 +767,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             lastResult = text
             updateLastResultItem()
             if resume { restartAfterPaste = true }
+            paste(text, autoSend: settings.autoSend)
             setStatus("완료")
-            if job.live != nil {
-                if job.review {
-                    continueTurn = false
-                    restartAfterPaste = false
-                }
-                guard !job.blocked, !(job.review && text.contains("[")),
-                      pasteLive(text, written: job.written, editor: job.editor,
-                                target: job.target, send: settings.autoSend && !job.review) else {
-                    continueTurn = false
-                    restartAfterPaste = false
-                    pendingFailure = "실시간 전송 보류 · 마지막 전사 결과를 확인하세요"
-                    return
-                }
-            } else {
-                paste(text, autoSend: settings.autoSend)
-            }
         case .failure(let error):
             if resume { continueTurn = false }
             DebugLog.shared.record("transcription failed type=\(type(of: error))")
@@ -889,7 +779,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     /// Esc는 지금 위젯에 보이는 것을 취소한다. 녹음 중이면 그 녹음만 버리고
     /// 앞서 끝낸 녹음의 변환은 이어 간다. 변환만 남았다면 변환을 모두 취소한다.
     private func cancelRecording() {
-        if continueTurn || live != nil {
+        if continueTurn {
             pasteQueue = []
             restartAfterPaste = false
         }
@@ -912,10 +802,6 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func discardRecording() {
-        live?.cancel()
-        liveEditor = nil
-        live = nil
-        deferredPartial = nil
         session = UUID()
         recordingLimitTimer?.invalidate()
         recordingLimitTimer = nil
@@ -937,7 +823,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func cancelTranscriptions() {
-        jobs.forEach { $0.live?.cancel(); $0.transcriber.cancel() }
+        jobs.forEach { $0.transcriber.cancel() }
         jobs = []
         pendingFailure = nil
     }
@@ -1003,37 +889,10 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     /// 결과가 연달아 나와도 앞선 붙여넣기가 끝난 뒤에 이어 붙이도록 줄을 세운다.
-    private func pasteLive(_ text: String, written: String, editor: LiveEditor?,
-                           target: pid_t?, send: Bool) -> Bool {
-        let replace = !text.utf16.starts(with: written.utf16)
-        guard target == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              !replace || (editor != nil && !text.contains("[")) else { return false }
-        let remaining = replace ? text : String(decoding: text.utf16.dropFirst(written.utf16.count), as: UTF16.self)
-        let check = { (expected: String, action: LiveEditor.Action) in
-            target == NSWorkspace.shared.frontmostApplication?.processIdentifier &&
-                (editor?.prepare(expected, action: action) ?? (action != .replace))
-        }
-        var steps = KeyToken.segments(of: remaining).map { PendingSegment(segment: $0) }
-        if !steps.isEmpty {
-            let action: LiveEditor.Action = replace ? .replace : text.contains("[") ? .verify : .append
-            steps[0].prepare = { check(written, action) }
-            steps[0].previous = written
-        }
-        if send {
-            steps.append(PendingSegment(segment: .key(flags: [], code: 36), prepare: {
-                text.contains("[") ? target == NSWorkspace.shared.frontmostApplication?.processIdentifier :
-                    check(text, .verify)
-            }))
-        }
-        pasteQueue += steps
-        if !pasteScheduled { runPaste() }
-        return true
-    }
-
     private func paste(_ text: String, autoSend: Bool) {
-        pasteQueue += KeyToken.segments(of: text).map { PendingSegment(segment: $0) }
+        pasteQueue += KeyToken.segments(of: text)
         // 자동 Enter도 마지막 키 조각일 뿐이라, 키 토큰과 같은 경로로 내보낸다.
-        if autoSend { pasteQueue.append(PendingSegment(segment: .key(flags: [], code: 36))) }
+        if autoSend { pasteQueue.append(.key(flags: [], code: 36)) }
         if !pasteScheduled { runPaste() }
     }
 
@@ -1053,10 +912,6 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private func runPaste() {
         pasteScheduled = false
         guard !pasteQueue.isEmpty else {
-            if let next = deferredPartial, live != nil && !keyDown {
-                deferredPartial = nil
-                livePartial(next, id: session)
-            }
             maybeStartNextTurn()
             return
         }
@@ -1073,29 +928,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             refreshPhase()
             return
         }
-        var segment = pasteQueue.removeFirst()
-        if segment.prepare?() == false {
-            if segment.retries < 3 {
-                segment.retries += 1
-                pasteQueue.insert(segment, at: 0)
-                schedulePaste(after: 0.06)
-                return
-            }
-            pasteQueue.removeAll()
-            continueTurn = false
-            restartAfterPaste = false
-            if live != nil {
-                if let previous = segment.previous { liveWritten = previous }
-                liveReview = true
-                setStatus("입력 확인 보류 · 녹음과 전사는 계속됩니다")
-                return
-            }
-            pendingFailure = "입력칸이 변경되어 실시간 입력과 전송을 중지했습니다"
-            refreshPhase()
-            _ = showPendingFailure()
-            return
-        }
-        switch segment.segment {
+        let segment = pasteQueue.removeFirst()
+        switch segment {
         case .text(let value):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)

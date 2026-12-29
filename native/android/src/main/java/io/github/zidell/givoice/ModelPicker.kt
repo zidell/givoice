@@ -19,10 +19,6 @@ internal class ModelPicker(
     private val models = Spinner(activity).apply { contentDescription = "음성 인식 모델 선택" }
     private val defaultHintColors = secret.hintTextColors
     private val status = TextView(activity)
-    private val liveNotice = TextView(activity).apply {
-        text = "실시간 전사 · 녹음 중부터 음성이 전송되고 글자가 입력됩니다. 취소해도 이미 입력된 글자는 남습니다."
-        visibility = View.GONE
-    }
     private val clean = CheckBox(activity).apply {
         text = "군더더기 말 제거"
         isChecked = prefs.model(Provider.ElevenLabs).noVerbatim
@@ -51,11 +47,9 @@ internal class ModelPicker(
     init {
         column.addView(models)
         column.addView(status)
-        column.addView(liveNotice)
         column.addView(clean)
         clean.setOnCheckedChangeListener { _, _ -> onStateChange() }
         models.onItemSelectedListener = listener {
-            liveNotice.visibility = if (selected in provider.liveModels()) View.VISIBLE else View.GONE
             clean.visibility = if (provider == Provider.ElevenLabs &&
                 ModelChoice(selected.orEmpty()).supportsNoVerbatim) View.VISIBLE else View.GONE
             onStateChange()
@@ -88,9 +82,8 @@ internal class ModelPicker(
     private fun choice() = selected?.takeUnless { placeholder && models.selectedItemPosition == 0 }
 
     private fun display(ids: List<String>, wanted: String) {
-        val choices = (ids + provider.liveModels()).distinct()
-        placeholder = wanted !in choices
-        val entries = if (placeholder) listOf("모델을 선택하세요") + choices else choices
+        placeholder = wanted !in ids
+        val entries = if (placeholder) listOf("모델을 선택하세요") + ids else ids
         models.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, entries)
         models.setSelection(entries.indexOf(wanted).coerceAtLeast(0))
         onStateChange()
@@ -143,7 +136,7 @@ internal class ModelPicker(
                     val wanted = choice() ?: prefs.model(source).id
                     display(ids, wanted)
                     status.text = if (placeholder) "$wanted 모델이 없습니다. 전사 모델을 선택하세요."
-                        else "전사 모델 ${models.count}개"
+                        else "전사 모델 ${ids.size}개"
                 }
             }
         }
