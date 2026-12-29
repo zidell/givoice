@@ -7,7 +7,12 @@ typedef struct {
     AtspiAccessible *window, *field;
     gint start;
     const char *rejection;
+    gboolean confirmed_only;
 } LiveEditor;
+
+static gboolean editor_can_revise(const LiveEditor *editor) {
+    return editor && !editor->confirmed_only;
+}
 
 static void editor_free(LiveEditor *editor) {
     if (!editor || --editor->refs) return;
@@ -23,10 +28,13 @@ static gboolean editor_state(AtspiAccessible *obj, AtspiStateType state) {
     return result;
 }
 
-static LiveEditor *editor_find(AtspiAccessible *window, AtspiAccessible *node, int depth, gint64 until) {
+static LiveEditor *editor_find(AtspiAccessible *window, AtspiAccessible *node, int depth, gint64 until,
+                               gboolean web) {
     if (depth > 32 || g_get_monotonic_time() >= until) return NULL;
+    AtspiRole role = atspi_accessible_get_role(node, NULL);
+    web |= role == ATSPI_ROLE_DOCUMENT_WEB || role == ATSPI_ROLE_DOCUMENT_FRAME;
     if (editor_state(node, ATSPI_STATE_FOCUSED) && editor_state(node, ATSPI_STATE_EDITABLE) &&
-        atspi_accessible_get_role(node, NULL) != ATSPI_ROLE_PASSWORD_TEXT) {
+        role != ATSPI_ROLE_PASSWORD_TEXT) {
         AtspiText *text = atspi_accessible_get_text_iface(node);
         if (!text) return NULL;
         gint start = atspi_text_get_caret_offset(text, NULL);
@@ -34,7 +42,12 @@ static LiveEditor *editor_find(AtspiAccessible *window, AtspiAccessible *node, i
         g_object_unref(text);
         if (start < 0 || selections != 0) return NULL;
         LiveEditor *editor = g_new0(LiveEditor, 1);
-        *editor = (LiveEditor){1, g_object_ref(window), g_object_ref(node), start, NULL};
+        // A readable initial caret does not imply stable selection offsets after a paste.
+        AtspiEditableText *edit = atspi_accessible_get_editable_text_iface(node);
+        gboolean revise = !web && edit && (role == ATSPI_ROLE_ENTRY || role == ATSPI_ROLE_TEXT) &&
+                          editor_state(node, ATSPI_STATE_SINGLE_LINE);
+        g_clear_object(&edit);
+        *editor = (LiveEditor){1, g_object_ref(window), g_object_ref(node), start, NULL, !revise};
         return editor;
     }
     if (editor_state(node, ATSPI_STATE_MANAGES_DESCENDANTS)) return NULL;
@@ -42,7 +55,7 @@ static LiveEditor *editor_find(AtspiAccessible *window, AtspiAccessible *node, i
     for (int i = 0; i < count && g_get_monotonic_time() < until; i++) {
         AtspiAccessible *child = atspi_accessible_get_child_at_index(node, i, NULL);
         if (!child) continue;
-        LiveEditor *editor = editor_find(window, child, depth + 1, until);
+        LiveEditor *editor = editor_find(window, child, depth + 1, until, web);
         g_object_unref(child);
         if (editor) return editor;
     }
@@ -68,7 +81,7 @@ static LiveEditor *editor_capture(void) {
         for (int j = 0; !editor && j < count && g_get_monotonic_time() < until; j++) {
             AtspiAccessible *window = atspi_accessible_get_child_at_index(root, j, NULL);
             if (!window) continue;
-            if (editor_state(window, ATSPI_STATE_ACTIVE)) editor = editor_find(window, window, 0, until);
+            if (editor_state(window, ATSPI_STATE_ACTIVE)) editor = editor_find(window, window, 0, until, FALSE);
             g_object_unref(window);
         }
         g_object_unref(root);
@@ -80,7 +93,8 @@ static LiveEditor *editor_capture(void) {
 // Validate immediately before Ctrl+V. Only select the range owned by this turn.
 typedef enum { EDIT_VERIFY, EDIT_REPLACE, EDIT_APPEND } EditorAction;
 static gboolean editor_prepare(LiveEditor *editor, const char *written, EditorAction action) {
-    if (!editor) return action != EDIT_REPLACE;
+    if (action == EDIT_REPLACE && !editor_can_revise(editor)) return FALSE;
+    if (!editor) return TRUE;
     editor->rejection = "live check: inactive or non-editable field";
     atspi_accessible_clear_cache(editor->window);
     atspi_accessible_clear_cache(editor->field);
@@ -96,8 +110,8 @@ static gboolean editor_prepare(LiveEditor *editor, const char *written, EditorAc
     gint caret = atspi_text_get_caret_offset(text, NULL);
     gboolean ok = caret >= 0 && atspi_text_get_n_selections(text, NULL) == 0;
     // A plain extension at the end doesn't depend on how the editor rendered earlier text.
-    gboolean append = action == EDIT_APPEND && *written && caret > editor->start &&
-                      caret == atspi_text_get_character_count(text, NULL);
+    gboolean append = action == EDIT_APPEND && (editor->confirmed_only ||
+                      (*written && caret > editor->start && caret == atspi_text_get_character_count(text, NULL)));
     ok = ok && (append || caret == end);
     if (ok && !append && *written) {
         g_autofree char *current = atspi_text_get_text(text, editor->start, end, NULL);

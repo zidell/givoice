@@ -654,15 +654,16 @@ static gboolean paste_tick(void *user) {
     return G_SOURCE_CONTINUE;
 }
 static void live_update(const char *raw, gboolean confirmed) {
-    if (!app.from_shortcut || !app.live_editor || app.live_blocked || app.live_review) {
+    if (!app.from_shortcut || !editor_can_revise(app.live_editor) || app.live_blocked || app.live_review) {
         g_autofree char *clean = clean_text(raw);
         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), clean, -1);
     }
-    if (!app.from_shortcut || app.live_blocked || (!app.live_editor && !confirmed)) return;
+    if (!app.from_shortcut || app.live_blocked || app.live_review ||
+        (!editor_can_revise(app.live_editor) && !confirmed)) return;
     g_autofree char *text = live_prefix(raw, app.recording_settings.replacements, confirmed);
     if (!*text || !strcmp(text, app.live_written)) return;
     gboolean replace = !g_str_has_prefix(text, app.live_written);
-    if (replace && !app.live_editor) return;
+    if (replace && !editor_can_revise(app.live_editor)) return;
     check_before_paste(app.live_editor, app.live_written, replace);
     app.paste_steps = paste_segments(replace ? text : text + strlen(app.live_written));
     app.paste_index = 0;
@@ -681,7 +682,7 @@ static gboolean live_tick(void *unused) {
         return G_SOURCE_REMOVE;
     }
     if (app.paste_steps || app.trigger_down || app.state != RECORDING) return G_SOURCE_CONTINUE;
-    if (app.from_shortcut && !app.live_editor) {
+    if (app.from_shortcut && !editor_can_revise(app.live_editor)) {
         char *confirmed = gv_live_confirmed(app.live);
         if (confirmed) {
             live_update(confirmed, TRUE);
@@ -760,7 +761,7 @@ static void deliver(Job *j) {
     update_last_result_item();
     gboolean replace = j->written && !g_str_has_prefix(text, j->written);
     if (j->blocked || (j->review && strchr(text, '[')) ||
-        (replace && (!j->editor || strchr(text, '[')))) {
+        (replace && (!editor_can_revise(j->editor) || strchr(text, '[')))) {
         app.continue_turn = FALSE;
         debug_log("live final conflict; result retained");
         set_status("이미 입력한 부분이 수정되어 전송을 보류했습니다. 전사 결과를 확인하세요.");
@@ -1053,7 +1054,7 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         app.live_written = g_strdup("");
         app.live_editor = from_shortcut ? editor_capture() : NULL;
         app.live_review = app.live_blocked = app.live_disconnected = FALSE;
-        debug_log(app.live_editor ? "live editor verified" : "live editor confirmed only");
+        debug_log(editor_can_revise(app.live_editor) ? "live editor verified" : "live editor confirmed only");
         app.live_timer = g_timeout_add(100, live_tick, NULL);
     }
     app.started = g_get_monotonic_time();

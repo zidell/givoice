@@ -156,6 +156,7 @@ int main(int argc, char **argv) {
     app.live_written = g_strdup("");
     LiveEditor mock = {.refs = 1};
     app.live_editor = &mock;
+    reject_checks = 2;
     expected_text = "첫";
     live_update("첫 문장", FALSE);
     drain_paste();
@@ -169,16 +170,31 @@ int main(int argc, char **argv) {
     g_assert_cmpint(app.state, ==, RECORDING);
     g_assert_true(app.live_review);
     g_assert_cmpstr(app.live_written, ==, "첫 문장");
-    reject_checks = 2;
-    expected_text = " 계속 말하는";
-    live_update("첫 문장 계속 말하는 중", FALSE);
-    drain_paste();
+    for (int i = 0; i < 35; i++) {
+        live_update("첫 문장 계속 말하는 중", FALSE);
+        g_assert_null(app.paste_steps);
+    }
     g_assert_cmpint(reject_checks, ==, 0);
-    g_assert_cmpstr(app.live_written, ==, "첫 문장 계속 말하는");
+    g_assert_cmpstr(app.live_written, ==, "첫 문장");
     g_assert_cmpint(mock.refs, ==, 1);
-    app.live_editor = NULL;
+    mock.confirmed_only = TRUE;
+    app.live_review = FALSE;
     g_clear_pointer(&app.live_written, g_free);
     app.live_written = g_strdup("");
+    live_update("처음 한,", FALSE);
+    live_update("처음 한-한-한마디 그리고", FALSE);
+    g_assert_null(app.paste_steps);
+    int before_final = sent_texts;
+    expected_text = "처음 한-한-한마디 그리고 마지막까지.";
+    Job short_turn = {.paste = TRUE, .written = app.live_written, .editor = &mock,
+                      .text = (char *)expected_text, .settings = app.settings};
+    short_turn.settings.auto_send = FALSE;
+    set_state(IDLE);
+    deliver(&short_turn);
+    drain_paste();
+    g_assert_cmpint(sent_texts, ==, before_final + 1);
+    g_assert_cmpint(mock.refs, ==, 1);
+    set_state(RECORDING);
     for (int i = 0; i < 7; i++) {
         live_update("같은 말 반복 같은 말 끝", FALSE);
         live_update("같은 말 반복 중", FALSE);
@@ -192,7 +208,7 @@ int main(int argc, char **argv) {
     g_assert_null(app.paste_steps);
     g_assert_cmpstr(app.live_written, ==, "같은 말");
     expected_text = " 마지막 단어";
-    Job final = {.paste = TRUE, .written = app.live_written, .review = TRUE,
+    Job final = {.paste = TRUE, .written = app.live_written, .editor = &mock, .review = TRUE,
                  .text = "같은 말 마지막 단어", .settings = app.settings};
     final.settings.auto_send = TRUE;
     set_state(IDLE);
@@ -200,13 +216,14 @@ int main(int argc, char **argv) {
     drain_paste();
     g_assert_cmpint(sent_enters, ==, 0);
     g_assert_cmpstr(app.last_result, ==, final.text);
+    app.live_editor = NULL;
     g_clear_pointer(&app.live_written, g_free);
     settings_clear(&app.recording_settings);
     fclose(app.file);
     app.file = NULL;
     expected_text = "다음 턴 검사";
     reset();
-    g_print("PASS: third input rejected, capture kept, delayed recovery, confirmed segments and held Enter\n");
+    g_print("PASS: bounded retries, 35 suspended drafts, complete short turn and confirmed segments\n");
 
     start_recording(TRUE);
     g_assert_cmpint(cue_count, ==, 1); // A user-started session still plays its cue.

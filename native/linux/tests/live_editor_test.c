@@ -42,12 +42,18 @@ int main(void) {
         editor = editor_capture();
     }
     g_assert_nonnull(editor);
+    g_assert_true(editor_can_revise(editor));
+    LiveEditor *web = editor_find(editor->window, editor->field, 0, g_get_monotonic_time() + 150000, TRUE);
+    g_assert_nonnull(web);
+    g_assert_false(editor_can_revise(web));
     g_assert_cmpint(editor->start, ==, 2);
     AtspiEditableText *edit = atspi_accessible_get_editable_text_iface(editor->field);
     AtspiText *text = atspi_accessible_get_text_iface(editor->field);
     g_assert_true(atspi_editable_text_insert_text(edit, 2, "사과를", strlen("사과를"), NULL));
     g_assert_true(atspi_text_set_caret_offset(text, 5, NULL));
     g_assert_false(editor_prepare(editor, "사과", EDIT_APPEND));
+    g_assert_true(editor_prepare(web, "사과", EDIT_APPEND));
+    g_assert_false(editor_prepare(web, "사과를", EDIT_REPLACE));
     g_assert_false(editor_prepare(editor, "사과는", EDIT_REPLACE));
     g_assert_false(editor_prepare(editor, "사과", EDIT_REPLACE));
     g_assert_true(editor_prepare(editor, "사과를", EDIT_VERIFY));
@@ -57,6 +63,8 @@ int main(void) {
     g_assert_nonnull(range);
     g_assert_cmpint(range->start_offset, ==, 2);
     g_assert_cmpint(range->end_offset, ==, 5);
+    g_assert_false(editor_prepare(web, "사과를", EDIT_APPEND));
+    editor_free(web);
     g_assert_false(editor_prepare(editor, "사과를", EDIT_APPEND));
     g_assert_false(editor_prepare(editor, "사과를", EDIT_REPLACE));
     g_free(range);
