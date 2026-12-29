@@ -16,7 +16,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import java.lang.ref.WeakReference
 
-// Offer the button for any visible typing keyboard. Only auto-return after our own switch.
+// Offer the button on any typing keyboard. Only password switches are temporary.
 class ReturnService : AccessibilityService() {
     companion object {
         private var active = WeakReference<ReturnService>(null)
@@ -30,7 +30,8 @@ class ReturnService : AccessibilityService() {
             // Only window changes are subscribed to. Inline buttons can change without one.
             if (android.os.Build.VERSION.SDK_INT >= 33) active.get()?.clearCache()
         }
-        fun followSwitch(target: String, pkg: String) = active.get()?.start(target, pkg)
+        fun followSwitch(target: String, pkg: String, forPassword: Boolean) =
+            active.get()?.start(target, pkg, forPassword)
         fun takeReturn(pkg: String): Node? = active.get()?.consume(pkg)
         fun restore(field: Node): Boolean {
             val root = activeRoot() ?: return false
@@ -111,9 +112,9 @@ class ReturnService : AccessibilityService() {
         return field?.takeIf { it.packageName == pkg }
     }
 
-    private fun start(id: String, pkg: String) {
+    private fun start(id: String, pkg: String, forPassword: Boolean) {
         clear()
-        target = id
+        if (forPassword) target = id
         // Some floating editors clear focus when the new keyboard changes their height.
         ChatSend.focused(pkg)?.let { field ->
             handler.postDelayed({

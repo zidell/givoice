@@ -308,7 +308,7 @@ class VoiceIme : InputMethodService() {
         super.onStartInputView(info, restarting)
         render()
         val field = ReturnService.takeReturn(info.packageName)
-        if (password(info.inputType)) switchKeyboard()
+        if (password(info.inputType)) switchKeyboard(forPassword = true)
         else if (field != null) {
             val session = generation
             val input = currentInputConnection ?: return
@@ -335,7 +335,7 @@ class VoiceIme : InputMethodService() {
         returnTask = null
     }
 
-    private fun switchKeyboard() {
+    private fun switchKeyboard(forPassword: Boolean = false) {
         abort()
         val choices = typingKeyboards()
         val previous = prefs.data.getString("keyboard", null)
@@ -345,7 +345,7 @@ class VoiceIme : InputMethodService() {
             imm.showInputMethodPicker()
             return
         }
-        ReturnService.followSwitch(target.id, currentInputEditorInfo?.packageName.orEmpty())
+        ReturnService.followSwitch(target.id, currentInputEditorInfo?.packageName.orEmpty(), forPassword)
         Diagnostics.record(this, Event.SWITCH)
         switchInputMethod(target.id)
     }
