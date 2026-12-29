@@ -122,6 +122,8 @@ template can supply different values; keep those unless the user requests a chan
 | Recording triggers | `shortcuts` | String array on every OS. A nonempty array overrides `shortcut`; `[]` keeps the legacy single trigger. Every selected key has the same tap/hold behavior |
 | Linux shortcut authorization state | `shortcuts_enabled` | Linux only; app-managed boolean, default `false`; do not edit to bypass portal authorization |
 
+Choose OpenAI `gpt-live-transcribe` or ElevenLabs `scribe_v3_live` or `scribe_v2_realtime` to send audio and insert words during recording. Tap and release the shortcut for live input. The last word waits for more speech or completion. Cancel leaves inserted text in place. Local word replacements run during input. Check the final result if earlier words change.
+
 Start at login is not a preferences key. The Settings checkbox (로그인 시 자동 실행)
 reads and writes the OS registration itself, and an enabled registration is
 refreshed to the running executable at each launch. Default: off. Enable it only

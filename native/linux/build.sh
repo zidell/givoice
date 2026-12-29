@@ -8,12 +8,13 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 mkdir -p "$output"
-updater=()
+realtime=(--manifest-path "$root/native/shared/realtime/Cargo.toml" --release --locked --target-dir "$output/realtime")
+updater=("$output/realtime/release/libgivoice_realtime.a" -ldl -pthread)
 if [[ -n "${GIVOICE_VERSION:-}" && "$(uname -m)" == x86_64 ]]; then
-  manifest="$root/native/shared/updater/Cargo.toml"
-  cargo build --manifest-path "$manifest" --release --locked --target-dir "$output/updater"
-  updater=(-DGIVOICE_UPDATER "$output/updater/release/libgivoice_updater.a" -ldl -pthread)
+  realtime+=(--features givoice-updater)
+  updater+=(-DGIVOICE_UPDATER)
 fi
+cargo build "${realtime[@]}"
 bash "$root/native/shared/audio/build.sh" "$output"
 python3 "$root/native/linux/vendor/atspi-runtime/build.py" "$output/atspi" --bridge
 settings_sources=("$root/native/linux/src/settings.c" "$root/native/linux/vendor/tomlc17/tomlc17.c")

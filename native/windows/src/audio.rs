@@ -71,7 +71,7 @@ pub struct Recording {
 }
 
 impl Recording {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(live: Option<givoice_realtime::Input>) -> Result<Self, String> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("마이크를 찾을 수 없습니다")?;
@@ -158,7 +158,7 @@ impl Recording {
         }
         .map_err(|e| audio_error("build_stream", e))?;
         let path = crate::debug_log::new_recording_path().map_err(|e| audio_error("wav_directory", e))?;
-        let writer = thread::spawn(move || write_wav(receiver, sample_rate, path));
+        let writer = thread::spawn(move || write_capture(receiver, sample_rate, path, live));
         if let Err(error) = stream.play() {
             drop(stream);
             drop(sender);
@@ -206,10 +206,17 @@ impl Drop for Recording {
     }
 }
 
-fn write_wav(
+#[cfg(test)]
+fn write_wav(receiver: mpsc::Receiver<Vec<i16>>, rate: u32, path: PathBuf)
+    -> Result<(PathBuf, Option<UploadStream>), String> {
+    write_capture(receiver, rate, path, None)
+}
+
+fn write_capture(
     receiver: mpsc::Receiver<Vec<i16>>,
     input_rate: u32,
     path: PathBuf,
+    live: Option<givoice_realtime::Input>,
 ) -> Result<(PathBuf, Option<UploadStream>), String> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -222,7 +229,7 @@ fn write_wav(
     let mut phase = 0u64;
     let mut sum = 0i64;
     let mut count = 0i64;
-    let mut upload = UploadStream::new();
+    let mut upload = if live.is_none() { UploadStream::new() } else { None };
     let mut converted = Vec::new();
     for chunk in receiver {
         converted.clear();
@@ -246,6 +253,10 @@ fn write_wav(
         }
         // Encode on this writer thread, never in the audio callback. A failed
         // stream is dropped; the saved WAV is then prepared after stopping.
+        if let Some(input) = &live {
+            let bytes: Vec<u8> = converted.iter().flat_map(|x| x.to_le_bytes()).collect();
+            input.push(&bytes);
+        }
         if upload.as_mut().is_some_and(|stream| !stream.push(&converted)) {
             crate::debug_log::log(|| "upload stream failed; WAV preparation will be used".into());
             upload = None;

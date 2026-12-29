@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "spectrum.h"
 #include "core.h"
+#include "realtime.h"
 #include "../../shared/audio/include/givoice_audio.h"
 #include "portal.h"
 #include "input.h"
@@ -47,6 +48,10 @@ typedef struct {
     char *config_dir, *logs_dir, *wav;
     FILE *file;
     GvUploadStream *upload; // Encodes while recording; NULL falls back to the WAV.
+    GvLive *live;
+    char *live_written;
+    guint live_timer;
+    gboolean live_paste;
     guint32 bytes;
     gint64 started;
     guint timer;
@@ -475,6 +480,8 @@ static gboolean send_key(int symbol, gboolean pressed) {
 typedef struct {
     Settings settings;
     char *path, *text;
+    GvLive *live;
+    char *written;
     GvUploadStream *upload;
     GError *error;
     GCancellable *cancel;
@@ -488,6 +495,8 @@ static void job_free(void *data) {
         return;
     settings_clear(&j->settings);
     g_free(j->path);
+    gv_live_free(j->live);
+    g_free(j->written);
     gv_stream_free(j->upload);
     g_free(j->text);
     g_clear_error(&j->error);
@@ -511,12 +520,19 @@ static gboolean maybe_start_next_turn(void) {
     return TRUE;
 }
 static void finish_paste(gboolean success) {
+    gboolean failed_live = app.live_paste && !success;
+    app.live_paste = FALSE;
     release_paste_keys();
     debug_log(success ? "automatic input completed" : "automatic input failed");
     g_clear_pointer(&app.paste_steps, g_ptr_array_unref);
     app.paste_timer = 0;
     app.paste_index = 0;
     app.pasting_text = FALSE;
+    if (failed_live) {
+        cancel_action(NULL, NULL);
+        set_status("실시간 입력 중단 · 입력칸을 확인하세요");
+        return;
+    }
     if (!success) app.continue_turn = app.restart_after_paste = FALSE;
     if (success && maybe_start_next_turn()) return;
     if (app.state != RECORDING && app.state != CONNECTING) {
@@ -535,7 +551,7 @@ static gboolean paste_tick(void *user) {
         set_status("API 키 입력 중이라 자동 입력을 중지했습니다. 전사 결과 탭에서 확인하세요.");
         return G_SOURCE_REMOVE;
     }
-    if ((app.state == RECORDING || app.state == CONNECTING) && !app.paste_key_phase)
+    if ((app.state == RECORDING || app.state == CONNECTING) && !app.paste_key_phase && !app.live_paste)
         return G_SOURCE_CONTINUE;
     if (app.portal.keyboard_pending)
         return G_SOURCE_CONTINUE;
@@ -583,6 +599,34 @@ static gboolean paste_tick(void *user) {
         app.pasting_text = FALSE;
         ++app.paste_index;
     }
+    return G_SOURCE_CONTINUE;
+}
+static gboolean live_tick(void *unused) {
+    (void)unused;
+    if (gv_live_failed(app.live)) {
+        app.live_timer = 0;
+        cancel_action(NULL, NULL);
+        set_status("실시간 전사 연결 실패 · 모델과 API 키를 확인하세요");
+        return G_SOURCE_REMOVE;
+    }
+    if (app.paste_steps || app.trigger_down || app.state != RECORDING) return G_SOURCE_CONTINUE;
+    char *raw = gv_live_partial(app.live);
+    if (!raw) return G_SOURCE_CONTINUE;
+    g_autofree char *text = live_prefix(raw, app.recording_settings.replacements);
+    gv_live_release(raw);
+    if (!app.from_shortcut) {
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
+        return G_SOURCE_CONTINUE;
+    }
+    // Never replace previously pasted words: they may already have been edited.
+    if (!g_str_has_prefix(text, app.live_written) || !strcmp(text, app.live_written))
+        return G_SOURCE_CONTINUE;
+    app.paste_steps = paste_segments(text + strlen(app.live_written));
+    app.paste_index = 0;
+    app.live_paste = TRUE;
+    app.paste_timer = g_timeout_add(45, paste_tick, NULL);
+    g_free(app.live_written);
+    app.live_written = g_steal_pointer(&text);
     return G_SOURCE_CONTINUE;
 }
 static void update_last_result_item(void) {
@@ -648,13 +692,18 @@ static void deliver(Job *j) {
     g_free(app.last_result);
     app.last_result = g_strdup(text);
     update_last_result_item();
+    if (j->written && !g_str_has_prefix(text, j->written)) {
+        app.continue_turn = FALSE;
+        set_status("이미 입력한 부분이 수정되어 전송을 보류했습니다. 전사 결과를 확인하세요.");
+        return;
+    }
     if (j->paste && app.portal.keyboard) {
         gboolean send = j->settings.auto_send;
         app.restart_after_paste = resume;
         debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
         g_autofree char *with_enter =
-            g_strconcat(text, send ? "[enter]" : "", NULL);
+            g_strconcat(text + (j->written ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
@@ -692,6 +741,7 @@ static void process_results(void) {
     maybe_start_next_turn();
 }
 static void cancel_jobs(void) {
+    app.live_paste = FALSE;
     release_paste_keys();
     for (GList *node = app.jobs.head; node; node = node->next)
         g_cancellable_cancel(((Job *)node->data)->cancel);
@@ -705,10 +755,19 @@ static void cancel_jobs(void) {
         set_state(IDLE);
     process_results();
 }
+static gboolean live_cancelled(void *c) { return g_cancellable_is_cancelled(c); }
 static void transcribe_worker(GTask *task, void *source, void *data, GCancellable *cancel) {
     (void)source;
     Job *j = data;
     GError *error = NULL;
+    if (j->live) {
+        char *raw = gv_live_finish(j->live, live_cancelled, cancel);
+        if (raw) {
+            g_task_return_pointer(task, clean_text(raw), g_free);
+            gv_live_release(raw);
+        } else g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "실시간 전사 실패 · 이미 입력된 내용을 확인하세요");
+        return;
+    }
     char *text = transcribe_upload(j->path, j->upload, &j->settings, cancel, &error);
     if (text)
         g_task_return_pointer(task, text, g_free);
@@ -790,6 +849,7 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
         ok = fwrite(data, 1, size, app.file) == size;
         if (ok)
             app.bytes += size;
+        if (ok && app.live) gv_live_push(app.live, data, size);
         if (ok && app.upload && gv_stream_push(app.upload, data, size) < 0) {
             debug_log("upload stream failed; WAV preparation will be used");
             g_clear_pointer(&app.upload, gv_stream_free);
@@ -861,6 +921,11 @@ static void start_recording(gboolean from_shortcut) {
 static void start_recording_with_sound(gboolean from_shortcut, gboolean play_start_sound) {
     if (app.state == RECORDING || app.state == CONNECTING)
         return;
+    const char *model = live_model(&app.settings);
+    if (model && (app.paste_steps || !g_queue_is_empty(&app.jobs))) {
+        set_status("이전 입력이 끝나면 다시 녹음하세요.");
+        return;
+    }
     app.toggle_recording = FALSE;
     if (!provider_from_key(app.settings.api_key)) {
         set_status("설정에서 API 키를 입력하고 저장하세요");
@@ -902,7 +967,12 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     settings_copy(&app.recording_settings, &app.settings);
     app.bytes = 0;
     gv_stream_free(app.upload);
-    app.upload = gv_stream_new();
+    app.upload = model ? NULL : gv_stream_new();
+    if (model) {
+        app.live = gv_live_new(model, app.settings.api_key, app.settings.language);
+        app.live_written = g_strdup("");
+        app.live_timer = g_timeout_add(100, live_tick, NULL);
+    }
     app.started = g_get_monotonic_time();
     debug_log("recording started");
     if (play_start_sound && app.settings.sound_volume > 0)
@@ -953,7 +1023,14 @@ static void stop_recording(StopReason reason) {
     }
     // Only a completed, non-cancelled recording hands its stream to a job.
     GvUploadStream *upload = g_steal_pointer(&app.upload);
+    if (app.live_timer) {
+        g_source_remove(app.live_timer);
+        app.live_timer = 0;
+    }
     if (!ok || cancel || app.bytes < 9600) {
+        g_clear_pointer(&app.live, gv_live_free);
+        g_clear_pointer(&app.live_written, g_free);
+        if (app.live_paste) cancel_jobs();
         g_clear_pointer(&upload, gv_stream_free);
         settings_clear(&app.recording_settings);
         app.recording_settings = (Settings){0};
@@ -980,6 +1057,8 @@ static void stop_recording(StopReason reason) {
     app.recording_settings = (Settings){0};
     j->path = g_strdup(app.wav);
     j->upload = upload;
+    j->live = g_steal_pointer(&app.live);
+    j->written = g_steal_pointer(&app.live_written);
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;
@@ -1006,6 +1085,10 @@ static void model_job_free(void *user) {
 static void selected_model(GtkComboBox *widget, void *user) {
     (void)user;
     const char *id = gtk_combo_box_get_active_id(widget);
+    gboolean live = id && (!strcmp(id, "gpt-live-transcribe") || !strcmp(id, "scribe_v3_live") ||
+                           !strcmp(id, "scribe_v2_realtime"));
+    gtk_widget_set_tooltip_text(GTK_WIDGET(widget), live ?
+        "실시간 전사 · 녹음 중 음성 전송 및 입력 · 취소해도 입력한 글자는 남습니다" : NULL);
     if (app.no_verbatim)
         gtk_widget_set_sensitive(app.no_verbatim, app.model_provider == PROVIDER_ELEVENLABS && id &&
                                                       supports_no_verbatim(id));
@@ -1019,10 +1102,19 @@ static void populate_models(Provider p, char *const *names) {
     g_autofree char *keep = g_strdup(chosen);
     g_signal_handler_block(app.model, app.model_changed_handler);
     gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(app.model));
-    for (int i = 0; names[i]; i++)
+    const char *extra[] = {"gpt-live-transcribe", "scribe_v3_live", "scribe_v2_realtime"};
+    int recorded = 0;
+    for (int i = 0; names[i]; i++) {
+        if (!strcmp(names[i], extra[0]) || !strcmp(names[i], extra[1]) || !strcmp(names[i], extra[2])) continue;
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app.model), names[i], names[i]);
+        recorded++;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (p != (i == 0 ? PROVIDER_OPENAI : PROVIDER_ELEVENLABS)) continue;
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app.model), extra[i], extra[i]);
+    }
     if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(app.model), keep))
-        gtk_combo_box_set_active(GTK_COMBO_BOX(app.model), 0);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(app.model), recorded ? 0 : -1);
     g_signal_handler_unblock(app.model, app.model_changed_handler);
     selected_model(GTK_COMBO_BOX(app.model), NULL);
 }

@@ -457,8 +457,8 @@ gboolean settings_save(const Settings *s, const char *dir, GError **error) {
         s->no_verbatim ? "true" : "false", s->mute_during_recording ? "true" : "false", s->sound_volume);
     append_string(out, "overlay_position", s->overlay_position,
         "Widget: hidden; top_left, top_center, top_right, center, bottom_left, bottom_center, bottom_right. Prefix minimal_ for a compact dot/time widget near screen edges. Default bottom_center.");
-    append_string(out, "openai_model", s->models[1], "OpenAI model name, default gpt-4o-mini-transcribe on Linux.");
-    append_string(out, "elevenlabs_model", s->models[2], "ElevenLabs model name, default scribe_v3.");
+    append_string(out, "openai_model", s->models[1], "OpenAI default gpt-4o-mini-transcribe on Linux. gpt-live-transcribe streams during recording.");
+    append_string(out, "elevenlabs_model", s->models[2], "ElevenLabs default scribe_v3. scribe_v3_live and scribe_v2_realtime stream during recording.");
     append_string(out, "groq_model", s->models[3], "Groq model name, default whisper-large-v3-turbo.");
     g_string_append_printf(out,
         "\n# Linux-only app-managed shortcut authorization state. Boolean, default false; do not edit to grant permissions.\nshortcuts_enabled = %s\n",

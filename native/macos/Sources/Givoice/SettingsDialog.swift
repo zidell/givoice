@@ -388,6 +388,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
                 if provider == .elevenLabs {
                     model.addItems(withTitles: ModelCatalog.scribeModels.filter { $0 != selected })
                 }
+                model.addItems(withTitles: provider.liveModels.filter { $0 != selected })
                 model.selectItem(at: 0)
             }
         }
@@ -433,6 +434,12 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     @objc private func modelSelectionChanged(_ sender: Any?) {
         if let shownProvider, let selected = model.titleOfSelectedItem {
             selectedModels[shownProvider] = selected
+            let notice = "실시간 전사 · 녹음 중 음성 전송 및 입력 · 취소해도 입력한 글자는 남습니다"
+            if shownProvider.liveModels.contains(selected) {
+                modelHint.stringValue = notice
+            } else if modelHint.stringValue == notice {
+                modelHint.stringValue = ""
+            }
         }
         updateNoVerbatim()
     }
@@ -475,15 +482,15 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             switch result {
             case .success(let models):
                 let previous = self.model.titleOfSelectedItem
-                var displayedModels = models
-                if preserveCurrentModel, let previous, !models.contains(previous) {
+                var displayedModels = models.filter { !provider.liveModels.contains($0) } + provider.liveModels
+                if preserveCurrentModel, let previous, !displayedModels.contains(previous) {
                     displayedModels.insert(previous, at: 0)
                 }
                 self.model.removeAllItems()
                 self.model.addItems(withTitles: displayedModels)
                 if let previous, displayedModels.contains(previous) { self.model.selectItem(withTitle: previous) }
                 else { self.model.selectItem(at: 0) }
-                self.modelHint.stringValue = "전사 모델 \(models.count)개"
+                self.modelHint.stringValue = "전사 모델 \(displayedModels.count)개"
                 self.modelHint.textColor = .secondaryLabelColor
                 self.modelSelectionChanged(nil)
             case .failure(let error):

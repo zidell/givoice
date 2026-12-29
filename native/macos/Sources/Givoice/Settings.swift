@@ -161,6 +161,7 @@ struct Settings {
             "mute_during_recording = \(muteDuringRecording)",
             "recording_start_sound_volume = \(recordingStartSoundVolume)",
             "overlay_position = \(jsonString(overlayPosition))",
+            "# gpt-live-transcribe, scribe_v3_live and scribe_v2_realtime stream audio during recording.",
             "openai_model = \(jsonString(openAIModel))",
             "elevenlabs_model = \(jsonString(elevenLabsModel))",
             "groq_model = \(jsonString(groqModel))",
@@ -233,13 +234,13 @@ extension Settings {
         }
     }
 
-    func applyingReplacements(to text: String) -> String {
+    func applyingReplacements(to text: String, complete: Bool = true) -> String {
         func key(_ value: String) -> String {
             value.filter { !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains($0) }
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
         let rules = replacements.compactMap { Rule($0) }
-        if rules.contains(where: { $0.command }) {
+        if complete && rules.contains(where: { $0.command }) {
             let spoken = key(text)
             for rule in rules where rule.command && !spoken.isEmpty {
                 if rule.from.split(separator: ",").contains(where: { key(String($0)) == spoken }) {

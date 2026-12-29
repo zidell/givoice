@@ -81,10 +81,10 @@ static char *command_key(const char *text) {
     return g_string_free(key, FALSE);
 }
 
-char *apply_replacements(const char *text, const char *rules) {
+static char *replace_text(const char *text, const char *rules, gboolean final) {
     g_auto(GStrv) lines = g_strsplit(rules, "\n", -1);
     g_autofree char *spoken = NULL;
-    for (int i = 0; lines[i]; i++) {
+    for (int i = 0; final && lines[i]; i++) {
         if (!strstr(lines[i], "==>"))
             continue;
         g_autofree char *copy = g_strdup(lines[i]);
@@ -114,6 +114,18 @@ char *apply_replacements(const char *text, const char *rules) {
         result = g_strjoinv(to, parts);
     }
     return result;
+}
+char *apply_replacements(const char *text, const char *rules) {
+    return replace_text(text, rules, TRUE);
+}
+char *live_prefix(const char *raw, const char *rules) {
+    g_autofree char *clean = clean_text(raw);
+    char *text = replace_text(clean, rules, FALSE);
+    // Keep the unfinished word and key tokens out of the editor until confirmed.
+    char *end = strrchr(text, ' ');
+    if (!end || strchr(text, '[')) *text = 0;
+    else *end = 0;
+    return text;
 }
 static void le16(unsigned char *p, guint16 n) {
     p[0] = n;

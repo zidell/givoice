@@ -21,7 +21,7 @@ It stores verified executables under `$XDG_DATA_HOME/givoice/updates/linux`
 (default `~/.local/share/givoice/updates/linux`). The next launch uses the newest
 working version. The original DEB and its private accessibility libraries stay
 installed. Upgrade the DEB to update system integration or those libraries.
-Versioned amd64 builds (`GIVOICE_VERSION=X.Y.Z`) require stable Rust and Cargo.
+All source builds require stable Rust and Cargo for streaming transcription.
 Unversioned development builds stay on local code.
 
 To build from source:

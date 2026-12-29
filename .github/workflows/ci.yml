@@ -18,7 +18,7 @@ jobs:
       - name: Build native app
         run: swift build --package-path native/macos
       - name: Test public model discovery and voice commands
-        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases'
+        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases|LiveTranscriptionTests|RecordingUploadStreamTests'
 
   windows-test:
     name: Windows tests

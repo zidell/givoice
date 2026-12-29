@@ -298,13 +298,26 @@ impl Settings {
         self.transcription_engine.provider(&self.api_key)
     }
 
+    pub fn live_model(&self) -> Option<&str> {
+        match self.provider()? {
+            Provider::OpenAi if self.openai_model == givoice_realtime::OPENAI => Some(&self.openai_model),
+            Provider::ElevenLabs if givoice_realtime::SCRIBE.contains(&self.elevenlabs_model.as_str()) =>
+                Some(&self.elevenlabs_model),
+            _ => None,
+        }
+    }
+
     pub fn apply_replacements(&self, text: &str) -> String {
+        self.replace_text(text, true)
+    }
+
+    pub fn replace_text(&self, text: &str, complete: bool) -> String {
         fn key(value: &str) -> String {
             value.chars().filter(|c| !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains(*c))
                 .collect::<String>().trim().to_lowercase()
         }
         let rules = self.replacements.iter().filter_map(|line| Rule::parse(line));
-        if rules.clone().any(|rule| rule.command) {
+        if complete && rules.clone().any(|rule| rule.command) {
             let spoken = key(text);
             for rule in rules.clone().filter(|rule| rule.command) {
                 if !spoken.is_empty() && rule.from.split(',').any(|alias| key(alias) == spoken) {
@@ -534,6 +547,24 @@ mod tests {
         assert_eq!(settings.apply_replacements("a,b"), "x,y");
         assert_eq!(settings.apply_replacements("a"), "a");
         assert_eq!(settings.apply_replacements("clear all"), "clear all");
+    }
+
+    #[test]
+    fn realtime_only_for_matching_engines() {
+        use super::Engine;
+        let mut value = Settings::default();
+        value.transcription_engine = Engine::OpenAi;
+        assert_eq!(value.live_model(), None);
+        value.openai_model = "gpt-live-transcribe".into();
+        assert_eq!(value.live_model(), Some("gpt-live-transcribe"));
+        value.transcription_engine = Engine::ElevenLabs;
+        value.elevenlabs_model = "scribe_v3_live".into();
+        assert_eq!(value.live_model(), Some("scribe_v3_live"));
+        value.transcription_engine = Engine::Groq;
+        assert_eq!(value.live_model(), None);
+        value.replacements = vec!["전체 ==> /all".into(), "지보이스 => Givoice".into()];
+        assert_eq!(value.replace_text("전체", false), "전체");
+        assert_eq!(value.replace_text("지보이스", false), "Givoice");
     }
 
     #[test]

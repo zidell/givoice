@@ -8,6 +8,7 @@ name = "Givoice"
 path = "src/main.rs"
 
 [dependencies]
+givoice-realtime = { path = "../shared/realtime" }
 givoice-updater = { path = "../shared/updater" }
 cpal = "0.15.3"
 hound = "3.5"

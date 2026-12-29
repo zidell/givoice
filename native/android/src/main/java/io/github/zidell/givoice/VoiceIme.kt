@@ -84,13 +84,17 @@ class VoiceIme : InputMethodService() {
     private lateinit var backspace: BackspaceButton
     private val keyLog = EventThrottle()
     private var recorder: AudioCapture? = null
+    private var live: LiveSession? = null
+    private var liveInput: android.view.inputmethod.InputConnection? = null
+    private var resumeLive = false
     private var finishing = false
     private var editCount = 0
     private var busy = false
     private var offline = false
     private data class Request(
         val provider: Provider, val words: Vocabulary, val local: Boolean,
-        val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>
+        val model: ModelChoice, val autoSend: Boolean, val encoded: Future<ByteArray>,
+        val stream: LiveSession? = null
     )
     private val waiting = ArrayDeque<Request>()
     private var pending: Request? = null
@@ -170,6 +174,7 @@ class VoiceIme : InputMethodService() {
         mic.cancelRecording = ::abort
         backspace = BackspaceButton(this).apply { showKey(BarKey.DELETE) }
         key(backspace) {
+            live?.draft?.userEdit()
             editCount++
             logKey(deleteOne())
         }
@@ -268,7 +273,12 @@ class VoiceIme : InputMethodService() {
         if (!::mic.isInitialized) return
         val running = recorder != null
         val mode = if (running) BarMode.RECORDING else BarMode.IDLE
-        bar.arrange(mode.read(prefs), controls)
+        val order = mode.read(prefs).toMutableList()
+        if (running && live != null) {
+            val slot = order.indexOf(BarKey.EMPTY)
+            if (slot >= 0) order[slot] = BarKey.DELETE
+        }
+        bar.arrange(order, controls)
         val send = supportsSend()
         enter.showKey(if (running || send) BarKey.SEND else BarKey.ENTER)
         if (send && !running) enter.contentDescription = "전송"
@@ -352,6 +362,56 @@ class VoiceIme : InputMethodService() {
 
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
+    private fun writeLive(stream: LiveSession, text: String, final: Boolean): Boolean {
+        val input = liveInput ?: return false
+        if (live !== stream || currentInputConnection !== input || !isInputViewShown ||
+            !power.isInteractive || password(currentInputEditorInfo?.inputType ?: return false)) return false
+        val draft = stream.draft
+        val before = input.getTextBeforeCursor(draft.written.length.coerceIn(1, 128), 0)?.toString()
+        val readable = before != null && (draft.written.isEmpty() || before.endsWith(draft.written.takeLast(128)))
+        val terminal = currentInputEditorInfo.inputType == InputType.TYPE_NULL ||
+            currentInputEditorInfo.packageName == "com.termux"
+        if (!terminal && !draft.edited && !readable && draft.written.isNotEmpty() && before != null)
+            return false
+        return draft.update(text, final, readable && !terminal) { remove, append, first ->
+            if (remove > 128 && input.getTextBeforeCursor(remove, 0)?.toString() != draft.written.takeLast(remove)) return@update false
+            if (remove > 0 && (!readable || !input.getSelectedText(0).isNullOrEmpty())) return@update false
+            input.beginBatchEdit()
+            try {
+                (remove == 0 || input.deleteSurroundingText(remove, 0)) &&
+                    (append.isEmpty() || input.commitText(if (first) spacedText(before, append) else append, 1))
+            } finally { input.endBatchEdit() }
+        }
+    }
+
+    private fun beginLive(provider: Provider, model: ModelChoice): LiveSession {
+        val words = prefs.vocabulary()
+        val session = generation
+        liveInput = checkNotNull(currentInputConnection)
+        lateinit var stream: LiveSession
+        stream = LiveSession(provider, model, words) { raw ->
+            main.post {
+                if (live !== stream || generation != session || recorder == null) return@post
+                val value = runCatching { words.applyTo(raw, provider, final = false) }.getOrNull()
+                if (value == null || !writeLive(stream, value, false)) {
+                    abort()
+                    message("입력칸이 바뀌어 실시간 전사를 멈췄습니다")
+                }
+            }
+        }
+        live = stream
+        stream.result.whenComplete { _, error ->
+            if (error != null) main.post {
+                if (live === stream && recorder != null) {
+                    abort()
+                    message("실시간 연결 실패 · 모델과 키를 확인하세요")
+                }
+            }
+        }
+        stream.start(prefs.token(provider))
+        return stream
+    }
+
     private fun startRecording(continuous: Boolean = false) {
         if (!power.isInteractive || (busy && !continuous) || recorder != null || password(currentInputEditorInfo?.inputType ?: 0)) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -370,7 +430,10 @@ class VoiceIme : InputMethodService() {
             // AudioRecord initialization can block the UI thread on a cold microphone.
             if (!continuous) cues.started()
             Diagnostics.record(this, Event.START)
-            recorder = AudioCapture().apply { start() }
+            val provider = prefs.provider
+            val model = prefs.model(provider)
+            val stream = if (!offline && model.id in provider.liveModels()) beginLive(provider, model) else null
+            recorder = AudioCapture(stream).apply { start() }
             main.post(meter)
             main.postDelayed(timeout, prefs.recordingMinutes * 60_000L)
             render()
@@ -399,18 +462,22 @@ class VoiceIme : InputMethodService() {
         val encoded = runCatching { device.stop() }.getOrNull()
         recorder = null
         if (encoded == null) {
+            abort()
             Diagnostics.record(this, Event.AUDIO_ERROR)
             render()
             message("녹음이 너무 짧거나 중단되었습니다")
             return
         }
-        val provider = prefs.provider
-        val request = Request(provider, prefs.vocabulary(), offline, prefs.model(provider),
-            continuous || prefs.data.getBoolean("auto_send", false), encoded)
+        val stream = live
+        val provider = stream?.provider ?: prefs.provider
+        val request = Request(provider, stream?.words ?: prefs.vocabulary(), offline, stream?.model ?: prefs.model(provider),
+            continuous || prefs.data.getBoolean("auto_send", false), encoded, stream)
+        if (stream != null) resumeLive = continuous
         if (busy || pending != null) {
             waiting.addLast(request)
             render()
         } else submit(request)
+        if (stream != null) return
         if (continuous && pending == null && waiting.size < 3) startRecording(continuous = true)
         else if (continuous) message("전송 대기 중 · 녹음을 멈췄습니다")
     }
@@ -430,11 +497,12 @@ class VoiceIme : InputMethodService() {
                 val bytes = request.encoded.get()
                 check(generation == session)
                 // Offline UI tests intentionally simulate transcription even on a silent emulator.
-                if (!local && bytes.isEmpty()) return@runCatching null
+                if (!local && request.stream == null && bytes.isEmpty()) return@runCatching null
                 check(power.isInteractive && !exchange.cancelled)
                 Diagnostics.record(this, Event.REQUEST)
                 if (simulateFailure) throw ServiceFailure(503)
-                val raw = if (local) "Givoice 테스트"
+                val raw = if (request.stream != null) request.stream.result.get(20, java.util.concurrent.TimeUnit.SECONDS)
+                    else if (local) "Givoice 테스트"
                     else provider.transcribe(bytes, prefs.token(provider), words, request.model, exchange)
                 words.applyTo(raw, provider).also { replaced ->
                     if (generation == session && !exchange.cancelled)
@@ -446,7 +514,7 @@ class VoiceIme : InputMethodService() {
                 val current = generation == session && power.isInteractive && isInputViewShown &&
                     !password(currentInputEditorInfo?.inputType ?: 0)
                 val error = result.exceptionOrNull()
-                if (current && error != null && retryable(error)) pending = request
+                if (current && error != null && request.stream == null && retryable(error)) pending = request
                 if (generation != session) return@post
                 busy = false
                 render()
@@ -462,8 +530,18 @@ class VoiceIme : InputMethodService() {
                 }
                 val input = currentInputConnection
                 val editsAtCommit = editCount
-                val chat = if (request.autoSend && !text.isNullOrBlank()) chatPackage() else null
+                val sendResult = request.autoSend && request.stream?.draft?.edited != true
+                val chat = if (sendResult && !text.isNullOrBlank()) chatPackage() else null
                 val field = chat?.let { runCatching { ChatSend.focused(it) }.getOrNull() }
+                val inserted = if (request.stream != null) {
+                    val ok = text != null && writeLive(request.stream, text, true)
+                    live = null
+                    liveInput = null
+                    request.stream.cancel()
+                    ok
+                } else if (!text.isNullOrBlank()) input?.commitText(spacedText(input.getTextBeforeCursor(1, 0), text), 1) == true
+                    else false
+                if (!text.isNullOrBlank()) Diagnostics.record(this, if (inserted) Event.INPUT else Event.INPUT_FAILED)
                 when {
                     pending != null -> message(if (recorder == null) "전송 실패 · 다시 전송하거나 ×로 삭제하세요"
                         else "이전 전송 실패 · 현재 녹음을 마친 뒤 다시 전송하세요")
@@ -471,13 +549,10 @@ class VoiceIme : InputMethodService() {
                     error != null -> message("인식 실패 · 녹음 상태와 네트워크를 확인하세요")
                     text == null -> if (recorder == null) message("말소리가 없어 전송하지 않았습니다")
                     text.isBlank() -> message("인식된 말이 없습니다")
-                    input?.commitText(spacedText(input.getTextBeforeCursor(1, 0), text), 1)?.also {
-                        Diagnostics.record(this, if (it) Event.INPUT else Event.INPUT_FAILED)
-                    } != true -> {
-                        if (input == null) Diagnostics.record(this, Event.INPUT_FAILED)
+                    !inserted || input == null -> {
                         message("입력하지 못했습니다")
                     }
-                    request.autoSend && field == null && generation == session && currentInputConnection === input -> {
+                    sendResult && field == null && generation == session && currentInputConnection === input -> {
                         // Some editors accept SEND immediately but enable their send action
                         // only after the next layout. Never dispatch twice.
                         busy = true
@@ -503,6 +578,7 @@ class VoiceIme : InputMethodService() {
                             if (generation != session) return@postDelayed
                             busy = false
                             render()
+                            resumeAfterLive(ready)
                             if (waiting.isNotEmpty()) submit(waiting.removeFirst())
                         }, autoSendDelayMs(standardSend = send))
                         return@post
@@ -529,6 +605,7 @@ class VoiceIme : InputMethodService() {
                                 }
                                 busy = false
                                 render()
+                                resumeAfterLive(outcome != ChatSend.Result.HOLD)
                                 if (waiting.isNotEmpty()) submit(waiting.removeFirst())
                             }
                         }
@@ -536,11 +613,18 @@ class VoiceIme : InputMethodService() {
                         return@post
                     }
                 }
+                if (request.stream != null) resumeLive = false
                 if (session == generation && pending == null && waiting.isNotEmpty()) {
                     submit(waiting.removeFirst())
                 }
             }
         }
+    }
+
+    private fun resumeAfterLive(sent: Boolean) {
+        if (!resumeLive) return
+        resumeLive = false
+        if (sent) startRecording(continuous = true)
     }
 
     private fun abort() {
@@ -552,6 +636,10 @@ class VoiceIme : InputMethodService() {
         generation++
         main.removeCallbacksAndMessages(null)
         finishing = false
+        live?.cancel()
+        live = null
+        liveInput = null
+        resumeLive = false
         worker.cancel()
         waiting.clear()
         pending = null
