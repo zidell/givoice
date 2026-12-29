@@ -2,6 +2,15 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
+    func testCorrectionGuards() {
+        let text = "🍎 사과"
+        let caret = CFRange(location: 8, length: 0)
+        XCTAssertTrue(LiveEditor.owns(start: 3, caret: caret, written: text, current: text))
+        XCTAssertFalse(LiveEditor.owns(start: 2, caret: caret, written: text, current: text))
+        XCTAssertFalse(LiveEditor.owns(start: 3, caret: caret, written: text, current: "🍎 사탕"))
+        XCTAssertFalse(LiveEditor.owns(start: 3, caret: CFRange(location: 8, length: 1), written: text, current: text))
+    }
+
     func testLiveSelectionAndCorrections() {
         var settings = Settings()
         settings.transcriptionEngine = "openai"

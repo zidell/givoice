@@ -25,7 +25,7 @@ if [[ "${1:-}" == --paste || "${1:-}" == --turn ]]; then
   fixture=paste_smoke
   artifact=paste-smoke
   if [[ "${1:-}" == --turn ]]; then fixture=turn_test; artifact=turn-test; fi
-  read -r -a paste_cflags <<< "$(pkg-config --cflags gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
+  read -r -a paste_cflags <<< "$(pkg-config --cflags atspi-2 gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
   read -r -a paste_libs <<< "$(pkg-config --libs gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
   python3 "$root/native/linux/embed_sounds.py" "$output/sounds.h"
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${paste_cflags[@]}" -I"$output" \
@@ -55,7 +55,7 @@ read -r -a libs <<< "$(pkg-config --libs gio-2.0 libcurl json-glib-1.0)"
   "$root/native/linux/tests/transcribe_fixture.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" -o "$output/transcribe-fixture" ${LDFLAGS:-} "${libs[@]}" -lm
 python3 "$root/native/linux/tests/http_test.py" "$output/transcribe-fixture"
 if [[ "${1:-}" == --desktop ]]; then
-  read -r -a desktop_cflags <<< "$(pkg-config --cflags gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
+  read -r -a desktop_cflags <<< "$(pkg-config --cflags atspi-2 gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
   read -r -a desktop_libs <<< "$(pkg-config --libs gtk+-3.0 ayatana-appindicator3-0.1 libpulse-mainloop-glib libpulse-simple libcurl json-glib-1.0 gio-unix-2.0)"
   python3 "$root/native/linux/embed_sounds.py" "$output/sounds.h"
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${desktop_cflags[@]}" -I"$output" \

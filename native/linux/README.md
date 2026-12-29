@@ -27,7 +27,7 @@ Unversioned development builds stay on local code.
 To build from source:
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-3-dev \
+sudo apt install build-essential pkg-config libatspi2.0-dev libgtk-3-dev \
   libayatana-appindicator3-dev libpulse-dev libcurl4-openssl-dev libjson-glib-dev
 sudo apt install python3 ninja-build patch patchelf libdbus-1-dev libxml2-dev \
   libx11-dev libxtst-dev libxi-dev libxres-dev

@@ -2,6 +2,7 @@
 #include "spectrum.h"
 #include "core.h"
 #include "realtime.h"
+#include "live_editor.h"
 #include "../../shared/audio/include/givoice_audio.h"
 #include "portal.h"
 #include "input.h"
@@ -50,6 +51,9 @@ typedef struct {
     GvUploadStream *upload; // Encodes while recording; NULL falls back to the WAV.
     GvLive *live;
     char *live_written;
+    LiveEditor *live_editor, *paste_editor;
+    char *paste_expected, *send_expected;
+    gboolean paste_replace;
     guint live_timer;
     gboolean live_paste;
     guint32 bytes;
@@ -482,6 +486,7 @@ typedef struct {
     char *path, *text;
     GvLive *live;
     char *written;
+    LiveEditor *editor;
     GvUploadStream *upload;
     GError *error;
     GCancellable *cancel;
@@ -497,6 +502,7 @@ static void job_free(void *data) {
     g_free(j->path);
     gv_live_free(j->live);
     g_free(j->written);
+    editor_free(j->editor);
     gv_stream_free(j->upload);
     g_free(j->text);
     g_clear_error(&j->error);
@@ -519,7 +525,20 @@ static gboolean maybe_start_next_turn(void) {
     if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);
     return TRUE;
 }
+static void clear_editor_check(void) {
+    g_clear_pointer(&app.paste_editor, editor_free);
+    g_clear_pointer(&app.paste_expected, g_free);
+    g_clear_pointer(&app.send_expected, g_free);
+}
+static void check_before_paste(LiveEditor *editor, const char *written, gboolean replace) {
+    if (!editor) return;
+    editor->refs++;
+    app.paste_editor = editor;
+    app.paste_expected = g_strdup(written);
+    app.paste_replace = replace;
+}
 static void finish_paste(gboolean success) {
+    clear_editor_check();
     gboolean failed_live = app.live_paste && !success;
     app.live_paste = FALSE;
     release_paste_keys();
@@ -581,6 +600,18 @@ static gboolean paste_tick(void *user) {
     // a turn between *every* press and release, including Ctrl-down before V-down.
     // Sleeping after both presses cannot prevent a bare V from reaching the app.
     const guint paste_keys[] = {GDK_KEY_Control_L, GDK_KEY_v};
+    if (app.paste_editor && !app.paste_key_phase) {
+        if (!editor_prepare(app.paste_editor, app.paste_expected, app.paste_replace)) {
+            finish_paste(FALSE);
+            set_status("입력칸이 변경되어 실시간 입력과 전송을 중지했습니다.");
+            return G_SOURCE_REMOVE;
+        }
+        if (app.send_expected) {
+            g_free(app.paste_expected);
+            app.paste_expected = g_steal_pointer(&app.send_expected);
+            app.paste_replace = FALSE;
+        } else clear_editor_check();
+    }
     const guint *keys = segment->text ? paste_keys : segment->keys;
     guint count = segment->text ? G_N_ELEMENTS(paste_keys) : segment->n_keys;
     if (app.paste_key_phase < count) {
@@ -618,10 +649,11 @@ static gboolean live_tick(void *unused) {
         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
         return G_SOURCE_CONTINUE;
     }
-    // Never replace previously pasted words: they may already have been edited.
-    if (!g_str_has_prefix(text, app.live_written) || !strcmp(text, app.live_written))
+    gboolean replace = !g_str_has_prefix(text, app.live_written);
+    if (!*text || (replace && !app.live_editor) || !strcmp(text, app.live_written))
         return G_SOURCE_CONTINUE;
-    app.paste_steps = paste_segments(text + strlen(app.live_written));
+    check_before_paste(app.live_editor, app.live_written, replace);
+    app.paste_steps = paste_segments(replace ? text : text + strlen(app.live_written));
     app.paste_index = 0;
     app.live_paste = TRUE;
     app.paste_timer = g_timeout_add(45, paste_tick, NULL);
@@ -692,7 +724,8 @@ static void deliver(Job *j) {
     g_free(app.last_result);
     app.last_result = g_strdup(text);
     update_last_result_item();
-    if (j->written && !g_str_has_prefix(text, j->written)) {
+    gboolean replace = j->written && !g_str_has_prefix(text, j->written);
+    if (replace && (!j->editor || strchr(text, '['))) {
         app.continue_turn = FALSE;
         set_status("이미 입력한 부분이 수정되어 전송을 보류했습니다. 전사 결과를 확인하세요.");
         return;
@@ -702,8 +735,11 @@ static void deliver(Job *j) {
         app.restart_after_paste = resume;
         debug_log(send ? "automatic input queued with Enter" :
                                          "automatic input queued");
+        check_before_paste(j->editor, j->written, replace);
+        if (j->editor && send && !strchr(text, '[') && strcmp(text, j->written))
+            app.send_expected = g_strdup(text);
         g_autofree char *with_enter =
-            g_strconcat(text + (j->written ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
+            g_strconcat(text + (j->written && !replace ? strlen(j->written) : 0), send ? "[enter]" : "", NULL);
         app.paste_steps = paste_segments(with_enter);
         app.paste_index = 0;
         app.pasting_text = FALSE;
@@ -741,6 +777,7 @@ static void process_results(void) {
     maybe_start_next_turn();
 }
 static void cancel_jobs(void) {
+    clear_editor_check();
     app.live_paste = FALSE;
     release_paste_keys();
     for (GList *node = app.jobs.head; node; node = node->next)
@@ -971,6 +1008,7 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     if (model) {
         app.live = gv_live_new(model, app.settings.api_key, app.settings.language);
         app.live_written = g_strdup("");
+        app.live_editor = from_shortcut ? editor_capture() : NULL;
         app.live_timer = g_timeout_add(100, live_tick, NULL);
     }
     app.started = g_get_monotonic_time();
@@ -1030,6 +1068,7 @@ static void stop_recording(StopReason reason) {
     if (!ok || cancel || app.bytes < 9600) {
         g_clear_pointer(&app.live, gv_live_free);
         g_clear_pointer(&app.live_written, g_free);
+        g_clear_pointer(&app.live_editor, editor_free);
         if (app.live_paste) cancel_jobs();
         g_clear_pointer(&upload, gv_stream_free);
         settings_clear(&app.recording_settings);
@@ -1059,6 +1098,7 @@ static void stop_recording(StopReason reason) {
     j->upload = upload;
     j->live = g_steal_pointer(&app.live);
     j->written = g_steal_pointer(&app.live_written);
+    j->editor = g_steal_pointer(&app.live_editor);
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;

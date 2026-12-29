@@ -90,8 +90,12 @@ These additional choices are built in and account access can vary.
 Live mode applies local word replacements as text arrives. It skips upload
 prompts and filler-word options. Cancel stops future input and leaves text
 already inserted. Desktop shortcut dictation waits for shortcut release and
-holds the last word for revisions. If the final transcript changes earlier
-words, check the result before sending. Automatic Enter waits for completion.
+holds the last word for revisions. In compatible text fields, the app checks
+the focused control, caret and previously inserted text before selecting and
+replacing the current dictation. Changing that text or moving the caret stops
+automatic correction and sending. Editors without accessible text ranges
+(including some terminals) keep append-only input and hold a conflicting
+final result for review. Automatic Enter waits for completion.
 
 All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,

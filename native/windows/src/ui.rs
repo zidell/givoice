@@ -1,3 +1,4 @@
+use crate::live_editor::Editor;
 use crate::{
     audio::Recording,
     chime::Cue,
@@ -278,6 +279,7 @@ struct App {
     live: Option<givoice_realtime::Live>,
     live_target: HWND,
     live_written: String,
+    live_editor: Option<Editor>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
     recording_seconds_shown: Option<u64>,
@@ -316,7 +318,7 @@ impl App {
 
 struct Job {
     id: u64,
-    live: Option<(HWND, String)>,
+    live: Option<(HWND, String, Option<Editor>)>,
     submit: bool,
     generation: u64,
     cancelled: Arc<AtomicBool>,
@@ -485,6 +487,7 @@ pub fn run() -> Result<(), String> {
             live: None,
             live_target: ptr::null_mut(),
             live_written: String::new(),
+            live_editor: None,
             recording_started_at: None,
             recording_deadline: None,
             recording_seconds_shown: None,
@@ -900,6 +903,7 @@ unsafe extern "system" fn root_proc(
             } else if wparam == PASTE_TIMER {
                 KillTimer(hwnd, PASTE_TIMER);
                 if let Err(error) = run_paste_step(hwnd) {
+                    if app(hwnd).live.is_some() { cancel(hwnd); }
                     app(hwnd).continue_turn = false;
                     app(hwnd).restart_after_paste = false;
                     discard_paste(hwnd);
@@ -1328,9 +1332,11 @@ unsafe fn live_tick(hwnd: HWND) {
     // Do not synthesize Backspace over user edits or dispatch partial key tokens.
     let Some((prefix, _)) = text.rsplit_once(' ') else { return };
     if prefix.contains('[') { return; }
-    let Some(tail) = prefix.strip_prefix(app(hwnd).live_written.as_str()) else { return };
-    if tail.is_empty() { return; }
-    if paste(hwnd, tail, false).is_ok() {
+    let state = app(hwnd);
+    if prefix.is_empty() || prefix == state.live_written { return; }
+    if !prefix.starts_with(&state.live_written) && state.live_editor.is_none() { return; }
+    let context = (state.live_target, state.live_written.clone(), state.live_editor.clone());
+    if paste_live(hwnd, prefix, false, context).is_ok() {
         app(hwnd).live_written = prefix.to_owned();
     } else {
         cancel(hwnd);
@@ -1377,6 +1383,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
         Ok(recording) => {
             app(hwnd).live_target = GetForegroundWindow();
             app(hwnd).live_written.clear();
+            app(hwnd).live_editor = live.as_ref().and_then(|_| Editor::capture());
             app(hwnd).live = live;
             app(hwnd).recording = Some(recording);
             app(hwnd).recording_started_at = Some(Instant::now());
@@ -1489,7 +1496,10 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let cancelled = Arc::new(AtomicBool::new(false));
     app(hwnd).next_job += 1;
     let job = app(hwnd).next_job;
-    let context = live.as_ref().map(|_| (app(hwnd).live_target, mem::take(&mut app(hwnd).live_written)));
+    let context = live.as_ref().map(|_| {
+        let state = app(hwnd);
+        (state.live_target, mem::take(&mut state.live_written), state.live_editor.take())
+    });
     app(hwnd).jobs.push_back(Job {
         live: context,
         id: job,
@@ -1578,7 +1588,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     }
 }
 
-unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool, live: Option<(HWND, String)>) {
+unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool, live: Option<(HWND, String, Option<Editor>)>) {
     match result {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
@@ -1597,16 +1607,12 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool, live
             });
             app(hwnd).last_result = Some(text.clone());
             if resume { app(hwnd).restart_after_paste = true; }
-            let remaining = if let Some((target, written)) = live {
-                if target != GetForegroundWindow() || !text.starts_with(&written) {
-                    app(hwnd).continue_turn = false;
-                    app(hwnd).restart_after_paste = false;
-                    set_status(hwnd, "실시간 전송 보류 · 마지막 전사 결과를 확인하세요");
-                    return;
-                }
-                &text[written.len()..]
-            } else { &text };
-            match paste(hwnd, remaining, app(hwnd).settings.auto_send) {
+            let send = app(hwnd).settings.auto_send;
+            let result = match live {
+                Some(context) => paste_live(hwnd, &text, send, context),
+                None => paste(hwnd, &text, send),
+            };
+            match result {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
                     app(hwnd).continue_turn = false;
@@ -1652,6 +1658,7 @@ unsafe fn cancel(hwnd: HWND) {
     app(hwnd).restart_after_paste = false;
     if cancelling_turn || app(hwnd).live.is_some() {
         app(hwnd).live = None;
+        app(hwnd).live_editor = None;
         discard_paste(hwnd);
     }
     crate::debug_log::log(|| {
@@ -1692,6 +1699,7 @@ unsafe fn cancel(hwnd: HWND) {
 /// 붙여넣기 한 번을 이루는 동작 하나. 물리 키처럼 잠깐 눌렀다 떼야 받아들이는
 /// 앱이 있어서 누르기와 떼기를 나눠 둔다.
 enum PasteStep {
+    Check(HWND, Option<Editor>, String, bool),
     Text(String),
     Wait(u32),
     KeyDown(Vec<u16>),
@@ -1703,6 +1711,7 @@ impl PasteStep {
     fn delay(&self) -> u32 {
         match self {
             Self::Text(_) => 40,
+            Self::Check(..) => 0,
             Self::Wait(milliseconds) => *milliseconds,
             Self::KeyDown(_) => 40,
             Self::KeyUp(_) => 120,
@@ -1711,6 +1720,27 @@ impl PasteStep {
 }
 
 /// 결과가 연달아 나와도 앞선 붙여넣기가 끝난 뒤에 이어 붙이도록 줄을 세운다.
+unsafe fn paste_live(hwnd: HWND, text: &str, send: bool,
+                    (target, written, editor): (HWND, String, Option<Editor>)) -> Result<(), String> {
+    let replace = !text.starts_with(&written);
+    if target != GetForegroundWindow() || (replace && (editor.is_none() || text.contains('['))) {
+        return Err("실시간 전송 보류 · 마지막 전사 결과를 확인하세요".into());
+    }
+    let remaining = if replace { text } else { &text[written.len()..] };
+    let index = app(hwnd).paste_steps.len();
+    queue_paste(hwnd, remaining, send);
+    let steps = &mut app(hwnd).paste_steps;
+    if !remaining.is_empty() {
+        let after_clipboard = usize::from(matches!(steps.get(index), Some(PasteStep::Text(_))));
+        steps.insert(index + after_clipboard, PasteStep::Check(target, editor.clone(), written, replace));
+    }
+    if send && !text.contains('[') {
+        steps.insert(steps.len() - 2, PasteStep::Check(target, editor, text.to_owned(), false));
+    }
+    if app(hwnd).paste_scheduled { return Ok(()); }
+    run_paste_step(hwnd)
+}
+
 unsafe fn paste(hwnd: HWND, text: &str, auto_send: bool) -> Result<(), String> {
     queue_paste(hwnd, text, auto_send);
     if app(hwnd).paste_scheduled {
@@ -1784,6 +1814,13 @@ unsafe fn run_paste_step(hwnd: HWND) -> Result<(), String> {
             return Ok(());
         };
         match &step {
+            PasteStep::Check(target, editor, written, replace) => {
+                if *target != GetForegroundWindow()
+                    || editor.as_ref().is_some_and(|e| e.prepare(written, *replace).is_none()) {
+                    return Err("입력칸이 변경되어 실시간 입력과 전송을 중지했습니다".into());
+                }
+                return run_paste_step(hwnd);
+            }
             PasteStep::Text(value) => paste_text(hwnd, value)?,
             PasteStep::Wait(_) => {}
             PasteStep::KeyDown(codes) => {
