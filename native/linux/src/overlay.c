@@ -20,10 +20,9 @@ static char *live_text; // Caption beside the widget; NULL or empty draws none.
 // Realtime words are shown inside the widget, which widens up to this around
 // them on the widget's side of the screen: -1 left, 0 centre, 1 right.
 static int caption_align;
-// The widget only widens: reach_goal is how long the text has ever been and
-// reach eases towards it. The scroll follows the end of the current text, held
-// still through small revisions. caption_skip drops text that is long gone.
-static double reach, reach_goal, follow, follow_goal;
+// One forward-only position drives both expansion and scrolling. Keep it in
+// full-line coordinates even when we stop laying out an offscreen prefix.
+static double reach, reach_goal, skipped_width;
 static long caption_skip;
 static char elapsed[16] = "00:00";
 static const char *spinner_frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
@@ -260,7 +259,7 @@ static void draw_text(cairo_t *cr, const char *text, int x, int y, double red, d
     g_object_unref(layout);
 }
 static void reset_caption(void) {
-    reach = reach_goal = follow = follow_goal = 0;
+    reach = reach_goal = skipped_width = 0;
     caption_skip = 0;
 }
 static int text_width(PangoLayout *layout, const char *value, int bytes) {
@@ -283,20 +282,21 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
     PangoFontDescription *font = pango_font_description_from_string("Sans 10.5");
     pango_layout_set_font_description(layout, font);
     pango_layout_set_single_paragraph_mode(layout, TRUE);
-    if (caption_skip > length)
-        reset_caption();
+    if (caption_skip > length) {
+        caption_skip = 0;
+        skipped_width = 0;
+    }
     const char *start = g_utf8_offset_to_pointer(words, caption_skip);
     if (length - caption_skip > 160) {
         const char *next = g_utf8_offset_to_pointer(words, length - 80);
         double removed = text_width(layout, start, next - start);
-        reach = MAX(0, reach - removed);
-        reach_goal = MAX(0, reach_goal - removed);
-        follow = MAX(0, follow - removed);
-        follow_goal = MAX(0, follow_goal - removed);
-        caption_skip = length - 80;
-        start = next;
+        if (skipped_width + removed <= reach - (window_width() - lead - tail)) {
+            skipped_width += removed;
+            caption_skip = length - 80;
+            start = next;
+        }
     }
-    double length_now = text_width(layout, start, -1);
+    double length_now = skipped_width + text_width(layout, start, -1);
     // Reserve about three Hangul glyphs as soon as any bar rises by a pixel.
     // Anchor the gap to the measured end so sustained sound cannot scroll forever.
     double gap = 40;
@@ -305,16 +305,11 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
         if (levels[i] * 24 >= 1)
             target = length_now + gap;
     reach_goal = MAX(reach_goal, target);
-    reach += (reach_goal - reach) * 0.15;
-    // A much shorter revision comes back into view instead of staying scrolled away.
-    follow_goal = MAX(target, MIN(follow_goal, length_now + gap));
-    follow += (follow_goal - follow) * 0.15;
-    if (!recording) // The finished text appears at its end without sliding there.
-        follow = follow_goal = length_now;
+    reach = recording ? reach + (reach_goal - reach) * 0.15 : reach_goal;
     double inner = window_width() - lead - tail;
     double width = MAX(widget_width(), lead + MIN(inner, reach) + tail);
     double room = width - lead - tail;
-    double scroll = MAX(0, follow - room);
+    double scroll = MAX(0, reach - inner) - skipped_width;
     double x = (window_width() - width) * (caption_align + 1) / 2;
     int height = widget_height();
     cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.9);

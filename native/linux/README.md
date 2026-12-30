@@ -111,7 +111,7 @@ Previously granted keyboard access is restored from the desktop-specific token.
 During toggle recording with a visible widget, plain Space
 finishes the current turn, transcribes and pastes it, then starts
 the next toggle recording after input finishes. `auto_send=true` also sends Enter;
-`auto_send=false` keeps appending without sending. Pressing Space plays a single tone immediately. The next turn starts silently.
+`auto_send=false` keeps appending without sending. Normal stop and Space keep recording for 100 ms to capture the last syllable. The microphone disconnects before the stop or Space cue plays. The next turn starts silently.
 Output muting waits until the cue ends, even when a short/empty turn restarts immediately. Within one second of typing a character, Tab, Backspace or Delete, Space goes to the editor and restarts the one-second interval.
 Enter, modified Space, and hold-to-record are unaffected. Escape cancels
 continuation. Empty/whitespace-only results skip input and start the next turn;

@@ -109,6 +109,8 @@ int main(int argc, char **argv) {
     g_assert_cmpint(app.state, ==, RECORDING);
     app.bytes = 16000;
     stop_recording(STOP_NORMAL);
+    while (app.stop_timer)
+        g_main_context_iteration(NULL, TRUE);
     Job *job = g_queue_peek_head(&app.jobs);
     g_assert_nonnull(job);
     g_assert_cmpstr(job->settings.api_key, ==, initial);

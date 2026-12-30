@@ -167,21 +167,43 @@ int main(int argc, char **argv) {
         int row = window_height() / 2;
         g_assert_cmpint(data[row * stride + (window_width() - 20) * 4 + 3], >, 200); // Widened.
         g_assert_cmpint(data[row * stride + (small ? 14 : 25) * 4 + 2], >, 200); // Dot stays.
-        double end = follow_goal;
+        double end = reach_goal;
         g_assert_cmpfloat(end, >, window_width());
         levels[2] = 0.5;
         cr = cairo_create(surface);
         draw(NULL, cr, NULL);
-        g_assert_cmpfloat(follow, >, end);
+        g_assert_cmpfloat(reach, >, end);
         for (int frame = 0; frame < 60; frame++)
             draw(NULL, cr, NULL);
-        g_assert_cmpfloat_with_epsilon(follow, end + 40, 0.1);
+        g_assert_cmpfloat_with_epsilon(reach, end + 40, 0.1);
         levels[2] = 0;
         draw(NULL, cr, NULL);
-        g_assert_cmpfloat(follow_goal, ==, end + 40);
+        g_assert_cmpfloat(reach_goal, ==, end + 40);
+        char *original = live_text;
+        live_text = g_strdup("교정으로 짧아진 문장");
+        for (int frame = 0; frame < 20; frame++) {
+            double previous = reach;
+            draw(NULL, cr, NULL);
+            g_assert_cmpfloat(reach, >=, previous);
+            g_assert_cmpfloat(reach_goal, ==, end + 40);
+        }
         recording = FALSE;
         draw(NULL, cr, NULL);
-        g_assert_cmpfloat(follow, ==, end);
+        g_assert_cmpfloat(reach, ==, end + 40);
+        g_free(live_text);
+        live_text = g_strnfill(220, 'W');
+        draw(NULL, cr, NULL);
+        double longest = reach;
+        draw(NULL, cr, NULL);
+        g_assert_cmpint(caption_skip, >, 0);
+        g_assert_cmpfloat(reach, ==, longest);
+        g_free(live_text);
+        live_text = original;
+        draw(NULL, cr, NULL);
+        g_assert_cmpfloat(reach, ==, longest);
+        reset_caption();
+        draw(NULL, cr, NULL);
+        g_assert_cmpfloat(reach, ==, end);
         recording = TRUE;
         cairo_destroy(cr);
         if (argc >= 3)

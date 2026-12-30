@@ -50,7 +50,7 @@ typedef struct {
     GvUploadStream *upload; // Encodes while recording; NULL falls back to the WAV.
     guint32 bytes;
     gint64 started;
-    guint timer;
+    guint timer, stop_timer;
     GtkWidget *shortcut_checks[SHORTCUT_PRESET_COUNT];
     gboolean from_shortcut;
     gboolean trigger_down;
@@ -97,7 +97,7 @@ static void cancel_jobs(void);
 static void discard_settings(GtkWidget *w, void *user);
 static void keyboard_done(GVariant *values, const GError *error, void *user);
 static void update_submit_capture(void) {
-    portal_capture_submit(&app.portal, app.state == RECORDING && app.toggle_recording &&
+    portal_capture_submit(&app.portal, app.state == RECORDING && !app.stop_timer && app.toggle_recording &&
                           !g_str_equal(app.settings.overlay_position, "hidden"));
 }
 // Hiding waits until the current event is handled: stopping and delivering pass
@@ -216,6 +216,7 @@ static void restart(GtkMenuItem *item, void *user) {
 static void toggle(GtkWidget *button, void *user) {
     (void)button;
     (void)user;
+    if (app.stop_timer) return;
     app.continue_turn = app.restart_after_paste = FALSE;
     ++app.turn_generation;
     if (app.state == RECORDING || app.state == CONNECTING)
@@ -246,12 +247,12 @@ static gboolean key_press(GtkWidget *w, GdkEventKey *event, void *user) {
     }
     return FALSE;
 }
-// 녹음 단축키를 이보다 오래 누르고 있으면 떼는 순간 녹음을 끝낸다. 더 짧으면 다시 누를 때까지 녹음한다.
+// 길게 누르면 키를 뗄 때, 짧게 누르면 다시 누를 때 종료를 요청한다.
 #define HOLD_TO_TALK_US G_USEC_PER_SEC
 static void shortcut(const char *id, gboolean pressed, void *user) {
     (void)user;
     if (g_str_equal(id, "submit")) {
-        if (pressed && app.portal.submit_active) {
+        if (pressed && !app.stop_timer && app.portal.submit_active) {
             ++app.turn_generation;
             app.continue_turn = TRUE;
             stop_recording(STOP_NORMAL);
@@ -268,6 +269,7 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
     if (pressed && app.trigger_down)
         return;
     app.trigger_down = pressed;
+    if (app.stop_timer) return;
     debug_log(pressed ? "record shortcut pressed" : "record shortcut released");
     if (pressed) {
         app.continue_turn = app.restart_after_paste = FALSE;
@@ -281,7 +283,7 @@ static void shortcut(const char *id, gboolean pressed, void *user) {
         }
         return;
     }
-    // 짧게 눌렀다 떼면 다시 누를 때까지 녹음하고, 오래 누르고 있었으면 떼는 순간 끝낸다.
+    // 짧게 눌렀다 떼면 다시 누를 때까지 녹음한다.
     gint64 held_since = app.press_started_recording_at;
     app.press_started_recording_at = 0;
     if (held_since && g_get_monotonic_time() - held_since >= HOLD_TO_TALK_US &&
@@ -1049,7 +1051,27 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
         set_status("오디오 서버 연결 실패");
     }
 }
+static void finish_recording(StopReason reason);
+static gboolean finish_after_tail(void *user) {
+    (void)user;
+    app.stop_timer = 0;
+    finish_recording(STOP_NORMAL);
+    return G_SOURCE_REMOVE;
+}
 static void stop_recording(StopReason reason) {
+    // Keep the microphone open for the last syllable. Both normal and Space
+    // cues must wait until the capture callback is disconnected.
+    if (reason == STOP_NORMAL && app.state == RECORDING) {
+        if (!app.stop_timer) {
+            app.stop_timer = g_timeout_add(100, finish_after_tail, NULL);
+            update_submit_capture();
+        }
+        return;
+    }
+    g_clear_handle_id(&app.stop_timer, g_source_remove);
+    finish_recording(reason);
+}
+static void finish_recording(StopReason reason) {
     gboolean cancel = reason == STOP_CANCEL;
     if (app.state != RECORDING && app.state != CONNECTING)
         return;

@@ -11,6 +11,7 @@
 #define output_mute fixture_output_mute
 #define overlay_update fixture_overlay_update
 #define gv_live_partial fixture_live_partial
+#define gv_live_confirmed fixture_live_confirmed
 #define gv_live_finish fixture_live_finish
 #define gv_live_free fixture_live_free
 #define gv_live_release fixture_live_release
@@ -21,6 +22,7 @@
 static int sent_enters, sent_texts;
 static GString *typed;
 static const char *live_partial_text, *live_final_text;
+char *fixture_live_confirmed(GvLive *live) { (void)live; return NULL; }
 char *fixture_live_partial(GvLive *live) {
     (void)live;
     char *copy = g_strdup(live_partial_text);
@@ -101,7 +103,16 @@ static void recording(gboolean toggle) {
     app.started = g_get_monotonic_time();
     set_state(RECORDING);
 }
+static void wait_for_tail(void) {
+    gint64 deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (app.stop_timer && g_get_monotonic_time() < deadline) {
+        g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(app.stop_timer, ==, 0);
+}
 static void wait_for_result(void) {
+    wait_for_tail();
     gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
     while (!g_queue_is_empty(&app.jobs) && g_get_monotonic_time() < deadline) {
         g_main_context_iteration(NULL, FALSE);
@@ -129,7 +140,7 @@ static void live_turns(void) {
         app.live_view = TRUE;
         live_partial_text = "첫 문장. 둘";
         live_tick(NULL);
-        g_assert_cmpstr(app.live_text, ==, "첫 문장. 둘");
+        g_assert_cmpstr(app.live_text, ==, "\x1f첫 문장. 둘");
         g_assert_null(app.paste_steps); // Nothing reaches the editor while speaking.
         live_final_text = lost ? NULL : "첫 문장. 둘째.";
         stop_recording(STOP_NORMAL);
@@ -219,8 +230,16 @@ int main(int argc, char **argv) {
         watch_continuous_overlay = TRUE;
         saw_input_overlay = saw_connecting_overlay = FALSE;
         g_assert_true(app.portal.submit_active);
+        gint64 before = g_get_monotonic_time();
         shortcut("submit", TRUE, NULL);
-        g_assert_cmpint(cue_count, ==, 1); // Feedback is immediate, before awaiting STT.
+        g_assert_cmpint(cue_count, ==, 0);
+        g_assert_cmpint(app.state, ==, RECORDING);
+        guint timer = app.stop_timer;
+        shortcut("submit", TRUE, NULL);
+        g_assert_cmpuint(app.stop_timer, ==, timer);
+        wait_for_tail();
+        g_assert_cmpint(g_get_monotonic_time() - before, >=, 100000);
+        g_assert_cmpint(cue_count, ==, 1);
         g_assert_cmpint(last_cue, ==, SOUND_SPACE);
         g_assert_cmpint(last_sound_volume, ==, app.settings.sound_volume);
         complete_chime(old_chime, old_chime_user); // A stale cue cannot mute this turn.
@@ -335,6 +354,7 @@ int main(int argc, char **argv) {
     app.bytes = 0;
     app.settings.sound_volume = 0;
     shortcut("submit", TRUE, NULL);
+    wait_for_tail();
     g_assert_cmpint(app.state, ==, CONNECTING);
     g_assert_true(g_queue_is_empty(&app.jobs));
     g_assert_cmpint(sent_enters, ==, 0);
@@ -344,14 +364,20 @@ int main(int argc, char **argv) {
     reset();
     empty_transcription = TRUE;
     recording(TRUE);
+    gint64 before = g_get_monotonic_time();
     stop_recording(STOP_NORMAL);
+    g_assert_cmpint(cue_count, ==, 0);
+    wait_for_tail();
+    g_assert_cmpint(g_get_monotonic_time() - before, >=, 100000);
     g_assert_cmpint(cue_count, ==, 1);
     g_assert_cmpint(last_cue, ==, SOUND_STOP);
     wait_for_result();
     g_assert_cmpint(app.state, ==, IDLE);
     reset();
     recording(TRUE);
+    stop_recording(STOP_NORMAL);
     stop_recording(STOP_CANCEL);
+    g_assert_cmpuint(app.stop_timer, ==, 0);
     g_assert_cmpint(cue_count, ==, 0);
     reset();
     empty_transcription = TRUE;
@@ -364,7 +390,7 @@ int main(int argc, char **argv) {
     reset();
 
     g_print("PASS: toggle/hold/hidden capture, repeated Space, release before paste, "
-            "auto_send on/off, immediate Space cue once, silent next turn, stale cue ignored, mute after cue, "
+            "auto_send on/off, one Space cue after 100 ms, silent next turn, stale cue ignored, mute after cue, "
             "restart after input with uninterrupted overlay, Esc/manual stop, errors/empty text\n");
     pa_glib_mainloop_free(app.audio_loop);
     g_remove(app.wav); g_rmdir(app.logs_dir);
