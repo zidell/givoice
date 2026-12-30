@@ -36,12 +36,13 @@ internal fun silentFiller(text: String, event: JSONObject, quiet: Double, durati
     val token = letters(text)
     if (quiet <= 0 || token !in FILLERS || event.optString("text") != text) return false
     val words = event.optJSONArray("words") ?: return false
+    if (words.length() == 0) return true
     val word = (0 until words.length()).mapNotNull { words.optJSONObject(it) }
         .singleOrNull { it.optString("type") == "word" } ?: return false
     val start = word.optDouble("start")
     val end = word.optDouble("end")
     return letters(word.optString("text")) == token && start >= quiet &&
-        end > start && end <= duration && end - start <= 0.05
+        end > start && end <= duration && end <= start + 0.1
 }
 private fun joined(a: String, b: String): String {
     val next = b.trim()

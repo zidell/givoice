@@ -447,11 +447,14 @@ fn silent_filler(text: &str, event: &Value, quiet: f64, duration: f64) -> bool {
         return false;
     }
     let Some(words) = event["words"].as_array() else { return false };
+    // Explicitly unaligned final filler. A missing timestamp event or field
+    // is different: keep the original text in that case.
+    if words.is_empty() { return true; }
     let mut words = words.iter().filter(|w| w["type"] == "word");
     let Some(w) = words.next() else { return false };
     let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { return false };
     words.next().is_none() && w["text"].as_str().map(letters).as_ref() == Some(&token)
-        && start >= quiet && end > start && end <= duration && end - start <= 0.05
+        && start >= quiet && end > start && end <= duration && end <= start + 0.1
 }
 
 fn pump<S: std::io::Read + std::io::Write>(

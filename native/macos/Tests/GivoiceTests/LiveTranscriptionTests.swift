@@ -9,6 +9,9 @@ final class LiveTranscriptionTests: XCTestCase {
         XCTAssertFalse(silentFiller("응.", event: event, quiet: 10.51, duration: 10.52))
         XCTAssertFalse(silentFiller("나의 대답은? 응.", event: event, quiet: 9.02, duration: 10.52))
         XCTAssertFalse(silentFiller("응.", event: [:], quiet: 9.02, duration: 10.52))
+        let empty: [String: Any] = ["text": "네.", "words": [[String: Any]]()]
+        XCTAssertTrue(silentFiller("네.", event: empty, quiet: 6.604, duration: 7.8))
+        XCTAssertFalse(silentFiller("네.", event: empty, quiet: 0, duration: 7.8))
     }
 
     func testTranscriptDropsEchoesFillersAndCutOffGuesses() {

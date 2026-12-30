@@ -32,11 +32,12 @@ func silentFiller(_ text: String, event: [String: Any], quiet: Double, duration:
     guard quiet > 0, ["아", "어", "응", "음", "네", "예"].contains(token),
           event["text"] as? String == text,
           let words = event["words"] as? [[String: Any]] else { return false }
+    if words.isEmpty { return true }
     let spoken = words.filter { $0["type"] as? String == "word" }
     guard spoken.count == 1, let word = spoken.first,
           letters(word["text"] as? String ?? "") == token,
           let start = word["start"] as? Double, let end = word["end"] as? Double else { return false }
-    return start >= quiet && end > start && end <= duration && end - start <= 0.05
+    return start >= quiet && end > start && end <= duration && end <= start + 0.1
 }
 
 private func joined(_ a: String, _ b: String) -> String {

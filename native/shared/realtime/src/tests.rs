@@ -65,6 +65,12 @@ fn only_an_isolated_timed_filler_in_trailing_silence_is_omitted() {
     assert!(!silent_filler("응.", &json!({"text":"응."}), 9.02, 10.52));
     let spoken = json!({"text":"응.", "words":[{"text":"응","type":"word","start":9.1,"end":9.4}]});
     assert!(!silent_filler("응.", &spoken, 9.02, 10.52));
+    let empty = json!({"text":"네.", "words":[]});
+    assert!(silent_filler("네.", &empty, 6.604, 7.8));
+    assert!(!silent_filler("네.", &empty, 0.0, 7.8));
+    assert!(!silent_filler("응.", &empty, 6.604, 7.8));
+    let short = json!({"text":"음.", "words":[{"text":"음.","type":"word","start":8.96,"end":9.04}]});
+    assert!(silent_filler("음.", &short, 7.74, 9.06));
 }
 
 #[test]

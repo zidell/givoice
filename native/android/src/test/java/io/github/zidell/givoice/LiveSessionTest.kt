@@ -21,6 +21,9 @@ class LiveSessionTest {
         assertEquals(false, silentFiller("응.", event, 10.51, 10.52))
         assertEquals(false, silentFiller("나의 대답은? 응.", event, 9.02, 10.52))
         assertEquals(false, silentFiller("응.", JSONObject(), 9.02, 10.52))
+        val empty = JSONObject("""{"text":"네.","words":[]}""")
+        assertEquals(true, silentFiller("네.", empty, 6.604, 7.8))
+        assertEquals(false, silentFiller("네.", empty, 0.0, 7.8))
     }
 
     private val words = Vocabulary("", "")

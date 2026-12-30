@@ -403,13 +403,14 @@ checks pending samples without modifying the fallback upload.
 
 The Scribe realtime adapters request word times. Only a separate one-word
 commit received after the final packet, after other text, can be omitted.
-Its timestamp event must match the commit, contain exactly one word from
-the existing Korean filler list, and place that word entirely in the quiet
-tail with a positive duration of at most 50 ms. A later commit overrides the
-decision. Missing timing, continuous text and untimed providers keep the text.
-There is no extra wait for the timing event.
+The text must be a single Korean filler and match the timestamp event.
+With a detected quiet tail, an explicitly empty word list qualifies. For a
+timed word the whole span must lie inside that tail and last at most 100 ms.
+A later commit overrides the decision. Missing events, missing fields,
+continuous text and untimed providers keep the text. There is no extra wait.
 
-On 2026-12-30, five reproduced unwanted final syllables lasted 1–40 ms in
-the returned word times. A spoken control lasted 220 ms. The 50 ms ceiling
-leaves a small margin above the observed artifacts. Replays also produced an
-empty word list for a spurious final commit, which remains unfiltered.
+On 2026-12-30, one replay each of 28 recordings produced 20 unwanted final
+syllables. Seven had empty word lists and 13 lasted 1–80 ms, including cases
+above the initial 50 ms ceiling. The new ceiling of one 100 ms audio packet
+keeps a margin below the 180–220 ms observed for a spoken control. Replays
+can vary and a short utterance missed by the detector may still be lost.
