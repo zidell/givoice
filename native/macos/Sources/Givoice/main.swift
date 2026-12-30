@@ -556,10 +556,11 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return sound
     }
 
-    private func typeLive(_ raw: String, token: UUID) {
+    private func typeLive(_ raw: String, settled: String, token: UUID) {
         guard liveToken == token else { return }
         if bubbleInput {
-            overlay?.setWords(raw, settled: "")
+            let line = raw.hasSuffix("...") ? String(raw.dropLast(3)) : raw
+            overlay?.setWords(line, settled: line.hasPrefix(settled) ? settled : "")
             return
         }
         // A turn that began while an earlier result was pending starts typing now.
@@ -663,13 +664,13 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             let token = UUID()
             liveToken = token
             live = settings.liveModel.map { model in
-                LiveTranscription(settings: settings, model: model) { [weak self] text in
-                    DispatchQueue.main.async { self?.typeLive(text, token: token) }
+                LiveTranscription(settings: settings, model: model) { [weak self] text, settled in
+                    DispatchQueue.main.async { self?.typeLive(text, settled: settled, token: token) }
                 }
             }
             // An earlier result still on its way would land in the middle of this one.
-            bubbleInput = settings.liveInput == "bubble" ||
-                (settings.liveInput == "auto" && LiveTyping.prefersBubble)
+            bubbleInput = live != nil && (settings.liveInput == "bubble" ||
+                (settings.liveInput == "auto" && LiveTyping.prefersBubble))
             liveTyping = !bubbleInput && live != nil && jobs.isEmpty && !pasteScheduled && pasteQueue.isEmpty
                 ? LiveTyping(ignoring: Set(triggerKeyCodes.map { UInt16($0) } + [49, 53])) : nil
             uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url, live: live)
@@ -927,17 +928,17 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // 위젯을 꺼 두었어도 타이머는 계속 돌려서 메뉴 막대의 경과 시간을 갱신한다.
         if overlayPosition.showsWidget {
             if overlay == nil { overlay = RecordingOverlay() }
-            overlay?.show(state, position: overlayPosition)
+            overlay?.show(state, position: bubbleInput ? overlayPosition.bubblePosition : overlayPosition)
         } else {
             overlay?.hide()
         }
         overlayTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: bubbleInput ? 0.016 : 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
             let levels: [CGFloat]?
             if self.phase == .recording {
                 self.updateRecordingElapsed()
-                levels = self.spectrumMeter?.levels(immediate: self.overlayPosition.isMinimal)
+                levels = self.spectrumMeter?.levels(immediate: self.bubbleInput || self.overlayPosition.isMinimal)
             } else {
                 levels = nil
             }

@@ -75,7 +75,7 @@ class LiveDraftTest {
     }
 
     private fun draft(field: Field) = LiveDraft(field.connection,
-        LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), Vocabulary("", "")) {})
+        LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), Vocabulary("", "")) { _, _ -> })
 
     /** An editor with a caret at the end: committed text plus the composing region. */
     private class Field(var committed: String, ignore: Boolean = false, accepted: Boolean = true) {

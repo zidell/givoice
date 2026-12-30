@@ -22,7 +22,7 @@ const HEIGHT: i32 = 52;
 const MARGIN: i32 = 40;
 /// How far the widget widens around realtime words.
 const WIDE: i32 = 360;
-const WIDE_MINIMAL: i32 = 320;
+const WIDE_MINIMAL: i32 = 465;
 
 /// The words being spoken, on one line. The widget only widens; once full, old
 /// words slide out to the left.
@@ -35,23 +35,18 @@ struct Caption {
     skip: usize,
     reach: f32,
     reach_goal: f32,
-    follow: f32,
-    follow_goal: f32,
 }
 
 impl Caption {
     /// One animation step for text now `length` pixels wide.
     fn advance(&mut self, length: f32) {
         self.reach_goal = self.reach_goal.max(length);
-        self.reach += (self.reach_goal - self.reach) * 0.4;
-        // A much shorter revision comes back into view instead of staying away.
-        self.follow_goal = length.max(self.follow_goal.min(length + 40.0));
-        self.follow += (self.follow_goal - self.follow) * 0.4;
+        self.reach += (self.reach_goal - self.reach) * 0.15;
     }
     /// Widget width and how far the words have slid, for the given padding.
     fn layout(&self, base: i32, max: i32, lead: i32, tail: i32) -> (i32, i32) {
         let width = base.max(lead + (self.reach.ceil() as i32).min(max - lead - tail) + tail);
-        (width, (self.follow.round() as i32 - (width - lead - tail)).max(0))
+        (width, (self.reach.round() as i32 - (width - lead - tail)).max(0))
     }
 }
 
@@ -89,6 +84,11 @@ impl Position {
                 .find(|(code, _)| *code == value)
                 .map_or(DEFAULT_POSITION, |(code, _)| *code),
         )
+    }
+
+    fn bubble(self) -> Self {
+        if self.is_hidden() || self.is_minimal() { return self; }
+        Self::parse(&format!("minimal_{}", self.0))
     }
 
     fn is_hidden(self) -> bool {
@@ -264,12 +264,13 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
     hwnd
 }
 
-pub unsafe fn set_position(hwnd: HWND, position: &str) {
+pub unsafe fn set_position(hwnd: HWND, position: &str, bubble: bool) {
     if hwnd.is_null() {
         return;
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
-    data.position = Position::parse(position);
+    let position = Position::parse(position);
+    data.position = if bubble { position.bubble() } else { position };
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
     } else {
@@ -367,7 +368,7 @@ pub unsafe fn tick(hwnd: HWND, levels: Option<[f32; 5]>) {
         return;
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
-    data.phase += 0.4;
+    data.phase += if data.caption.text.is_empty() { 0.4 } else { 0.128 };
     data.levels = levels.unwrap_or([0.0; 5]);
     if !data.caption.text.is_empty() {
         advance_caption(hwnd, data);
@@ -394,19 +395,21 @@ unsafe fn advance_caption(hwnd: HWND, data: &mut Data) {
         caption.skip = 0;
         caption.reach = 0.0;
         caption.reach_goal = 0.0;
-        caption.follow = 0.0;
-        caption.follow_goal = 0.0;
     }
     if caption.text.len() - caption.skip > 400 {
-        let next = caption.text.len() - 200;
+        let mut next = caption.text.len() - 200;
+        if (0xdc00..=0xdfff).contains(&caption.text[next]) { next -= 1; }
         let removed = text_width(dc, &caption.text[caption.skip..next]) as f32;
-        for value in [&mut caption.reach, &mut caption.reach_goal, &mut caption.follow, &mut caption.follow_goal] {
-            *value = (*value - removed).max(0.0);
+        if caption.reach - removed >= 379.0 {
+            caption.reach -= removed;
+            caption.reach_goal -= removed;
+            caption.skip = next;
         }
-        caption.skip = next;
     }
     let length = text_width(dc, &caption.text[caption.skip..]) as f32;
-    caption.advance(length);
+    let speaking = data.indicator == Indicator::Recording && data.levels.iter().any(|v| v * 24.0 >= 1.0);
+    caption.advance(length + if speaking { 12.0 } else { 0.0 });
+    if data.indicator != Indicator::Recording { caption.reach = caption.reach_goal; }
     SelectObject(dc, previous);
     DeleteObject(font as _);
     ReleaseDC(hwnd, dc);
@@ -486,7 +489,7 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
             let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data;
             let position = if pointer.is_null() { Position::default() } else { (*pointer).position };
             let (base, height) = position.size();
-            let (lead, tail) = if position.is_minimal() { (25, 12) } else { (40, 62) };
+            let (lead, tail) = if position.is_minimal() { (74, 12) } else { (40, 62) };
             let caption = (!pointer.is_null()).then(|| &(*pointer).caption).filter(|c| !c.text.is_empty());
             let (width, scroll) = caption.map_or((base, 0), |c| c.layout(base, position.widest(), lead, tail));
             SetViewportOrgEx(dc, position.inset(width), 0, ptr::null_mut());
@@ -525,9 +528,6 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
                     }
                     if let Some(caption) = caption {
                         draw_caption(dc, caption, lead, width, tail, scroll, height);
-                        SelectObject(dc, old_font);
-                        SelectObject(dc, old_pen);
-                        return;
                     }
                     let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
                     if !font.is_null() { SelectObject(dc, font as _); }
@@ -671,14 +671,21 @@ mod tests {
     #[test]
     fn widens_with_the_words_then_slides_them() {
         let mut caption = super::Caption::default();
-        for _ in 0..40 {
+        for _ in 0..80 {
             caption.advance(50.0);
         }
         assert_eq!(caption.layout(260, 360, 40, 62), (260, 0));
-        for _ in 0..40 {
+        for _ in 0..80 {
             caption.advance(500.0);
         }
         assert_eq!(caption.layout(260, 360, 40, 62), (360, 500 - 258));
+        let mini = Position::parse("bottom_center").bubble();
+        assert_eq!(mini.size(), (69, 30));
+        assert_eq!(mini.inset(69), 198);
+        assert_eq!(caption.layout(69, mini.widest(), 74, 12), (465, 121));
+        caption.advance(420.0);
+        assert_eq!(caption.layout(69, mini.widest(), 74, 12), (465, 121));
+        assert!(Position::parse("hidden").bubble().is_hidden());
         assert_eq!(Position::parse("bottom_left").inset(260), 0);
         assert_eq!(Position::parse("bottom_center").inset(260), 50);
         assert_eq!(Position::parse("bottom_right").inset(360), 0);

@@ -41,7 +41,7 @@ class LiveSessionTest {
     private fun tone(samples: Int) = ShortArray(samples) { if (it % 40 < 20) 6000 else -6000 }
 
     private fun session(partials: MutableList<String>) =
-        LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), words) { partials.add(it) }
+        LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), words) { text, _ -> partials.add(text) }
 
     @Test fun transcriptDropsEchoesFillersAndCutOffGuesses() {
         val transcript = Transcript()
@@ -112,7 +112,7 @@ class LiveSessionTest {
         val provider = if (key!!.startsWith("sk_")) Provider.ElevenLabs else Provider.OpenAI
         val model = System.getenv("GV_LIVE_MODEL") ?: provider.liveModels().first()
         val wav = File(System.getenv("GV_LIVE_WAV")!!).readBytes().drop(44).toByteArray()
-        val live = LiveSession(provider, ModelChoice(model), words) { println("partial: $it") }
+        val live = LiveSession(provider, ModelChoice(model), words) { text, _ -> println("partial: $text") }
         live.start(key)
         val silence = ByteArray(32000)
         (wav + silence).asList().chunked(3200).forEach { block ->

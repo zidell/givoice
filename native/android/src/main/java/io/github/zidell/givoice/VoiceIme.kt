@@ -77,7 +77,8 @@ class VoiceIme : InputMethodService() {
     }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
     private lateinit var mic: RecordButton
-    private lateinit var preview: android.widget.TextView
+    private lateinit var preview: LiveBubble
+    private var previewOwner: LiveDraft? = null
     private lateinit var bar: VoiceBar
     private lateinit var controls: Map<BarKey, Button>
     private lateinit var cancel: Button
@@ -118,13 +119,23 @@ class VoiceIme : InputMethodService() {
                 message("녹음 처리 실패 · 음성을 전송하지 않았습니다")
                 return
             }
-            mic.sample(active.spectrum())
+            val levels = active.spectrum()
+            mic.sample(levels)
+            if (previewOwner != null) preview.sample(mic.elapsedLabel, levels.maxOrNull()?.toFloat() ?: 0f)
             showDraft()
             main.postDelayed(this, 80)
         }
     }
 
     override fun onEvaluateFullscreenMode() = false
+
+    // Only the capsule changes width. Keep the recording controls anchored below it.
+    private fun showBubble(owner: LiveDraft?) {
+        if (!::preview.isInitialized || owner === previewOwner) return
+        previewOwner = owner
+        preview.reset()
+        preview.visibility = if (owner != null) View.VISIBLE else View.GONE
+    }
 
     override fun onCreateInputView(): View {
         val gap = (6 * resources.displayMetrics.density).toInt()
@@ -196,15 +207,8 @@ class VoiceIme : InputMethodService() {
         controls = mapOf(BarKey.KEYBOARD to keyboard, BarKey.DELETE to backspace,
             BarKey.SETTINGS to cancel, BarKey.ENTER to enter, BarKey.CANCEL to cancel, BarKey.SEND to enter,
             BarKey.SPACE to space)
-        preview = android.widget.TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(26, 32, 43))
-            setPadding(vertical, gap, vertical, gap)
-            textSize = 17f
-            setSingleLine()
-            ellipsize = android.text.TextUtils.TruncateAt.START
-            visibility = View.GONE
-        }
+        previewOwner = null
+        preview = LiveBubble(this).apply { visibility = View.GONE }
         render()
         return android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -219,10 +223,11 @@ class VoiceIme : InputMethodService() {
         if (offline || model.id !in provider.liveModels()) return null
         var session: LiveSession? = null
         val words = prefs.vocabulary()
-        session = LiveSession(provider, model, words) { heard ->
+        session = LiveSession(provider, model, words) { heard, confirmed ->
             main.post {
                 val current = draft
                 if (current != null && current.session === session && recorder != null) {
+                    current.confirmed = words.applyTo(confirmed, provider, final = false)
                     current.latest = words.applyTo(livePreview(heard), provider, final = false)
                     showDraft()
                 }
@@ -278,9 +283,11 @@ class VoiceIme : InputMethodService() {
             }
         }
         if (current.bubble) {
+            showBubble(current)
             val text = current.remaining(current.latest)
-            if (preview.text.toString() != text) preview.text = text
-            preview.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            val stable = current.remaining(current.confirmed)
+            if (previewOwner === current)
+                preview.caption(text, if (text.startsWith(stable)) stable.length else 0)
         }
     }
 
@@ -369,10 +376,9 @@ class VoiceIme : InputMethodService() {
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
-        if ((!running && !busy) || (running && draft?.bubble != true)) {
-            preview.visibility = View.GONE
-            preview.text = ""
-        }
+        val owner = if (running) draft else sending
+        showBubble(owner?.takeIf { it.bubble })
+        if (!running && previewOwner != null) preview.finish()
         // Keep the cancel key where it was while recording until the text is final.
         val mode = if (running || busy) BarMode.RECORDING else BarMode.IDLE
         bar.arrange(mode.read(prefs), controls)

@@ -21,6 +21,10 @@ enum OverlayPosition: String, CaseIterable {
     var isMinimal: Bool { rawValue.hasPrefix("minimal_") }
     private var direction: String { isMinimal ? String(rawValue.dropFirst(8)) : rawValue }
 
+    var bubblePosition: OverlayPosition {
+        OverlayPosition(rawValue: "minimal_" + direction) ?? self
+    }
+
     var title: String {
         if self == .hidden { return "표시 안 함" }
         let names = ["top_left": "상단 왼쪽", "top_center": "상단 중앙", "top_right": "상단 오른쪽",
@@ -87,12 +91,12 @@ final class RecordingOverlay {
     private let words = NSTextField(labelWithString: "")
     private var reach: CGFloat = 0
     private var reachGoal: CGFloat = 0
-    private var follow: CGFloat = 0
     private var anchor = NSPoint.zero
     private var alignment: CGFloat = 0.5
-    private var lead: CGFloat { minimal ? 25 : 40 }
-    private var tail: CGFloat { minimal ? 12 : 62 }
-    private var widest: CGFloat { minimal ? 320 : 360 }
+    // Match the Linux minimal caption: clock ends at 69, then a 5pt gap.
+    private let lead: CGFloat = 74
+    private let tail: CGFloat = 12
+    private let widest: CGFloat = 465
     private var shownWidth: CGFloat = 260
     private var levels = Array(repeating: CGFloat(0), count: 5)
     private var state: State?
@@ -160,20 +164,21 @@ final class RecordingOverlay {
         dot.isHidden = !minimal
         // The words stay while the result is made; any other state replaces them.
         if state != .transcribing { clearWords() }
-        label.isHidden = !clip.isHidden
+        label.isHidden = false
         alignment = position.rawValue.hasSuffix("_left") ? 0 : position.rawValue.hasSuffix("_right") ? 1 : 0.5
         shownWidth = width
         phase = 0
         dot.frame = NSRect(x: 8, y: 9, width: 12, height: 12)
         dot.cornerRadius = 6
-        dot.backgroundColor = (state == .recording ? NSColor.systemRed : NSColor.white).cgColor
-        tick(levels: nil)
+        let red = NSColor(calibratedRed: 1, green: 0.28, blue: 0.28, alpha: 1)
+        dot.backgroundColor = (state == .recording ? red : NSColor.white).cgColor
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             anchor = position.origin(in: frame, size: NSSize(width: width, height: height))
             window.setFrameOrigin(anchor)
         }
+        tick(levels: nil)
         window.orderFrontRegardless()
     }
 
@@ -192,7 +197,6 @@ final class RecordingOverlay {
         words.attributedStringValue = styled
         words.sizeToFit()
         clip.isHidden = false
-        label.isHidden = true
     }
 
     private func clearWords() {
@@ -201,21 +205,20 @@ final class RecordingOverlay {
         words.stringValue = ""
         reach = 0
         reachGoal = 0
-        follow = 0
     }
 
     private func layoutWords() {
         guard !clip.isHidden else { return }
         let length = ceil(words.frame.width)
-        reachGoal = max(reachGoal, length)
-        reach += (reachGoal - reach) * 0.4
-        follow += (length - follow) * 0.4
+        let speaking = state == .recording && levels.contains { $0 * 24 >= 1 }
+        reachGoal = max(reachGoal, length + (speaking ? 12 : 0))
+        reach = state == .recording ? reach + (reachGoal - reach) * 0.15 : reachGoal
         shownWidth = max(width, lead + min(widest - lead - tail, ceil(reach)) + tail)
         let room = shownWidth - lead - tail
         window.setFrame(NSRect(x: (anchor.x - (shownWidth - width) * alignment).rounded(), y: anchor.y,
                                width: shownWidth, height: height), display: true)
         clip.frame = NSRect(x: lead, y: 0, width: room, height: height)
-        words.setFrameOrigin(NSPoint(x: -max(0, (follow - room).rounded()),
+        words.setFrameOrigin(NSPoint(x: -max(0, (reach - room).rounded()),
                                      y: ((height - words.frame.height) / 2).rounded()))
     }
 
@@ -250,7 +253,7 @@ final class RecordingOverlay {
         let diameter: CGFloat = state == .recording ? 6 + combined * 6 : 8
         dot.opacity = state == .recording ? 1
             : Float(0.3 + 0.6 * (0.5 + 0.5 * cos(phase * .pi / 4)))
-        phase += 0.4
+        phase += clip.isHidden ? 0.4 : 0.128
         dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
                            width: diameter, height: diameter)
         dot.cornerRadius = diameter / 2

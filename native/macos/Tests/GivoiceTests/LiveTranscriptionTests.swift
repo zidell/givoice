@@ -2,6 +2,12 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
+    func testBubbleKeepsTheClockAtTheConfiguredAnchor() {
+        XCTAssertEqual(OverlayPosition.bottomCenter.bubblePosition, .minimalBottomCenter)
+        XCTAssertEqual(OverlayPosition.minimalTopRight.bubblePosition, .minimalTopRight)
+        XCTAssertEqual(OverlayPosition.hidden.bubblePosition, .hidden)
+    }
+
     func testSilentFillerRequiresASeparateTimedWord() {
         let word: [String: Any] = ["text": "응", "type": "word", "start": 10.48, "end": 10.50]
         let event: [String: Any] = ["text": "응.", "words": [word]]
@@ -65,7 +71,7 @@ final class LiveTranscriptionTests: XCTestCase {
         settings.openAIModel = model
         settings.language = "ko"
         XCTAssertEqual(settings.liveModel, model)
-        let session = LiveTranscription(settings: settings, model: model) { print("partial: \($0)") }
+        let session = LiveTranscription(settings: settings, model: model) { text, _ in print("partial: \(text)") }
         var wav = Data(try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(44))
         wav.append(Data(count: 32000))
         while !wav.isEmpty {

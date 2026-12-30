@@ -34,6 +34,7 @@ internal class LiveDraft(var input: InputConnection, val session: LiveSession,
         private set
     /** Newest transcript, kept while an earlier result still owns the field. */
     var latest = ""
+    var confirmed = ""
     /** The editor has reported our composing region at least once. */
     var attached = false
     /** The text currently being composed. */

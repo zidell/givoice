@@ -82,7 +82,7 @@ def return_to_idle():
         time.sleep(0.2)
     tap(535, 2135)
     wait_for(recording, "The center button must start recording after return")
-    tap(230, 2135)
+    tap(995, 2135)
     wait_for(lambda: not recording(), "Cancel after return failed")
 
 
@@ -182,7 +182,7 @@ window("INPUT_METHOD")
 selected(VOICE)
 tap(535, 2135)
 time.sleep(1)
-tap(230, 2135)
+tap(995, 2135)
 time.sleep(0.5)
 shell("input", "swipe", "535", "2135", "535", "2135", "1600")
 time.sleep(1)

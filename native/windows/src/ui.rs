@@ -282,6 +282,8 @@ struct App {
     recording: Option<Recording>,
     live: Option<givoice_realtime::Live>,
     bubble_input: bool,
+    live_confirmed: String,
+    live_caption: String,
     typing: Option<crate::typing::Typing>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
@@ -486,7 +488,7 @@ pub fn run() -> Result<(), String> {
         tray.hIcon = icons.idle;
         write_wide(&mut tray.szTip, "Givoice · 준비됨");
         let overlay = overlay::create(instance, hwnd);
-        overlay::set_position(overlay, &settings.overlay_position);
+        overlay::set_position(overlay, &settings.overlay_position, false);
         let state = Box::new(App {
             tray,
             icons,
@@ -502,6 +504,8 @@ pub fn run() -> Result<(), String> {
             recording: None,
             live: None,
             bubble_input: false,
+            live_confirmed: String::new(),
+            live_caption: String::new(),
             typing: None,
             recording_started_at: None,
             recording_deadline: None,
@@ -904,7 +908,7 @@ unsafe extern "system" fn root_proc(
                 if expires.is_some_and(|when| Instant::now() >= when) {
                     hide_overlay(hwnd);
                 } else {
-                    let immediate = app(hwnd).settings.overlay_position.starts_with("minimal_");
+                    let immediate = app(hwnd).bubble_input || app(hwnd).settings.overlay_position.starts_with("minimal_");
                     let level = app(hwnd).recording.as_ref().map(|recording| recording.levels(immediate));
                     overlay::tick(app(hwnd).overlay, level);
                     type_live(hwnd);
@@ -1175,8 +1179,10 @@ unsafe fn set_status(hwnd: HWND, status: &str) {
 
 unsafe fn active_overlay(hwnd: HWND, state: overlay::State) {
     app(hwnd).overlay_expires = None;
-    overlay::show(app(hwnd).overlay, state);
-    SetTimer(hwnd, 1, 50, None);
+    let current = app(hwnd);
+    overlay::set_position(current.overlay, &current.settings.overlay_position, current.bubble_input);
+    overlay::show(current.overlay, state);
+    SetTimer(hwnd, 1, if current.bubble_input { 16 } else { 50 }, None);
 }
 
 unsafe fn update_recording_elapsed(hwnd: HWND) {
@@ -1203,6 +1209,7 @@ unsafe fn update_recording_elapsed(hwnd: HWND) {
 }
 
 unsafe fn transient_overlay(hwnd: HWND, state: overlay::State) {
+    overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position, false);
     app(hwnd).overlay_expires = Some(Instant::now() + Duration::from_millis(2500));
     overlay::show(app(hwnd).overlay, state);
     SetTimer(hwnd, 1, 50, None);
@@ -1338,6 +1345,14 @@ unsafe fn start(hwnd: HWND) {
     start_with_sound(hwnd, true);
 }
 
+unsafe fn show_caption(hwnd: HWND, raw: Option<String>) {
+    let current = app(hwnd);
+    if let Some(text) = raw { current.live_caption = text; }
+    let text = current.live_caption.trim_end_matches("...").trim_end();
+    let sure = if text.starts_with(&current.live_confirmed) { current.live_confirmed.len() } else { 0 };
+    overlay::set_words(current.overlay, text, sure);
+}
+
 unsafe fn type_live(hwnd: HWND) {
     // Also while the trigger is held: hold-to-talk is exactly when words should
     // appear. `Typing::update` itself refuses while Ctrl, Alt or Win is down.
@@ -1347,11 +1362,15 @@ unsafe fn type_live(hwnd: HWND) {
     {
         app(hwnd).typing = Some(crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
     }
-    let Some(raw) = app(hwnd).live.as_ref().and_then(|live| live.partial()) else { return };
+    let confirmed = app(hwnd).live.as_ref().and_then(|live| live.confirmed());
+    let changed = confirmed.is_some();
+    if let Some(text) = confirmed { app(hwnd).live_confirmed = text; }
+    let raw = app(hwnd).live.as_ref().and_then(|live| live.partial());
     if app(hwnd).bubble_input {
-        overlay::set_words(app(hwnd).overlay, &raw, 0);
+        if changed || raw.is_some() { show_caption(hwnd, raw); }
         return;
     }
+    let Some(raw) = raw else { return };
     let heard = transcriber::clean_text(raw.strip_suffix("...").unwrap_or(&raw));
     let text = app(hwnd).settings.replace_text(&heard, false);
     // Key tokens and line breaks are only sent with the finished result.
@@ -1362,7 +1381,9 @@ unsafe fn type_live(hwnd: HWND) {
         typing.update(&text);
         if typing.rejected() && app(hwnd).settings.live_input == "auto" {
             app(hwnd).bubble_input = true;
-            overlay::set_words(app(hwnd).overlay, &raw, 0);
+            overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position, true);
+            SetTimer(hwnd, 1, 16, None);
+            show_caption(hwnd, Some(raw));
         }
     }
 }
@@ -1417,7 +1438,10 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
         Ok(recording) => {
             // An earlier result still on its way would land in the middle of this one.
             let mode = &app(hwnd).settings.live_input;
-            app(hwnd).bubble_input = mode == "bubble" || (mode == "auto" && crate::typing::Typing::prefers_bubble());
+            app(hwnd).bubble_input = live.is_some() &&
+                (mode == "bubble" || (mode == "auto" && crate::typing::Typing::prefers_bubble()));
+            app(hwnd).live_confirmed.clear();
+            app(hwnd).live_caption.clear();
             app(hwnd).typing = (!app(hwnd).bubble_input && live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
                 .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
             app(hwnd).live = live;
@@ -3207,7 +3231,7 @@ unsafe fn save_dialog(hwnd: HWND) {
         Ok(()) => {
             TARGET_KEY.store(shortcut_key(&updated.shortcut), Ordering::SeqCst);
             TARGET_KEYS.store(shortcut_mask(&updated.recording_shortcuts()), Ordering::SeqCst);
-            overlay::set_position(app(root).overlay, &updated.overlay_position);
+            overlay::set_position(app(root).overlay, &updated.overlay_position, app(root).bubble_input);
             crate::debug_log::set_retention(updated.log_retention_hours);
             app(root).settings = updated;
             app(root).pressed = false;

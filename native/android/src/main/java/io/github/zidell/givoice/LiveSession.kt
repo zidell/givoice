@@ -158,7 +158,7 @@ internal class Transcript {
 
 internal class LiveSession(
     private val provider: Provider, private val model: ModelChoice, private val words: Vocabulary,
-    private val partial: (String) -> Unit
+    private val partial: (String, String) -> Unit
 ) : WebSocketListener() {
     companion object {
         private val client = OkHttpClient.Builder().followRedirects(false)
@@ -197,6 +197,7 @@ internal class LiveSession(
     private var lastCommit: Pair<String, String>? = null
     private var withoutTail: String? = null
     private var shown = ""
+    private var confirmed = ""
     private val started = System.nanoTime()
 
     private fun now() = System.nanoTime() / 1_000_000
@@ -317,9 +318,10 @@ internal class LiveSession(
     private fun show() {
         var text = transcript.display()
         if (!transcript.pending && voice.listening) text = joined(text, "...")
-        if (text != shown) {
+        if (text != shown || confirmed != transcript.stable) {
             shown = text
-            partial(text)
+            confirmed = transcript.stable
+            partial(text, confirmed)
         }
     }
 
