@@ -33,8 +33,8 @@ static int widget_height(void) { return minimal ? 30 : 52; }
 // The window always has room for the widened widget: a popup resized while
 // hidden is mapped at its old position, which pushed the widget off the screen.
 static int minimal_caption_start(void) { return widget_width() + 5; }
-// Keep the same 379px of caption space beside the minimal clock.
-static int window_width(void) { return minimal ? minimal_caption_start() + 379 + 12 : 468; }
+// Reserve 379px for captions beside the mini clock, 468px between the normal dot and bars.
+static int window_width(void) { return minimal ? minimal_caption_start() + 379 + 12 : 40 + 468 + 62; }
 static int window_height(void) { return widget_height(); }
 static int aligned(int width) { // Offset of something this wide inside the window.
     return (window_width() - width) * (caption_align + 1) / 2;

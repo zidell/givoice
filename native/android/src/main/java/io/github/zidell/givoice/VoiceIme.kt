@@ -207,13 +207,10 @@ class VoiceIme : InputMethodService() {
             BarKey.SETTINGS to cancel, BarKey.ENTER to enter, BarKey.CANCEL to cancel, BarKey.SEND to enter,
             BarKey.SPACE to space)
         previewOwner = null
-        preview = LiveBubble(this).apply { visibility = View.GONE }
+        if (::preview.isInitialized) preview.reset()
+        preview = LiveBubble(bar)
         render()
-        return android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            addView(preview, -1, -2)
-            addView(bar, -1, -2)
-        }
+        return bar
     }
 
     private fun liveSession(): LiveSession? {

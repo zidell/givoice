@@ -63,8 +63,9 @@ and inserts once at the end. It cannot guarantee final insertion. Keep the
 desktop widget visible for bubble mode. Linux always uses the widget.
 
 Android, macOS and Windows use the Linux minimal design for bubble input.
-A volume-reactive dot stays on the left. Android keeps elapsed time on the
-recording button below the bubble. Desktop bubbles include the clock. Provisional words
+Desktop bubbles include the volume-reactive dot and clock. Android shows
+only the transcript in a temporary overlay above the fixed-height keyboard.
+The recording button retains the clock and meter. Provisional words
 are underlined. The capsule grows around its anchor, then scrolls to the
 left. Android centers it above the keyboard. Desktop positions still use
 the selected anchor and respect hidden. Direct input keeps the configured

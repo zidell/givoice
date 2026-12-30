@@ -147,10 +147,14 @@ int main(int argc, char **argv) {
     widget_scale = 1;
     for (int i = 0; i < 5; i++)
         levels[i] = 0.5;
-    live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다. 긴 문장으로 끝까지 채웁니다.");
+    live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다. 긴 문장으로 넓어진 자막 영역까지 가득 채웁니다.");
     for (int small = 1; small >= 0; small--) {
         minimal = small;
-        g_assert_cmpint(window_width(), ==, small ? 465 : 468);
+        g_assert_cmpint(window_width(), ==, small ? 465 : 570);
+        g_assert_cmpint(widget_width(), ==, small ? 69 : 260);
+        caption_align = 0;
+        g_assert_cmpint(aligned(widget_width()), ==, small ? 198 : 155);
+        caption_align = -1;
         memset(levels, 0, sizeof(levels));
         reset_caption();
         surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, window_width(), window_height());
