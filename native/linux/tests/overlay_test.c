@@ -147,9 +147,11 @@ int main(int argc, char **argv) {
     widget_scale = 1;
     for (int i = 0; i < 5; i++)
         levels[i] = 0.5;
-    live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다");
+    live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다. 긴 문장으로 끝까지 채웁니다.");
     for (int small = 1; small >= 0; small--) {
         minimal = small;
+        g_assert_cmpint(window_width(), ==, small ? 416 : 468);
+        memset(levels, 0, sizeof(levels));
         reset_caption();
         surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, window_width(), window_height());
         for (int frame = 0; frame < 60; frame++) {
@@ -165,6 +167,23 @@ int main(int argc, char **argv) {
         int row = window_height() / 2;
         g_assert_cmpint(data[row * stride + (window_width() - 20) * 4 + 3], >, 200); // Widened.
         g_assert_cmpint(data[row * stride + (small ? 14 : 25) * 4 + 2], >, 200); // Dot stays.
+        double end = follow_goal;
+        g_assert_cmpfloat(end, >, window_width());
+        levels[2] = 0.5;
+        cr = cairo_create(surface);
+        draw(NULL, cr, NULL);
+        g_assert_cmpfloat(follow, >, end);
+        for (int frame = 0; frame < 60; frame++)
+            draw(NULL, cr, NULL);
+        g_assert_cmpfloat_with_epsilon(follow, end + 40, 0.1);
+        levels[2] = 0;
+        draw(NULL, cr, NULL);
+        g_assert_cmpfloat(follow_goal, ==, end + 40);
+        recording = FALSE;
+        draw(NULL, cr, NULL);
+        g_assert_cmpfloat(follow, ==, end);
+        recording = TRUE;
+        cairo_destroy(cr);
         if (argc >= 3)
             g_assert_cmpint(cairo_surface_write_to_png(surface, small ? "live-minimal.png" : "live-normal.png"),
                             ==, CAIRO_STATUS_SUCCESS);

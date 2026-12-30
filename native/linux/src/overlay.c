@@ -33,7 +33,7 @@ static int widget_width(void) { return minimal ? 69 : 260; }
 static int widget_height(void) { return minimal ? 30 : 52; }
 // The window always has room for the widened widget: a popup resized while
 // hidden is mapped at its old position, which pushed the widget off the screen.
-static int window_width(void) { return minimal ? 320 : 360; }
+static int window_width(void) { return minimal ? 416 : 468; }
 static int window_height(void) { return widget_height(); }
 static int aligned(int width) { // Offset of something this wide inside the window.
     return (window_width() - width) * (caption_align + 1) / 2;
@@ -297,10 +297,17 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
         start = next;
     }
     double length_now = text_width(layout, start, -1);
-    reach_goal = MAX(reach_goal, length_now);
+    // Reserve about three Hangul glyphs as soon as any bar rises by a pixel.
+    // Anchor the gap to the measured end so sustained sound cannot scroll forever.
+    double gap = 40;
+    double target = length_now;
+    for (int i = 0; recording && i < 5; i++)
+        if (levels[i] * 24 >= 1)
+            target = length_now + gap;
+    reach_goal = MAX(reach_goal, target);
     reach += (reach_goal - reach) * 0.15;
     // A much shorter revision comes back into view instead of staying scrolled away.
-    follow_goal = MAX(length_now, MIN(follow_goal, length_now + 40));
+    follow_goal = MAX(target, MIN(follow_goal, length_now + gap));
     follow += (follow_goal - follow) * 0.15;
     if (!recording) // The finished text appears at its end without sliding there.
         follow = follow_goal = length_now;

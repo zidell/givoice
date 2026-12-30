@@ -27,9 +27,25 @@ For reusable cross-platform design principles and blind-agent test results, see
 Release tags, fixed release file names, signing secrets and update feeds are
 described in [docs/releasing.md](docs/releasing.md).
 
+## Maintainer's development builds
+
+On the maintainer's Windows, macOS and Linux machines, build affected apps
+from source and run the development build for immediate verification before
+publishing. Never substitute a release download. Check recording state before
+restarting, preserve local edits, and verify the running executable and startup
+path. A successful GitHub release does not update these development builds.
+
+On Windows, build with `native/windows/build.ps1` without setting
+`GIVOICE_VERSION`. If the active checkout contains unrelated edits, use a clean
+worktree at the intended revision. Back up the old executable and update the
+maintainer's existing `dist-native/Givoice.exe` and companion readme. Restart
+in the interactive user session and verify the running file matches the build.
+
 ## Maintainer's local macOS dev loop
 
-The maintainer runs the `dist-native/Givoice.app` build as a login
+Check whether the Mac has the local watcher. If absent, build with
+`bash native/macos/build.sh` and reopen `dist-native/Givoice.app` when idle.
+On machines with the watcher, the maintainer runs this build as a login
 LaunchAgent and rebuilds it automatically on source changes. Those scripts are
 personal and live only in the gitignored `local/` directory, so a fresh clone
 does not have them. When moving to another machine, copy `local/` along and run
