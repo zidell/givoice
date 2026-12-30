@@ -8,7 +8,7 @@ read -r -a flags <<< "$(pkg-config --cflags --libs "${packages[@]}")"
 "${CC:-cc}" -std=c11 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$out" \
     -Inative/shared/audio/include native/linux/tests/key_dialog_test.c \
     native/linux/src/{core,settings,portal,output,overlay}.c native/linux/vendor/tomlc17/tomlc17.c \
-    "$out/libgivoice_audio.a" "${flags[@]}" -lm -o "$out/key-dialog-test"
+    "$out/libgivoice_audio.a" "$out/realtime/release/libgivoice_realtime.a" -ldl -pthread "${flags[@]}" -lm -o "$out/key-dialog-test"
 runtime=$(mktemp -d)
 export NO_AT_BRIDGE=1 G_DEBUG=fatal-criticals XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime" GDK_BACKEND=broadway BROADWAY_DISPLAY=:17
 broadwayd --unixsocket="$runtime/http" "$BROADWAY_DISPLAY" >/dev/null &

@@ -179,7 +179,7 @@ class SettingsActivity : Activity() {
         val prefs = Preferences(this)
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        val accent = android.graphics.Color.rgb(15, 112, 101)
+        val accent = android.graphics.Color.rgb(20, 152, 132)
         var column = LinearLayout(this).apply {
             isFocusableInTouchMode = true
             orientation = LinearLayout.VERTICAL

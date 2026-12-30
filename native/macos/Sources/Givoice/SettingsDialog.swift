@@ -64,7 +64,6 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     func present() -> Settings? {
         let alert = NSAlert()
         alert.messageText = "Givoice 설정"
-        alert.informativeText = "API 키는 이 컴퓨터의 사용자 설정에만 저장됩니다."
         alert.addButton(withTitle: "저장")
         alert.addButton(withTitle: "취소")
         alert.accessoryView = makeForm()
@@ -168,16 +167,30 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     }
 
     private func makeForm() -> NSView {
-        let width: CGFloat = 480
-        let form = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 620))
-        func addLabel(_ title: String, y: CGFloat, height: CGFloat = 24) {
-            let label = NSTextField(labelWithString: title)
-            label.frame = NSRect(x: 0, y: y, width: 124, height: height)
-            form.addSubview(label)
+        let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 520, height: 380))
+        var form = NSView()
+        // Positions inside a tab are measured from its top.
+        func page(_ title: String) -> NSView {
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 494, height: 340))
+            let item = NSTabViewItem()
+            item.label = title
+            item.view = view
+            tabs.addTabViewItem(item)
+            return view
         }
-        func addPicker(_ picker: NSPopUpButton, y: CGFloat, width: CGFloat = 350) {
-            picker.frame = NSRect(x: 125, y: y, width: width, height: 26)
-            form.addSubview(picker)
+        func place(_ view: NSView, x: CGFloat = 133, top: CGFloat, width: CGFloat = 350, height: CGFloat = 26) {
+            view.frame = NSRect(x: x, y: 340 - top - height, width: width, height: height)
+            form.addSubview(view)
+        }
+        func addNote(_ text: String, top: CGFloat, height: CGFloat) {
+            let note = NSTextField(wrappingLabelWithString: text)
+            place(note, x: 8, top: top, width: 478, height: height)
+        }
+        func addButton(_ title: String, _ action: Selector, top: CGFloat) {
+            place(NSButton(title: title, target: self, action: action), x: 8, top: top, width: 220, height: 30)
+        }
+        func addLabel(_ title: String, top: CGFloat, height: CGFloat = 24) {
+            place(NSTextField(labelWithString: title), x: 8, top: top, width: 124, height: height)
         }
         func populate(_ picker: NSPopUpButton, options: [(String, String)], selected: String) {
             picker.removeAllItems()
@@ -192,50 +205,57 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             }
         }
 
-        addLabel("음성 인식 엔진", y: 540)
+        form = page("API 키·모델")
+        addLabel("음성 인식 엔진", top: 14)
         populate(engine, options: TranscriptionEngine.allCases.filter { $0 != .system }.map { ($0.rawValue, $0.title) }, selected: original.engine.rawValue)
-        addPicker(engine, y: 538)
+        place(engine, top: 12)
         engine.target = self
         engine.action = #selector(engineChanged(_:))
-        addLabel("API 키", y: 476)
-        apiKey.frame = NSRect(x: 125, y: 432, width: 250, height: 96)
+        addLabel("API 키", top: 48)
         apiKey.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         apiKey.cell?.wraps = true
         apiKey.cell?.lineBreakMode = .byCharWrapping
         apiKey.delegate = self
-        form.addSubview(apiKey)
-        keyButton.frame = NSRect(x: 385, y: 474, width: 90, height: 26)
+        place(apiKey, top: 46, width: 255, height: 96)
         keyButton.title = "키 생성 ↗"
         keyButton.target = self
         keyButton.action = #selector(openEngineSettings(_:))
-        form.addSubview(keyButton)
+        place(keyButton, x: 393, top: 46, width: 90)
 
-        addLabel("전사 모델", y: 399)
-        addPicker(model, y: 398, width: 255)
+        addLabel("전사 모델", top: 154)
+        place(model, top: 152, width: 255)
         model.target = self
         model.action = #selector(modelSelectionChanged(_:))
-        refreshButton.frame = NSRect(x: 385, y: 398, width: 90, height: 26)
         refreshButton.title = "새로고침"
         refreshButton.target = self
         refreshButton.action = #selector(refreshModels(_:))
-        form.addSubview(refreshButton)
-        modelHint.frame = NSRect(x: 125, y: 376, width: 350, height: 18)
+        place(refreshButton, x: 393, top: 152, width: 90)
         modelHint.font = .systemFont(ofSize: 11)
         modelHint.textColor = .secondaryLabelColor
-        form.addSubview(modelHint)
+        place(modelHint, top: 180, height: 18)
 
-        addLabel("인식 언어", y: 348)
+        addLabel("인식 언어", top: 204)
         let languageCodes = "af ar hy az be bs bg ca zh hr cs da nl en et fi fr gl de el he hi hu id it ja kn kk ko lv lt mk ms mr mi ne no fa pl pt ro ru sr sk sl es sw sv tl ta th tr uk ur vi cy"
             .split(separator: " ").map(String.init)
         let languageOptions = languageCodes.map { code in
             (code, Locale.current.localizedString(forLanguageCode: code) ?? code)
         }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
         populate(language, options: languageOptions, selected: original.language)
-        addPicker(language, y: 346)
+        place(language, top: 202)
         language.target = self
         language.action = #selector(languageChanged(_:))
+        noVerbatim.state = original.noVerbatim ? .on : .off
+        place(noVerbatim, top: 238)
+        addNote("API 키는 이 컴퓨터의 사용자 설정에만 저장됩니다.", top: 306, height: 20)
 
-        addLabel("녹음 단축키", y: 308)
+        form = page("권한")
+        addNote("마이크 권한은 녹음에, 손쉬운 사용 권한은 단축키 감지와 자동 입력에 필요합니다. "
+                + "바꾼 권한은 앱을 다시 실행해야 적용될 수 있습니다.", top: 14, height: 52)
+        addButton("마이크 권한 설정 열기", #selector(openMicrophonePrivacy(_:)), top: 80)
+        addButton("손쉬운 사용 권한 설정 열기", #selector(openAccessibilityPrivacy(_:)), top: 118)
+
+        form = page("입력")
+        addLabel("녹음 단축키", top: 14)
         let shortcuts = [
             ("right_option", "오른쪽 Option (⌥)"), ("left_option", "왼쪽 Option (⌥)"),
             ("right_command", "오른쪽 Command (⌘)"), ("left_cmd", "왼쪽 Command (⌘)"),
@@ -251,102 +271,96 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             item.action = #selector(toggleShortcut(_:))
         }
         refreshShortcutMenu()
-        addPicker(shortcut, y: 306)
-
-        addLabel("녹음 시간 제한", y: 268)
+        place(shortcut, top: 12)
+        addLabel("녹음 시간 제한", top: 52)
         populate(recordingTimeLimit, options: [
             ("10", "10분"), ("20", "20분"), ("30", "30분"), ("60", "60분"),
         ], selected: String(original.recordingTimeLimitMinutes))
-        addPicker(recordingTimeLimit, y: 266, width: 110)
-        let retentionLabel = NSTextField(labelWithString: "로그·녹음 보존")
-        retentionLabel.frame = NSRect(x: 250, y: 268, width: 95, height: 24)
-        form.addSubview(retentionLabel)
-        populate(logRetention, options: [
-            ("1", "1시간"), ("24", "1일"), ("168", "7일"), ("720", "30일"),
-        ], selected: String(original.logRetentionHours))
-        logRetention.frame = NSRect(x: 345, y: 266, width: 130, height: 26)
-        form.addSubview(logRetention)
-
-        for view in form.subviews {
-            var frame = view.frame
-            frame.origin.y += 40
-            view.frame = frame
-        }
-        addLabel("녹음 위젯 위치", y: 268)
+        place(recordingTimeLimit, top: 50, width: 110)
+        addLabel("녹음 위젯 위치", top: 90)
         populate(overlayPosition,
                  options: OverlayPosition.allCases.map { ($0.rawValue, $0.title) },
                  selected: original.overlayPosition)
-        addPicker(overlayPosition, y: 266)
-
-        for view in form.subviews {
-            var frame = view.frame
-            frame.origin.y += 50
-            view.frame = frame
-        }
-        func addTextArea(_ view: NSTextView, title: String, lines: [String], y: CGFloat,
-                         labelY: CGFloat? = nil, labelHeight: CGFloat = 52) {
-            addLabel(title, y: labelY ?? (y + 2), height: labelHeight)
-            let scroll = NSScrollView(frame: NSRect(x: 125, y: y, width: 350, height: 58))
-            scroll.hasVerticalScroller = true
-            scroll.borderType = .bezelBorder
-            view.frame = NSRect(x: 0, y: 0, width: 350, height: 58)
-            view.isVerticallyResizable = true
-            view.autoresizingMask = [.width]
-            view.string = lines.joined(separator: "\n")
-            view.isRichText = false
-            scroll.documentView = view
-            form.addSubview(scroll)
-        }
-        addTextArea(keyterms, title: "선호 단어\n인식 힌트", lines: original.keyterms, y: 249)
-        addLabel("단어 및 명령어", y: 218)
-        let scroll = NSScrollView(frame: NSRect(x: 125, y: 185, width: 350, height: 60))
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        for rule in original.replacements.compactMap({ Settings.Rule($0) }) { appendRule(rule) }
-        if rows.isEmpty { appendRule(nil) }
-        layoutRows()
-        scroll.documentView = ruleList
-        form.addSubview(scroll)
-        let add = NSButton(title: "+ 추가", target: self, action: #selector(addRule(_:)))
-        let help = NSButton(title: "사용법", target: self, action: #selector(showReplacementHelp(_:)))
-        for (index, button) in [add, help].enumerated() {
-            button.frame = NSRect(x: index == 0 ? 0 : 60, y: 188, width: 60, height: 24)
-            button.isBordered = false
-            button.contentTintColor = .linkColor
-            form.addSubview(button)
-        }
-
-        noVerbatim.frame = NSRect(x: 125, y: 154, width: 350, height: 25)
-        noVerbatim.state = original.noVerbatim ? .on : .off
-        form.addSubview(noVerbatim)
-        mute.frame = NSRect(x: 125, y: 116, width: 350, height: 25)
-        mute.state = original.muteDuringRecording ? .on : .off
-        form.addSubview(mute)
-        addLabel("녹음 효과음", y: 40)
-        recordingStartSoundVolume.frame = NSRect(x: 125, y: 40, width: 280, height: 25)
+        place(overlayPosition, top: 88)
+        addLabel("녹음 효과음", top: 128)
         recordingStartSoundVolume.minValue = 0
         recordingStartSoundVolume.maxValue = 200
         recordingStartSoundVolume.doubleValue = Double(original.recordingStartSoundVolume)
         recordingStartSoundVolume.target = self
         recordingStartSoundVolume.action = #selector(recordingStartSoundVolumeChanged(_:))
         recordingStartSoundVolume.isContinuous = true
-        form.addSubview(recordingStartSoundVolume)
-        recordingStartSoundValue.frame = NSRect(x: 415, y: 40, width: 60, height: 25)
+        place(recordingStartSoundVolume, top: 126, width: 280)
         recordingStartSoundValue.stringValue = "\(original.recordingStartSoundVolume)%"
-        form.addSubview(recordingStartSoundValue)
-        autoSend.frame = NSRect(x: 125, y: 78, width: 350, height: 25)
+        place(recordingStartSoundValue, x: 423, top: 128, width: 60, height: 22)
+        mute.state = original.muteDuringRecording ? .on : .off
+        place(mute, top: 168)
         autoSend.state = original.autoSend ? .on : .off
-        form.addSubview(autoSend)
-        loginStart.frame = NSRect(x: 125, y: 2, width: 350, height: 25)
+        place(autoSend, top: 200)
         loginStart.state = LoginItem.isEnabled || LoginItem.managedBySupervisor ? .on : .off
         if LoginItem.managedBySupervisor {
             loginStart.isEnabled = false
             loginStart.toolTip = "개발용 LaunchAgent가 로그인 실행을 관리합니다"
         }
-        form.addSubview(loginStart)
+        place(loginStart, top: 232)
+
+        form = page("단어·치환")
+        addLabel("선호 단어\n인식 힌트", top: 16, height: 40)
+        let words = NSScrollView()
+        words.hasVerticalScroller = true
+        words.borderType = .bezelBorder
+        keyterms.frame = NSRect(x: 0, y: 0, width: 350, height: 90)
+        keyterms.isVerticallyResizable = true
+        keyterms.autoresizingMask = [.width]
+        keyterms.string = original.keyterms.joined(separator: "\n")
+        keyterms.isRichText = false
+        words.documentView = keyterms
+        place(words, top: 14, height: 94)
+        addLabel("단어 및 명령어", top: 122)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        for rule in original.replacements.compactMap({ Settings.Rule($0) }) { appendRule(rule) }
+        if rows.isEmpty { appendRule(nil) }
+        layoutRows()
+        scroll.documentView = ruleList
+        place(scroll, top: 120, height: 170)
+        let add = NSButton(title: "+ 추가", target: self, action: #selector(addRule(_:)))
+        let help = NSButton(title: "사용법", target: self, action: #selector(showReplacementHelp(_:)))
+        for (index, button) in [add, help].enumerated() {
+            button.isBordered = false
+            button.contentTintColor = .linkColor
+            place(button, x: index == 0 ? 133 : 199, top: 298, width: 60, height: 24)
+        }
+
+        form = page("오류 신고")
+        addNote("문제 상황을 적어 support@gitools.net 으로 보내 주세요. 필요하면 로그 폴더의 debug.log를 "
+                + "첨부하세요. 녹음 파일에는 목소리가 담겨 있습니다.", top: 14, height: 52)
+        addButton("메일 작성", #selector(composeReport(_:)), top: 80)
+        addButton("로그·녹음 폴더 열기", #selector(openLogFolder(_:)), top: 118)
+        addLabel("로그·녹음 보존", top: 166)
+        populate(logRetention, options: [
+            ("1", "1시간"), ("24", "1일"), ("168", "7일"), ("720", "30일"),
+        ], selected: String(original.logRetentionHours))
+        place(logRetention, top: 164, width: 130)
 
         updateProvider()
-        return form
+        return tabs
+    }
+
+    @objc private func openMicrophonePrivacy(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+    }
+
+    @objc private func openAccessibilityPrivacy(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    @objc private func composeReport(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "mailto:support@gitools.net?subject=%5Bgivoice%20macos%5D%20report")!)
+    }
+
+    @objc private func openLogFolder(_ sender: Any?) {
+        NSWorkspace.shared.open(Settings.directory.appendingPathComponent("logs"))
     }
 
     @objc private func recordingStartSoundVolumeChanged(_ sender: NSSlider) {
@@ -388,6 +402,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
                 if provider == .elevenLabs {
                     model.addItems(withTitles: ModelCatalog.scribeModels.filter { $0 != selected })
                 }
+                model.addItems(withTitles: provider.liveModels.filter { $0 != selected })
                 model.selectItem(at: 0)
             }
         }
@@ -433,6 +448,12 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     @objc private func modelSelectionChanged(_ sender: Any?) {
         if let shownProvider, let selected = model.titleOfSelectedItem {
             selectedModels[shownProvider] = selected
+            let notice = "실시간 전사 · 말하는 동안 입력하고 고칩니다 · Esc는 입력한 글도 지웁니다"
+            if shownProvider.liveModels.contains(selected) {
+                modelHint.stringValue = notice
+            } else if modelHint.stringValue == notice {
+                modelHint.stringValue = ""
+            }
         }
         updateNoVerbatim()
     }
@@ -475,15 +496,16 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             switch result {
             case .success(let models):
                 let previous = self.model.titleOfSelectedItem
-                var displayedModels = models
-                if preserveCurrentModel, let previous, !models.contains(previous) {
+                // The catalog lists file models; realtime ones are added here.
+                var displayedModels = models.filter { !provider.liveModels.contains($0) } + provider.liveModels
+                if preserveCurrentModel, let previous, !displayedModels.contains(previous) {
                     displayedModels.insert(previous, at: 0)
                 }
                 self.model.removeAllItems()
                 self.model.addItems(withTitles: displayedModels)
                 if let previous, displayedModels.contains(previous) { self.model.selectItem(withTitle: previous) }
                 else { self.model.selectItem(at: 0) }
-                self.modelHint.stringValue = "전사 모델 \(models.count)개"
+                self.modelHint.stringValue = "전사 모델 \(displayedModels.count)개"
                 self.modelHint.textColor = .secondaryLabelColor
                 self.modelSelectionChanged(nil)
             case .failure(let error):

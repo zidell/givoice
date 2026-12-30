@@ -7,6 +7,7 @@
 #include "shortcut_presets.h"
 #include "output.h"
 #include "overlay.h"
+#include "realtime.h"
 #include "widget_positions.h"
 #include "sounds.h"
 #ifndef GIVOICE_VERSION
@@ -71,6 +72,11 @@ typedef struct {
     guint paste_index, paste_timer, paste_key_phase;
     guint paste_held[8], paste_held_count;
     double input_level;
+    GvLive *live;     // Realtime session of the current recording.
+    guint live_timer;
+    char *live_text;  // Transcript so far, shown in the widget only.
+    char *live_partial, *live_confirmed;
+    gboolean live_view;
     Spectrum spectrum;
     double bands[5];
     gboolean pasting_text, paste_auto_send;
@@ -94,9 +100,29 @@ static void update_submit_capture(void) {
     portal_capture_submit(&app.portal, app.state == RECORDING && app.toggle_recording &&
                           !g_str_equal(app.settings.overlay_position, "hidden"));
 }
+// Hiding waits until the current event is handled: stopping and delivering pass
+// through IDLE, and hiding then showing again blinks the widget.
+static guint hide_idle;
+static gboolean hide_overlay_later(void *user) {
+    (void)user;
+    hide_idle = 0;
+    if (!app.closing) {
+        double silent[5] = {0};
+        overlay_update(&app.overlay, "hidden", "", silent, FALSE, NULL);
+    }
+    return G_SOURCE_REMOVE;
+}
 static void update_overlay(void) {
     if (app.closing)
         return;
+    if (app.state == IDLE && !app.continue_turn) {
+        if (!hide_idle)
+            hide_idle = g_idle_add(hide_overlay_later, NULL);
+        return;
+    }
+    if (hide_idle)
+        g_source_remove(hide_idle);
+    hide_idle = 0;
     g_autofree char *title = NULL;
     if (app.state == RECORDING) {
         int seconds = (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC;
@@ -105,11 +131,12 @@ static void update_overlay(void) {
         title = g_strdup(app.state == CONNECTING     ? "마이크 연결 중"
                          : app.state == TRANSCRIBING ? (app.paste_steps ? "입력 중..." : "변환 중...")
                          : app.continue_turn         ? "다음 녹음 준비 중..." : "");
-    overlay_update(&app.overlay, app.state == IDLE && !app.continue_turn ? "hidden" : app.settings.overlay_position,
+    overlay_update(&app.overlay, app.settings.overlay_position,
                    title, app.bands,
                    app.state == RECORDING &&
                        (g_get_monotonic_time() - app.started) / G_USEC_PER_SEC >=
-                           app.recording_settings.limit_minutes * 60 - 60);
+                           app.recording_settings.limit_minutes * 60 - 60,
+                   app.live_view ? (app.live_text ? app.live_text : "") : NULL);
 }
 static void set_status(const char *message) {
     gtk_label_set_text(GTK_LABEL(app.status), message);
@@ -479,9 +506,22 @@ typedef struct {
     GError *error;
     GCancellable *cancel;
     gboolean paste, ready, submit;
+    GvLive *live;
     guint turn_generation;
     guint references;
 } Job;
+// What the finished job will type, shown in the widget until it is typed.
+static void show_final_text(Job *j) {
+    if (!app.live_view || app.state == RECORDING || app.state == CONNECTING || !j->text ||
+        g_queue_peek_tail(&app.jobs) != j)
+        return;
+    g_free(app.live_text);
+    app.live_text = apply_replacements(j->text, j->settings.replacements);
+    g_autofree char *event =
+        g_strdup_printf("final text characters=%ld", g_utf8_strlen(app.live_text, -1));
+    debug_log(event);
+    update_overlay();
+}
 static void job_free(void *data) {
     Job *j = data;
     if (--j->references)
@@ -489,6 +529,7 @@ static void job_free(void *data) {
     settings_clear(&j->settings);
     g_free(j->path);
     gv_stream_free(j->upload);
+    gv_live_free(j->live);
     g_free(j->text);
     g_clear_error(&j->error);
     g_clear_object(&j->cancel);
@@ -509,6 +550,56 @@ static gboolean maybe_start_next_turn(void) {
     update_submit_capture();
     if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);
     return TRUE;
+}
+static gboolean live_tick(void *user) {
+    (void)user;
+    // Words keep arriving after the key is released, so follow them until the result.
+    Job *j = g_queue_peek_tail(&app.jobs);
+    GvLive *live = app.live ? app.live : j && !j->ready ? j->live : NULL;
+    if (!live)
+        return G_SOURCE_CONTINUE;
+    char *confirmed = gv_live_confirmed(live);
+    char *text = gv_live_partial(live);
+    if (!confirmed && !text)
+        return G_SOURCE_CONTINUE;
+    if (confirmed) {
+        g_free(app.live_confirmed);
+        app.live_confirmed = g_strdup(confirmed);
+        gv_live_release(confirmed);
+    }
+    if (text) {
+        g_free(app.live_partial);
+        app.live_partial = g_strdup(text);
+        g_autofree char *event =
+            g_strdup_printf("live text characters=%ld", g_utf8_strlen(text, -1));
+        debug_log(event);
+        gv_live_release(text);
+    }
+    if (!app.live_partial)
+        return G_SOURCE_CONTINUE;
+    g_free(app.live_text);
+    // A unit separator marks where the words that may still change begin.
+    size_t sure = app.live_confirmed && g_str_has_prefix(app.live_partial, app.live_confirmed)
+                      ? strlen(app.live_confirmed)
+                      : 0;
+    app.live_text = *app.live_partial ? g_strdup_printf("%.*s\x1f%s", (int)sure, app.live_partial,
+                                                        app.live_partial + sure)
+                                      : g_strdup("");
+    update_overlay();
+    return G_SOURCE_CONTINUE;
+}
+static void live_stop_updates(void) {
+    if (app.live_timer)
+        g_source_remove(app.live_timer);
+    app.live_timer = 0;
+}
+static void live_clear(void) {
+    live_stop_updates();
+    g_clear_pointer(&app.live, gv_live_free);
+    g_clear_pointer(&app.live_text, g_free);
+    g_clear_pointer(&app.live_partial, g_free);
+    g_clear_pointer(&app.live_confirmed, g_free);
+    app.live_view = FALSE;
 }
 static void finish_paste(gboolean success) {
     release_paste_keys();
@@ -619,6 +710,7 @@ static void paste_last_result(GtkMenuItem *item, void *user) {
         set_status("자동 붙여넣기 권한이 없습니다. 결과를 복사했으니 Ctrl+V로 붙여넣으세요.");
         return;
     }
+    app.live_view = FALSE;
     app.paste_steps = paste_segments(app.last_result);
     app.paste_index = 0;
     app.pasting_text = FALSE;
@@ -681,6 +773,7 @@ static void process_results(void) {
         Job *j = g_queue_peek_head(&app.jobs);
         if (!j->ready)
             return;
+        // The words stay until the widget hides; shrinking it first looks like a jump.
         g_queue_pop_head(&app.jobs);
         set_state(IDLE);
         if (!g_cancellable_is_cancelled(j->cancel))
@@ -705,11 +798,30 @@ static void cancel_jobs(void) {
         set_state(IDLE);
     process_results();
 }
+static gboolean live_cancelled(void *cancel) {
+    return g_cancellable_is_cancelled(cancel);
+}
 static void transcribe_worker(GTask *task, void *source, void *data, GCancellable *cancel) {
     (void)source;
     Job *j = data;
     GError *error = NULL;
-    char *text = transcribe_upload(j->path, j->upload, &j->settings, cancel, &error);
+    char *text = NULL;
+    if (j->live) {
+        char *live = gv_live_finish(j->live, live_cancelled, cancel);
+        if (live) {
+            text = g_strdup(live);
+            gv_live_release(live);
+        } else if (!g_cancellable_is_cancelled(cancel)) {
+            // Keep the recording usable with the provider's regular model.
+            debug_log("realtime transcription failed; using the recorded audio");
+            Provider p = provider_from_key(j->settings.api_key);
+            g_free(j->settings.models[p]);
+            j->settings.models[p] =
+                g_strdup(p == PROVIDER_OPENAI ? "gpt-4o-mini-transcribe" : "scribe_v3");
+        }
+    }
+    if (!text)
+        text = transcribe_upload(j->path, j->upload, &j->settings, cancel, &error);
     if (text)
         g_task_return_pointer(task, text, g_free);
     else
@@ -722,6 +834,7 @@ static void transcribed(GObject *obj, GAsyncResult *result, void *user) {
     Job *j = g_task_get_task_data(task);
     j->text = g_task_propagate_pointer(task, &j->error);
     j->ready = TRUE;
+    show_final_text(j);
     debug_log(j->error ? "transcription finished error" : "transcription finished success");
     process_results();
 }
@@ -790,6 +903,8 @@ static void audio_read(pa_stream *stream, size_t available, void *user) {
         ok = fwrite(data, 1, size, app.file) == size;
         if (ok)
             app.bytes += size;
+        if (app.live)
+            gv_live_push(app.live, data, size);
         if (ok && app.upload && gv_stream_push(app.upload, data, size) < 0) {
             debug_log("upload stream failed; WAV preparation will be used");
             g_clear_pointer(&app.upload, gv_stream_free);
@@ -903,6 +1018,15 @@ static void start_recording_with_sound(gboolean from_shortcut, gboolean play_sta
     app.bytes = 0;
     gv_stream_free(app.upload);
     app.upload = gv_stream_new();
+    live_clear();
+    Provider provider = provider_from_key(app.recording_settings.api_key);
+    if (streaming_model(provider, app.recording_settings.models[provider])) {
+        app.live = gv_live_new(app.recording_settings.models[provider], app.recording_settings.api_key,
+                               app.recording_settings.language, app.recording_settings.keyterms,
+                               app.recording_settings.no_verbatim);
+        app.live_view = TRUE;
+        app.live_timer = g_timeout_add(100, live_tick, NULL);
+    }
     app.started = g_get_monotonic_time();
     debug_log("recording started");
     if (play_start_sound && app.settings.sound_volume > 0)
@@ -953,7 +1077,11 @@ static void stop_recording(StopReason reason) {
     }
     // Only a completed, non-cancelled recording hands its stream to a job.
     GvUploadStream *upload = g_steal_pointer(&app.upload);
+    GvLive *live = g_steal_pointer(&app.live);
+    // The timer keeps following the finishing session; live_clear ends it.
     if (!ok || cancel || app.bytes < 9600) {
+        g_clear_pointer(&live, gv_live_free);
+        live_clear();
         g_clear_pointer(&upload, gv_stream_free);
         settings_clear(&app.recording_settings);
         app.recording_settings = (Settings){0};
@@ -980,6 +1108,7 @@ static void stop_recording(StopReason reason) {
     app.recording_settings = (Settings){0};
     j->path = g_strdup(app.wav);
     j->upload = upload;
+    j->live = live;
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;
@@ -1027,10 +1156,12 @@ static void populate_models(Provider p, char *const *names) {
     selected_model(GTK_COMBO_BOX(app.model), NULL);
 }
 static void default_models(Provider p) {
-    char *openai[] = {"gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1", NULL};
+    char *openai[] = {"gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1", "gpt-live-transcribe", NULL};
+    char *eleven[] = {"scribe_v3", "scribe_v3_live", "scribe_v2", "scribe_v2_realtime",
+                      "scribe_v2_medical", "scribe_v1", NULL};
     char *groq[] = {"whisper-large-v3-turbo", "whisper-large-v3", NULL};
     populate_models(p, p == PROVIDER_OPENAI       ? openai
-                       : p == PROVIDER_ELEVENLABS ? scribe_models
+                       : p == PROVIDER_ELEVENLABS ? eleven
                                                   : groq);
 }
 static void models_worker(GTask *task, void *source, void *data, GCancellable *cancel) {
@@ -1554,6 +1685,24 @@ static GtkWidget *detach(GtkWidget *widget) {
     gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(widget)), widget);
     return widget;
 }
+// One settings tab: a scrollable column.
+static GtkWidget *settings_page(GtkWidget *tabs, const char *title) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(scroll), page);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 12);
+    gtk_notebook_append_page(GTK_NOTEBOOK(tabs), scroll, gtk_label_new(title));
+    return page;
+}
+static GtkWidget *form_grid(GtkWidget *page) {
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 16);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_box_pack_start(GTK_BOX(page), grid, FALSE, FALSE, 0);
+    return grid;
+}
 static gboolean prune_tick(void *user) {
     (void)user;
     prune_recordings(app.logs_dir, app.settings.retention_hours);
@@ -1587,7 +1736,8 @@ static void build_settings_window(GtkApplication *application) {
         "border-radius: 5px; }"
         "textview.input-area, textview.input-area text { background-color: "
         "mix(@theme_base_color, @theme_fg_color, 0.06); color: @theme_text_color; }"
-        "textview.input-area:focus { border-color: @theme_selected_bg_color; }",
+        "textview.input-area:focus { border-color: @theme_selected_bg_color; }"
+        "notebook > header tab { padding: 6px 14px; margin-right: 6px; }",
         -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -1595,7 +1745,7 @@ static void build_settings_window(GtkApplication *application) {
     app.window = gtk_application_window_new(application);
     gtk_window_set_title(GTK_WINDOW(app.window), "Givoice 설정");
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(app.window), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(app.window), 560, 850);
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 620, 620);
     g_signal_connect(app.window, "delete-event", G_CALLBACK(hide_window), NULL);
     g_signal_connect(app.window, "key-press-event", G_CALLBACK(key_press), NULL);
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -1610,13 +1760,7 @@ static void build_settings_window(GtkApplication *application) {
     gtk_box_pack_start(GTK_BOX(outer), app.status, FALSE, FALSE, 0);
     GtkWidget *tabs = gtk_notebook_new();
     gtk_box_pack_start(GTK_BOX(outer), tabs, TRUE, TRUE, 0);
-    GtkWidget *settings = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    GtkWidget *settings_scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_container_add(GTK_CONTAINER(settings_scroll), settings);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(settings_scroll), GTK_POLICY_NEVER,
-                                   GTK_POLICY_AUTOMATIC);
-    gtk_container_set_border_width(GTK_CONTAINER(settings), 12);
-    gtk_notebook_append_page(GTK_NOTEBOOK(tabs), settings_scroll, gtk_label_new("설정"));
+    GtkWidget *settings = settings_page(tabs, "API 키·모델");
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
@@ -1721,9 +1865,6 @@ static void build_settings_window(GtkApplication *application) {
     button(settings, "설정 저장", G_CALLBACK(save_settings));
     button(settings, "변경 취소", G_CALLBACK(discard_settings));
     GtkWidget *words_scroll = gtk_widget_get_parent(app.terms);
-    GtkWidget *compact = gtk_grid_new();
-    gtk_grid_set_column_spacing(GTK_GRID(compact), 16);
-    gtk_grid_set_row_spacing(GTK_GRID(compact), 8);
     detach(app.shortcut_choice);
     detach(app.limit);
     detach(app.retention);
@@ -1744,7 +1885,21 @@ static void build_settings_window(GtkApplication *application) {
     g_object_unref(grid);
     gtk_box_pack_start(GTK_BOX(settings), links, FALSE, FALSE, 0);
     g_object_unref(links);
-    gtk_box_pack_start(GTK_BOX(settings), compact, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(settings), app.no_verbatim, FALSE, FALSE, 0);
+    g_object_unref(app.no_verbatim);
+
+    GtkWidget *integration = settings_page(tabs, "권한");
+    GtkWidget *help = gtk_label_new(
+        "자동 입력을 사용하려면 아래에서 키보드 권한을 허용하세요.\n"
+        "권한 없이도 결과를 복사해 Ctrl+V로 입력할 수 있습니다.\n"
+        "마이크는 시스템 소리 설정의 기본 입력 장치를 사용합니다.");
+    gtk_label_set_line_wrap(GTK_LABEL(help), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(help), 0);
+    gtk_box_pack_start(GTK_BOX(integration), help, FALSE, FALSE, 0);
+    button(integration, "자동 붙여넣기 권한 허용", G_CALLBACK(enable_keyboard));
+
+    GtkWidget *input = settings_page(tabs, "입력");
+    GtkWidget *compact = form_grid(input);
     GtkWidget *shortcut_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(shortcut_row), app.shortcut_choice, TRUE, TRUE, 0);
     g_object_unref(app.shortcut_choice);
@@ -1766,31 +1921,41 @@ static void build_settings_window(GtkApplication *application) {
     button(shortcut_row, "키 지정", G_CALLBACK(choose_shortcut));
     g_object_ref_sink(shortcut_row);
     form_row(compact, 0, "녹음 단축키", shortcut_row);
-    GtkWidget *time_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(time_row), app.limit, TRUE, TRUE, 0);
-    g_object_unref(app.limit);
-    gtk_box_pack_start(GTK_BOX(time_row), gtk_label_new("로그·녹음 보존"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(time_row), app.retention, TRUE, TRUE, 0);
-    g_object_unref(app.retention);
-    g_object_ref_sink(time_row);
-    form_row(compact, 1, "녹음 시간 제한", time_row);
+    form_row(compact, 1, "녹음 시간 제한", app.limit);
     form_row(compact, 2, "녹음 위젯 위치", app.position);
-    form_row(compact, 3, "선호 단어\n인식 힌트", words_scroll);
-    form_row(compact, 4, "단어 및 명령어", app.rules);
-    GtkWidget *help_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    button(help_row, "+ 추가", G_CALLBACK(add_rule));
-    button(help_row, "사용법", G_CALLBACK(replacement_help));
-    gtk_grid_attach(GTK_GRID(compact), help_row, 0, 5, 1, 1);
-    gtk_grid_attach(GTK_GRID(compact), app.no_verbatim, 1, 5, 1, 1);
-    g_object_unref(app.no_verbatim);
-    gtk_grid_attach(GTK_GRID(compact), app.mute, 1, 6, 1, 1);
+    form_row(compact, 3, "녹음 효과음", app.volume);
+    gtk_grid_attach(GTK_GRID(compact), app.mute, 1, 4, 1, 1);
     g_object_unref(app.mute);
-    gtk_grid_attach(GTK_GRID(compact), app.send, 1, 7, 1, 1);
+    gtk_grid_attach(GTK_GRID(compact), app.send, 1, 5, 1, 1);
     g_object_unref(app.send);
     app.login_start = gtk_check_button_new_with_label("로그인 시 자동 실행");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.login_start), login_start_enabled());
-    gtk_grid_attach(GTK_GRID(compact), app.login_start, 1, 8, 1, 1);
-    form_row(compact, 9, "녹음 효과음", app.volume);
+    gtk_grid_attach(GTK_GRID(compact), app.login_start, 1, 6, 1, 1);
+
+    GtkWidget *words = settings_page(tabs, "단어·치환");
+    GtkWidget *words_grid = form_grid(words);
+    form_row(words_grid, 0, "선호 단어\n인식 힌트", words_scroll);
+    form_row(words_grid, 1, "단어 및 명령어", app.rules);
+    GtkWidget *help_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    button(help_row, "+ 추가", G_CALLBACK(add_rule));
+    button(help_row, "사용법", G_CALLBACK(replacement_help));
+    gtk_grid_attach(GTK_GRID(words_grid), help_row, 1, 2, 1, 1);
+
+    GtkWidget *report = settings_page(tabs, "오류 신고");
+    GtkWidget *how = gtk_label_new(
+        "문제 상황을 적어 support@gitools.net 으로 보내 주세요.\n"
+        "필요하면 로그 폴더의 debug.log를 첨부하세요. 녹음 파일에는 목소리가 담겨 있습니다.");
+    gtk_label_set_line_wrap(GTK_LABEL(how), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(how), 0);
+    gtk_box_pack_start(GTK_BOX(report), how, FALSE, FALSE, 0);
+    GtkWidget *mail = gtk_link_button_new_with_label(
+        "mailto:support@gitools.net?subject=%5Bgivoice%20linux%5D%20report", "메일 작성");
+    gtk_box_pack_start(GTK_BOX(report), mail, FALSE, FALSE, 0);
+    button(report, "로그·녹음 폴더 열기", G_CALLBACK(open_logs));
+    GtkWidget *keep = form_grid(report);
+    form_row(keep, 0, "로그·녹음 보존", app.retention);
+
+    // One pair of buttons for every tab.
     GtkWidget *save_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(save_row, GTK_ALIGN_END);
     // 버튼 순서는 Qt 대화상자처럼 데스크톱 관례를 따른다: KDE는 저장·취소, GNOME 등은 취소·저장.
@@ -1802,19 +1967,7 @@ static void build_settings_window(GtkApplication *application) {
     gtk_widget_set_tooltip_text(cancel, "저장하지 않은 변경을 버리고 설정 창을 닫습니다.");
     if (!kde)
         button(save_row, "저장", G_CALLBACK(save_settings));
-    gtk_grid_attach(GTK_GRID(compact), save_row, 1, 10, 1, 1);
-    GtkWidget *integration = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_container_set_border_width(GTK_CONTAINER(integration), 12);
-    gtk_notebook_append_page(GTK_NOTEBOOK(tabs), integration, gtk_label_new("단축키 / 권한"));
-    GtkWidget *help = gtk_label_new(
-        "입력할 앱에 커서를 놓고 전역 단축키로 녹음하세요.\n"
-        "녹음 키 하나로 시작과 종료를 제어합니다.\n토글 / 누르는 동안 녹음은 설정에서 선택합니다.\n\n자동 입력을 "
-        "사용하려면 아래에서 키보드 권한을 허용하세요.\n권한 없이도 결과를 복사해 Ctrl+V로 입력할 "
-        "수 있습니다.\n창을 닫아도 트레이에서 계속 실행됩니다.");
-    gtk_label_set_line_wrap(GTK_LABEL(help), TRUE);
-    gtk_box_pack_start(GTK_BOX(integration), help, FALSE, FALSE, 0);
-    button(integration, "자동 붙여넣기 권한 허용", G_CALLBACK(enable_keyboard));
-    button(integration, "녹음 폴더 열기", G_CALLBACK(open_logs));
+    gtk_box_pack_start(GTK_BOX(outer), save_row, FALSE, FALSE, 0);
     GtkWidget *result_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(result_box), 12);
     gtk_notebook_append_page(GTK_NOTEBOOK(tabs), result_box, gtk_label_new("전사 결과"));

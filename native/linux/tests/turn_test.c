@@ -10,11 +10,29 @@
 #define sound_play fixture_sound_play
 #define output_mute fixture_output_mute
 #define overlay_update fixture_overlay_update
+#define gv_live_partial fixture_live_partial
+#define gv_live_finish fixture_live_finish
+#define gv_live_free fixture_live_free
+#define gv_live_release fixture_live_release
 #define main givoice_app_main
 #include "../src/main.c"
 #undef main
 
 static int sent_enters, sent_texts;
+static GString *typed;
+static const char *live_partial_text, *live_final_text;
+char *fixture_live_partial(GvLive *live) {
+    (void)live;
+    char *copy = g_strdup(live_partial_text);
+    live_partial_text = NULL;
+    return copy;
+}
+char *fixture_live_finish(GvLive *live, gboolean (*cancelled)(void *), void *data) {
+    (void)live; (void)cancelled; (void)data;
+    return g_strdup(live_final_text); // NULL: the connection failed.
+}
+void fixture_live_free(GvLive *live) { (void)live; }
+void fixture_live_release(char *value) { g_free(value); }
 static SoundCue last_cue;
 static int cue_count, mute_requests, last_sound_volume;
 static GAsyncReadyCallback pending_chime;
@@ -22,8 +40,8 @@ static gpointer pending_chime_user;
 static gboolean watch_continuous_overlay;
 static gboolean saw_input_overlay, saw_connecting_overlay;
 void fixture_overlay_update(Overlay *overlay, const char *position, const char *text,
-                            const double bands[5], gboolean warning) {
-    (void)overlay; (void)bands; (void)warning;
+                            const double bands[5], gboolean warning, const char *live) {
+    (void)overlay; (void)bands; (void)warning; (void)live;
     if (watch_continuous_overlay) {
         g_assert_cmpstr(position, !=, "hidden");
         saw_input_overlay |= g_str_has_prefix(text, "입력");
@@ -61,7 +79,10 @@ gboolean fixture_key(Portal *portal, int symbol, gboolean down, GError **error) 
 }
 gboolean fixture_text(Portal *portal, const char *text, GError **error) {
     (void)portal; (void)error;
-    g_assert_cmpstr(text, ==, "다음 턴 검사");
+    if (typed)
+        g_string_append_printf(typed, "%s|", text);
+    else
+        g_assert_cmpstr(text, ==, "다음 턴 검사");
     sent_texts++;
     return TRUE;
 }
@@ -95,6 +116,39 @@ static void wait_for_result(void) {
 static void drain_paste(void) {
     for (int i = 0; i < 100 && app.paste_steps; i++) paste_tick(NULL);
     g_assert_null(app.paste_steps);
+}
+static void reset(void);
+static void live_turns(void) {
+    typed = g_string_new(NULL);
+    app.settings.auto_send = TRUE;
+    // The second round loses the connection and uses the recorded audio.
+    for (int lost = 0; lost < 2; lost++) {
+        g_string_truncate(typed, 0);
+        recording(TRUE);
+        app.live = (GvLive *)&app; // Opaque to the fixtures.
+        app.live_view = TRUE;
+        live_partial_text = "첫 문장. 둘";
+        live_tick(NULL);
+        g_assert_cmpstr(app.live_text, ==, "첫 문장. 둘");
+        g_assert_null(app.paste_steps); // Nothing reaches the editor while speaking.
+        live_final_text = lost ? NULL : "첫 문장. 둘째.";
+        stop_recording(STOP_NORMAL);
+        wait_for_result();
+        drain_paste();
+        g_assert_cmpstr(typed->str, ==, lost ? "다음 턴 검사|" : "첫 문장. 둘째.|");
+        g_assert_cmpint(sent_enters, ==, 1);
+        reset();
+    }
+    recording(TRUE);
+    app.live = (GvLive *)&app;
+    cancel_action(NULL, NULL);
+    g_assert_null(app.live);
+    g_assert_null(app.paste_steps);
+    reset();
+    g_string_free(typed, TRUE);
+    typed = NULL;
+    app.settings.auto_send = FALSE;
+    g_print("PASS: realtime text stays in the widget until finish, connection fallback, cancel\n");
 }
 static void complete_chime(GAsyncReadyCallback callback, gpointer user) {
     g_assert_nonnull(callback);
@@ -155,6 +209,8 @@ int main(int argc, char **argv) {
     reset();
     g_free(app.settings.overlay_position);
     app.settings.overlay_position = g_strdup("bottom_center");
+
+    live_turns();
 
     for (int turn = 0; turn < 4; turn++) {
         app.settings.auto_send = turn >= 2; // Two consecutive turns for each setting.

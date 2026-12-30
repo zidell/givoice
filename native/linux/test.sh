@@ -3,6 +3,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 output="${GIVOICE_BUILD_DIR:-$root/dist-native/linux}"
 mkdir -p "$output"
+cargo test --locked --manifest-path "$root/native/shared/realtime/Cargo.toml" --target-dir "$output/realtime"
+cargo build --release --locked --manifest-path "$root/native/shared/realtime/Cargo.toml" --target-dir "$output/realtime"
 bash "$root/native/shared/audio/build.sh" "$output"
 settings_sources=("$root/native/linux/src/settings.c" "$root/native/linux/vendor/tomlc17/tomlc17.c")
 runtime_libs=()
@@ -29,7 +31,7 @@ if [[ "${1:-}" == --paste || "${1:-}" == --turn ]]; then
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${paste_cflags[@]}" -I"$output" \
     "$root/native/linux/tests/$fixture.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" \
     "$root/native/linux/src/portal.c" "$root/native/linux/src/output.c" "$root/native/linux/src/overlay.c" \
-    -o "$output/$artifact" ${LDFLAGS:-} "${paste_libs[@]}" "${runtime_libs[@]}" -lm
+    -o "$output/$artifact" "$output/realtime/release/libgivoice_realtime.a" -ldl -pthread ${LDFLAGS:-} "${paste_libs[@]}" "${runtime_libs[@]}" -lm
   exec "$output/$artifact"
 fi
 if [[ "${1:-}" == --input ]]; then
@@ -58,7 +60,7 @@ if [[ "${1:-}" == --desktop ]]; then
   python3 "$root/native/linux/embed_sounds.py" "$output/sounds.h"
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wpedantic ${CFLAGS:-} "${desktop_cflags[@]}" -I"$output" \
     "$root/native/linux/tests/desktop_smoke.c" "$root/native/linux/src/core.c" "${settings_sources[@]}" "$output/libgivoice_audio.a" "$root/native/linux/src/portal.c" "$root/native/linux/src/output.c" "$root/native/linux/src/overlay.c" \
-    -o "$output/desktop-smoke" ${LDFLAGS:-} "${desktop_libs[@]}" "${runtime_libs[@]}" -lm
+    -o "$output/desktop-smoke" "$output/realtime/release/libgivoice_realtime.a" -ldl -pthread ${LDFLAGS:-} "${desktop_libs[@]}" "${runtime_libs[@]}" -lm
   "$output/desktop-smoke"
 fi
 read -r -a portal_cflags <<< "$(pkg-config --cflags gio-unix-2.0)"

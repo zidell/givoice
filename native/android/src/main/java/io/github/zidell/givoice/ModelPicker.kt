@@ -19,6 +19,10 @@ internal class ModelPicker(
     private val models = Spinner(activity).apply { contentDescription = "음성 인식 모델 선택" }
     private val defaultHintColors = secret.hintTextColors
     private val status = TextView(activity)
+    private val liveNotice = TextView(activity).apply {
+        text = "실시간 전사 · 녹음하는 동안 음성을 보내고 입력칸에 바로 쓰며 고칩니다. 녹음을 취소하면 쓰던 글도 지웁니다."
+        visibility = View.GONE
+    }
     private val clean = CheckBox(activity).apply {
         text = "군더더기 말 제거"
         isChecked = prefs.model(Provider.ElevenLabs).noVerbatim
@@ -47,9 +51,11 @@ internal class ModelPicker(
     init {
         column.addView(models)
         column.addView(status)
+        column.addView(liveNotice)
         column.addView(clean)
         clean.setOnCheckedChangeListener { _, _ -> onStateChange() }
         models.onItemSelectedListener = listener {
+            liveNotice.visibility = if (selected in provider.liveModels()) View.VISIBLE else View.GONE
             clean.visibility = if (provider == Provider.ElevenLabs &&
                 ModelChoice(selected.orEmpty()).supportsNoVerbatim) View.VISIBLE else View.GONE
             onStateChange()
@@ -82,8 +88,10 @@ internal class ModelPicker(
     private fun choice() = selected?.takeUnless { placeholder && models.selectedItemPosition == 0 }
 
     private fun display(ids: List<String>, wanted: String) {
-        placeholder = wanted !in ids
-        val entries = if (placeholder) listOf("모델을 선택하세요") + ids else ids
+        // The catalog lists file models; realtime ones are added here.
+        val choices = (ids + provider.liveModels()).distinct()
+        placeholder = wanted !in choices
+        val entries = if (placeholder) listOf("모델을 선택하세요") + choices else choices
         models.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, entries)
         models.setSelection(entries.indexOf(wanted).coerceAtLeast(0))
         onStateChange()
@@ -93,7 +101,7 @@ internal class ModelPicker(
         // Only the service prefix is public. Never put a stored credential into the editor.
         if (prefs.data.contains(provider.name)) {
             secret.hint = activity.getString(R.string.key_saved, provider.keyMask)
-            secret.setHintTextColor(android.graphics.Color.rgb(15, 112, 101))
+            secret.setHintTextColor(android.graphics.Color.rgb(20, 152, 132))
         } else {
             secret.setHint(R.string.key_missing)
             secret.setHintTextColor(defaultHintColors)
@@ -136,7 +144,7 @@ internal class ModelPicker(
                     val wanted = choice() ?: prefs.model(source).id
                     display(ids, wanted)
                     status.text = if (placeholder) "$wanted 모델이 없습니다. 전사 모델을 선택하세요."
-                        else "전사 모델 ${ids.size}개"
+                        else "전사 모델 ${models.count}개"
                 }
             }
         }

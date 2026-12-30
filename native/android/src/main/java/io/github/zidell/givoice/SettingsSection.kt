@@ -7,7 +7,7 @@ import android.view.ViewGroup
 import android.view.View
 import android.widget.*
 
-internal val teal = Color.rgb(12, 104, 94)
+internal val teal = Color.rgb(20, 152, 132)
 internal val ink = Color.rgb(26, 43, 51)
 internal val muted = Color.rgb(80, 98, 108)
 internal val amber = Color.rgb(150, 76, 9)

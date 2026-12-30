@@ -81,7 +81,22 @@ offered in Settings.
 All platforms discover recorded Scribe models from the public ElevenLabs
 `/openapi.json` upload schema without sending the API key. The picker keeps
 known models offline. The list does not verify account access. Transcription
-still sends the key to `/v1/speech-to-text`.
+uses the key for the upload or realtime WebSocket connection.
+
+Choose `openai_model = "gpt-live-transcribe"`, or set `elevenlabs_model` to
+`scribe_v3_live` or `scribe_v2_realtime`, to stream audio while recording. The
+active service must match the model; Groq only transcribes files. These choices
+are built into the picker, and account access can vary (ElevenLabs asks for
+extra terms for `scribe_v2_realtime`). On macOS,
+Windows and Android the words are typed into the focused field while you speak
+and revised in place (underlined on Android while unconfirmed). If you press
+send or edit the field yourself, what is there is left alone and only the later
+words are typed. Linux shows the words inside the recording widget and types the
+result once; a hidden widget shows no live text there. The finished result is
+delivered at once, with no delay. Esc or cancel during recording removes what
+was typed. ElevenLabs realtime models honor `no_verbatim`. If the realtime
+connection fails, the same recording is sent with `gpt-4o-mini-transcribe` or
+`scribe_v3`.
 
 All platforms default to `elevenlabs_model = "scribe_v3"` for recorded audio.
 Existing preferences keep their saved model. To upgrade an existing installation,

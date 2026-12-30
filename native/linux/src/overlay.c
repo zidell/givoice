@@ -16,11 +16,28 @@ static gboolean recording, time_warning;
 static char *last_position;
 static double widget_scale = 1.0;
 static gboolean minimal;
+static char *live_text; // Caption beside the widget; NULL or empty draws none.
+// Realtime words are shown inside the widget, which widens up to this around
+// them on the widget's side of the screen: -1 left, 0 centre, 1 right.
+static int caption_align;
+// The widget only widens: reach_goal is how long the text has ever been and
+// reach eases towards it. The scroll follows the end of the current text, held
+// still through small revisions. caption_skip drops text that is long gone.
+static double reach, reach_goal, follow, follow_goal;
+static long caption_skip;
 static char elapsed[16] = "00:00";
 static const char *spinner_frames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"};
 static void apply_scale(void);
+static void reset_caption(void);
 static int widget_width(void) { return minimal ? 69 : 260; }
 static int widget_height(void) { return minimal ? 30 : 52; }
+// The window always has room for the widened widget: a popup resized while
+// hidden is mapped at its old position, which pushed the widget off the screen.
+static int window_width(void) { return minimal ? 320 : 360; }
+static int window_height(void) { return widget_height(); }
+static int aligned(int width) { // Offset of something this wide inside the window.
+    return (window_width() - width) * (caption_align + 1) / 2;
+}
 static int widget_pixels(double logical) {
     return (int)round(logical * widget_scale);
 }
@@ -28,7 +45,7 @@ void overlay_init(Overlay *overlay) {
     overlay->executable = g_file_read_link("/proc/self/exe", NULL);
 }
 void overlay_update(Overlay *overlay, const char *position, const char *text, const double bands[5],
-                    gboolean warning) {
+                    gboolean warning, const char *live) {
     if (!overlay->process && g_str_equal(position, "hidden"))
         return;
     if (!overlay->process) {
@@ -43,8 +60,11 @@ void overlay_update(Overlay *overlay, const char *position, const char *text, co
         if (!overlay->process)
             return;
     }
-    g_autofree char *line = g_strdup_printf("%s\t%.4f,%.4f,%.4f,%.4f,%.4f\t%d\t%s\n", position,
-                                             bands[0], bands[1], bands[2], bands[3], bands[4], warning, text);
+    g_autofree char *spoken = g_strdup(live ? live : "");
+    g_strdelimit(spoken, "\r\n\t", ' ');
+    g_autofree char *line = g_strdup_printf("%s\t%.4f,%.4f,%.4f,%.4f,%.4f\t%d\t%s\t%s%s\n", position,
+                                             bands[0], bands[1], bands[2], bands[3], bands[4], warning, text,
+                                             live ? ">" : "", spoken);
     GOutputStream *stream = g_subprocess_get_stdin_pipe(overlay->process);
     g_autoptr(GError) error = NULL;
     if (!g_output_stream_write_all(stream, line, strlen(line), NULL, NULL, &error))
@@ -97,6 +117,11 @@ static void monitor_area(GdkMonitor *monitor, GdkRectangle *area) {
     if (!gdk_rectangle_intersect(&scaled, &geometry, area))
         *area = geometry;
 }
+static gboolean input(GIOChannel *channel, GIOCondition condition, void *user);
+static gboolean drain_input(void *channel) {
+    input(channel, G_IO_IN, NULL);
+    return G_SOURCE_REMOVE;
+}
 static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     (void)user;
     if (condition & (G_IO_HUP | G_IO_ERR)) {
@@ -114,11 +139,13 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
         }
         return G_SOURCE_CONTINUE;
     }
-    g_auto(GStrv) parts = g_strsplit(line, "\t", 4);
+    if (g_io_channel_get_buffer_condition(channel) & G_IO_IN)
+        g_idle_add(drain_input, channel);
+    g_auto(GStrv) parts = g_strsplit(line, "\t", 5);
     g_free(line);
-    if (!parts[0] || !parts[1] || !parts[2] || !parts[3])
+    if (!parts[0] || !parts[1] || !parts[2] || !parts[3] || !parts[4])
         return G_SOURCE_CONTINUE;
-    g_strchomp(parts[3]);
+    g_strchomp(parts[4]);
     if (g_str_equal(parts[0], "hidden")) {
         gtk_widget_hide(window);
         return G_SOURCE_CONTINUE;
@@ -139,7 +166,23 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     if (recording && clock && sscanf(clock + 1, "%u:%u", &minutes, &seconds) == 2)
         g_snprintf(elapsed, sizeof(elapsed), "%02u:%02u", minutes, seconds);
     gboolean next_minimal = widget_minimal(parts[0]);
-    if (minimal != next_minimal) { minimal = next_minimal; apply_scale(); }
+    gboolean next_live = parts[4][0] == '>';
+    gboolean resized = minimal != next_minimal;
+    const char *side = widget_direction(parts[0]);
+    caption_align = strstr(side, "left") ? -1 : strstr(side, "right") ? 1 : 0;
+    gboolean fresh = !next_live || g_str_has_prefix(title, "마이크 연결") || (recording && !was_recording);
+    if (fresh)
+        reset_caption();
+    // A momentary blank while listening must not shrink the widget back.
+    if (fresh || !recording || parts[4][1]) {
+        g_free(live_text);
+        live_text = next_live ? g_strdup(parts[4] + 1) : NULL;
+    }
+    if (resized) {
+        minimal = next_minimal;
+        apply_scale();
+        g_clear_pointer(&last_position, g_free);
+    }
     if (!recording)
         memset(levels, 0, sizeof(levels));
     gtk_widget_queue_draw(window);
@@ -164,6 +207,8 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     else if (strstr(direction, "right")) x = area.x + area.width - width - margin;
     if (g_str_has_prefix(direction, "top")) y = area.y + margin;
     else if (g_str_equal(direction, "center")) y = area.y + (area.height - height) / 2;
+    // The widget stays where it is inside the wider window.
+    x -= widget_pixels(aligned(widget_width()));
     gtk_window_move(GTK_WINDOW(window), x, y);
     gtk_widget_show_all(window);
     cairo_region_t *empty = cairo_region_create();
@@ -214,6 +259,120 @@ static void draw_text(cairo_t *cr, const char *text, int x, int y, double red, d
     pango_font_description_free(font);
     g_object_unref(layout);
 }
+static void reset_caption(void) {
+    reach = reach_goal = follow = follow_goal = 0;
+    caption_skip = 0;
+}
+static int text_width(PangoLayout *layout, const char *value, int bytes) {
+    pango_layout_set_text(layout, value, bytes);
+    PangoRectangle extent;
+    pango_layout_get_pixel_extents(layout, NULL, &extent);
+    return extent.width;
+}
+// The widget with one line of words in it, lead pixels from its left edge and
+// tail pixels from its right. It grows with the speech, then old words slide
+// out to the left. Returns the widget's left edge and width.
+static void draw_words(cairo_t *cr, double lead, double tail, double *left, double *wide) {
+    g_autofree char *words = g_strdup(live_text);
+    char *unsure = strchr(words, '\x1f');
+    if (unsure)
+        memmove(unsure, unsure + 1, strlen(unsure));
+    long length = g_utf8_strlen(words, -1);
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    pango_cairo_context_set_resolution(pango_layout_get_context(layout), 96.0);
+    PangoFontDescription *font = pango_font_description_from_string("Sans 10.5");
+    pango_layout_set_font_description(layout, font);
+    pango_layout_set_single_paragraph_mode(layout, TRUE);
+    if (caption_skip > length)
+        reset_caption();
+    const char *start = g_utf8_offset_to_pointer(words, caption_skip);
+    if (length - caption_skip > 160) {
+        const char *next = g_utf8_offset_to_pointer(words, length - 80);
+        double removed = text_width(layout, start, next - start);
+        reach = MAX(0, reach - removed);
+        reach_goal = MAX(0, reach_goal - removed);
+        follow = MAX(0, follow - removed);
+        follow_goal = MAX(0, follow_goal - removed);
+        caption_skip = length - 80;
+        start = next;
+    }
+    double length_now = text_width(layout, start, -1);
+    reach_goal = MAX(reach_goal, length_now);
+    reach += (reach_goal - reach) * 0.15;
+    // A much shorter revision comes back into view instead of staying scrolled away.
+    follow_goal = MAX(length_now, MIN(follow_goal, length_now + 40));
+    follow += (follow_goal - follow) * 0.15;
+    if (!recording) // The finished text appears at its end without sliding there.
+        follow = follow_goal = length_now;
+    double inner = window_width() - lead - tail;
+    double width = MAX(widget_width(), lead + MIN(inner, reach) + tail);
+    double room = width - lead - tail;
+    double scroll = MAX(0, follow - room);
+    double x = (window_width() - width) * (caption_align + 1) / 2;
+    int height = widget_height();
+    cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.9);
+    pill(cr, x, 0, width, height);
+    cairo_fill(cr);
+    // Center a reference glyph on the dot's line, so changing words never shift.
+    PangoRectangle ink_box;
+    PangoLayout *reference = pango_layout_copy(layout);
+    pango_layout_set_text(reference, "가", -1);
+    pango_layout_get_pixel_extents(reference, &ink_box, NULL);
+    g_object_unref(reference);
+    double middle = minimal ? 15 : 25;
+    cairo_save(cr);
+    cairo_rectangle(cr, x + lead, 0, room, height);
+    cairo_clip(cr);
+    // Plain clip: a gradient source renders unevenly on the XWayland window.
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_move_to(cr, x + lead - scroll, middle - ink_box.y - ink_box.height / 2.0);
+    if (unsure) { // Underlined until the service settles these words.
+        PangoAttrList *marks = pango_attr_list_new();
+        PangoAttribute *line = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
+        line->start_index = MAX(0, unsure - start);
+        pango_attr_list_insert(marks, line);
+        pango_layout_set_attributes(layout, marks);
+        pango_attr_list_unref(marks);
+    }
+    pango_cairo_show_layout(cr, layout);
+    cairo_restore(cr);
+    pango_font_description_free(font);
+    g_object_unref(layout);
+    *left = x;
+    *wide = width;
+}
+// Recording level while listening, a breathing dot while the result is made.
+static void draw_minimal_dot(cairo_t *cr, double x, double y) {
+    if (recording) {
+        double level = 0;
+        for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
+        cairo_set_source_rgb(cr, 1, 0.28, 0.28);
+        cairo_arc(cr, x, y, 3 + CLAMP(level, 0, 1) * 3, 0, 2 * G_PI);
+    } else {
+        double alpha = 0.3 + 0.6 * (0.5 + 0.5 * cos(phase * G_PI / 4));
+        cairo_set_source_rgba(cr, 1, 1, 1, alpha);
+        cairo_arc(cr, x, y, 4, 0, 2 * G_PI);
+    }
+    cairo_fill(cr);
+}
+static void draw_bars(cairo_t *cr, double x) {
+    cairo_set_source_rgb(cr, 1, recording ? 0.28 : 1, recording ? 0.28 : 1);
+    for (int i = 0; i < 5; i++) {
+        double height = 4 + levels[i] * 24;
+        pill(cr, x + i * 7, (52 - height) / 2, 3, height);
+        cairo_fill(cr);
+    }
+}
+// The dot or spinner on the left of the normal widget.
+static void draw_mark(cairo_t *cr, double x) {
+    if (recording) {
+        cairo_set_source_rgb(cr, 1, 0.28, 0.28);
+        cairo_arc(cr, x + 25, 25, 6, 0, 2 * G_PI);
+        cairo_fill(cr);
+    } else if (title && g_str_has_prefix(title, "변환")) {
+        draw_text(cr, spinner_frames[((int)phase) % 8], x + 18, 26, 0.69, 0.69, 0.69);
+    }
+}
 static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     (void)widget;
     (void)user;
@@ -222,47 +381,38 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     cairo_paint(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     cairo_scale(cr, widget_scale, widget_scale);
+    if (live_text && *live_text) { // Words take the place of the clock or title.
+        double x, width;
+        if (minimal) {
+            draw_words(cr, 25, 12, &x, &width);
+            draw_minimal_dot(cr, x + 14, 15);
+        } else {
+            draw_words(cr, 40, 62, &x, &width);
+            draw_mark(cr, x);
+            draw_bars(cr, x + width - 50);
+        }
+        return TRUE;
+    }
+    reset_caption();
+    // Everything below draws the widget in its own coordinates.
+    cairo_translate(cr, aligned(widget_width()), 0);
     cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.9);
     pill(cr, 0, 0, widget_width(), widget_height());
     cairo_fill(cr);
     if (minimal) {
-        if (recording) {
-            double level = 0;
-            for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
-            cairo_set_source_rgb(cr, 1, 0.28, 0.28);
-            cairo_arc(cr, 14, 15, 3 + CLAMP(level, 0, 1) * 3, 0, 2 * G_PI);
-            cairo_fill(cr);
-        } else {
-            double alpha = 0.3 + 0.6 * (0.5 + 0.5 * cos(phase * G_PI / 4));
-            cairo_set_source_rgba(cr, 1, 1, 1, alpha);
-            cairo_arc(cr, 14, 15, 4, 0, 2 * G_PI);
-            cairo_fill(cr);
-        }
+        draw_minimal_dot(cr, 14, 15);
         draw_text(cr, elapsed, 25, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
         return TRUE;
     }
-    if (recording) {
-        cairo_set_source_rgb(cr, 1, 0.28, 0.28);
-        cairo_arc(cr, 25, 25, 6, 0, 2 * G_PI);
-        cairo_fill(cr);
-    } else if (title && g_str_has_prefix(title, "변환")) {
-        draw_text(cr, spinner_frames[((int)phase) % 8], 18, 26, 0.69, 0.69, 0.69);
-    }
+    draw_mark(cr, 0);
     draw_text(cr, title ? title : "",
               recording || (title && g_str_has_prefix(title, "변환")) ? 40 : 20, 26, 1, 1, 1);
-    {
-        cairo_set_source_rgb(cr, 1, recording ? 0.28 : 1, recording ? 0.28 : 1);
-        for (int i = 0; i < 5; i++) {
-            double height = 4 + levels[i] * 24;
-            pill(cr, 210 + i * 7, (52 - height) / 2, 3, height);
-            cairo_fill(cr);
-        }
-    }
+    draw_bars(cr, 210);
     return TRUE;
 }
 static gboolean tick(void *user) {
     (void)user;
-    phase += 0.4;
+    phase += 0.128;
     if (gtk_widget_get_visible(window))
         gtk_widget_queue_draw(window);
     return G_SOURCE_CONTINUE;
@@ -271,7 +421,7 @@ static void start_animation(GtkWidget *widget, void *user) {
     (void)widget;
     (void)user;
     if (!animation_timer)
-        animation_timer = g_timeout_add(50, tick, NULL);
+        animation_timer = g_timeout_add(16, tick, NULL);
 }
 static void stop_animation(GtkWidget *widget, void *user) {
     (void)widget;
@@ -313,9 +463,9 @@ static void apply_scale(void) {
     for (int i = 0; desktops[i]; i++)
         kde |= g_ascii_strcasecmp(desktops[i], "KDE") == 0;
     widget_scale = (kde ? 1.2 : 1.0) * (dpi > 0 ? CLAMP(dpi / 96.0, 1.0, 4.0) : 1.0);
-    gtk_widget_set_size_request(canvas, widget_pixels(widget_width()), widget_pixels(widget_height()));
-    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(widget_width()), widget_pixels(widget_height()));
-    gtk_window_resize(GTK_WINDOW(window), widget_pixels(widget_width()), widget_pixels(widget_height()));
+    gtk_widget_set_size_request(canvas, widget_pixels(window_width()), widget_pixels(window_height()));
+    gtk_window_set_default_size(GTK_WINDOW(window), widget_pixels(window_width()), widget_pixels(window_height()));
+    gtk_window_resize(GTK_WINDOW(window), widget_pixels(window_width()), widget_pixels(window_height()));
 }
 static void resolution_changed(G_GNUC_UNUSED GdkScreen *screen, G_GNUC_UNUSED GParamSpec *pspec,
                                G_GNUC_UNUSED void *user) {
@@ -353,6 +503,7 @@ int overlay_run(void) {
     stop_animation(window, NULL);
     g_io_channel_unref(channel);
     g_free(title);
+    g_free(live_text);
     g_free(last_position);
     return 0;
 }

@@ -117,7 +117,7 @@ try:
         run('gsk_fixture', model, success=False)
     for key, expected in (
         ('sk-fixture', ['gpt-4o-mini-transcribe','gpt-4o-transcribe','whisper-1']),
-        ('sk_fixture', ['scribe_v1','scribe_v2','scribe_v2_medical','scribe_v3','scribe_v4']),
+        ('sk_fixture', ['scribe_v1','scribe_v2','scribe_v2_medical','scribe_v2_realtime','scribe_v3','scribe_v3_live','scribe_v4']),
         ('gsk_fixture', ['whisper-large-v3','whisper-large-v3-turbo'])):
         result=subprocess.run([binary,key,'unused','models'],env=env,text=True,capture_output=True,timeout=30)
         assert result.returncode==0, result.stderr

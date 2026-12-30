@@ -82,9 +82,9 @@ class VoiceTest {
         val idle = BarMode.IDLE
         val recording = BarMode.RECORDING
         assertEquals(listOf(BarKey.KEYBOARD, BarKey.DELETE, BarKey.ENTER, BarKey.SETTINGS), idle.decode(null))
-        assertEquals(listOf(BarKey.EMPTY, BarKey.CANCEL, BarKey.SEND, BarKey.EMPTY), recording.decode(null))
+        assertEquals(listOf(BarKey.SPACE, BarKey.DELETE, BarKey.SEND, BarKey.CANCEL), recording.decode(null))
         assertEquals(idle.defaults.reversed(), idle.decode("SETTINGS,ENTER,DELETE,KEYBOARD"))
-        assertEquals(BarKey.SEND, recording.decode("SEND,EMPTY,EMPTY,CANCEL").first())
+        assertEquals(BarKey.SEND, recording.decode("SEND,DELETE,SPACE,CANCEL").first())
         assertEquals(idle.defaults, idle.decode("KEYBOARD,DELETE,DELETE,UNKNOWN"))
         assertEquals(recording.defaults, recording.decode("SEND,CANCEL,KEYBOARD,EMPTY"))
         assertEquals(recording.defaults, recording.decode("EMPTY,CANCEL,SEND"))

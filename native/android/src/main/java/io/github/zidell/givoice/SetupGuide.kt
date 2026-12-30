@@ -22,7 +22,7 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
                           private val scroll: ScrollView, root: LinearLayout, private val menu: ListView) {
     private val imm = requireNotNull(activity.getSystemService(InputMethodManager::class.java))
     private val ime = ComponentName(activity, VoiceIme::class.java)
-    private val accent = Color.rgb(15, 112, 101)
+    private val accent = Color.rgb(20, 152, 132)
     private val gap = (12 * activity.resources.displayMetrics.density).toInt()
     private val progress = TextView(activity).apply { textSize = 15f }
     private val title = TextView(activity).apply {
@@ -63,7 +63,7 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
                 .show()
         }
     }
-    val service = SettingsSection(activity, "외부 서비스 키 설정", ::updateMenu)
+    val service = SettingsSection(activity, "API 키 및 모델 설정", ::updateMenu)
     val keyboard = SettingsSection(activity, "권한 설정", ::updateMenu)
     val sound = SettingsSection(activity, "입력기 설정", ::updateMenu)
     val words = SettingsSection(activity, "단어 및 치환 설정", ::updateMenu)

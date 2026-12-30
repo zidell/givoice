@@ -12,6 +12,7 @@ mod resource_cache;
 mod settings;
 mod system_speech;
 mod transcriber;
+mod typing;
 mod ui;
 
 fn main() {

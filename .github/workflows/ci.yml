@@ -18,7 +18,7 @@ jobs:
       - name: Build native app
         run: swift build --package-path native/macos
       - name: Test public model discovery and voice commands
-        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases'
+        run: swift test --package-path native/macos --filter 'ModelCatalogTests|testWholeUtteranceAliases|LiveTranscriptionTests|RecordingUploadStreamTests'
 
   windows-test:
     name: Windows tests
@@ -31,6 +31,8 @@ jobs:
           toolchain: stable
       - name: Run tests
         run: cargo test --locked --manifest-path native/windows/Cargo.toml
+      - name: Test the realtime transcription client
+        run: cargo test --locked --manifest-path native/shared/realtime/Cargo.toml --target-dir native/windows/target
       - name: Test the portable updater
         run: cargo test --locked --manifest-path native/shared/updater/Cargo.toml --target-dir native/windows/target
 
@@ -48,6 +50,7 @@ jobs:
           GIVOICE_VERSION: 0.0.1
         run: |
           cargo test --locked --manifest-path native/shared/updater/Cargo.toml
+          cargo test --locked --manifest-path native/shared/realtime/Cargo.toml
           ./native/linux/build.sh --test
           dist-native/linux/givoice --update-probe=0.0.1
       - name: Build Ubuntu package

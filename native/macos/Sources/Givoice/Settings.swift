@@ -50,7 +50,7 @@ struct Settings {
     var groqModel = "whisper-large-v3-turbo"
 
     static func supportsNoVerbatim(_ model: String) -> Bool {
-        ["scribe_v3", "scribe_v2", "scribe_v2_medical"].contains(model)
+        ["scribe_v3", "scribe_v2", "scribe_v2_medical", "scribe_v3_live", "scribe_v2_realtime"].contains(model)
     }
 
     static let defaultLogRetentionHours = 168
@@ -233,13 +233,13 @@ extension Settings {
         }
     }
 
-    func applyingReplacements(to text: String) -> String {
+    func applyingReplacements(to text: String, complete: Bool = true) -> String {
         func key(_ value: String) -> String {
             value.filter { !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains($0) }
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
         let rules = replacements.compactMap { Rule($0) }
-        if rules.contains(where: { $0.command }) {
+        if complete && rules.contains(where: { $0.command }) {
             let spoken = key(text)
             for rule in rules where rule.command && !spoken.isEmpty {
                 if rule.from.split(separator: ",").contains(where: { key(String($0)) == spoken }) {

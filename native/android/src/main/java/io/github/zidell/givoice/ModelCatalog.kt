@@ -4,7 +4,7 @@ import org.json.JSONObject
 import okhttp3.Request
 
 internal data class ModelChoice(val id: String, val noVerbatim: Boolean = true) {
-    val supportsNoVerbatim get() = id in setOf("scribe_v3", "scribe_v2", "scribe_v2_medical")
+    val supportsNoVerbatim get() = id in setOf("scribe_v3", "scribe_v2", "scribe_v2_medical", "scribe_v3_live", "scribe_v2_realtime")
 }
 
 internal object ModelCatalog {

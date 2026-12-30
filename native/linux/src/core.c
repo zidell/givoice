@@ -472,7 +472,8 @@ void prune_recordings(const char *dir, int hours) {
 
 gboolean supports_no_verbatim(const char *model) {
     return g_str_equal(model, "scribe_v3") || g_str_equal(model, "scribe_v2") ||
-           g_str_equal(model, "scribe_v2_medical");
+           g_str_equal(model, "scribe_v2_medical") || g_str_equal(model, "scribe_v3_live") ||
+           g_str_equal(model, "scribe_v2_realtime");
 }
 
 static gboolean transcription_model(Provider p, const char *name) {
@@ -487,6 +488,12 @@ static gint compare_models(gconstpointer a, gconstpointer b) {
     return g_strcmp0(*(char *const *)a, *(char *const *)b);
 }
 char *const scribe_models[] = {"scribe_v3", "scribe_v2", "scribe_v2_medical", "scribe_v1", NULL};
+char *const live_scribe_models[] = {"scribe_v3_live", "scribe_v2_realtime", NULL};
+gboolean streaming_model(Provider p, const char *model) {
+    if (p == PROVIDER_OPENAI)
+        return !g_strcmp0(model, "gpt-live-transcribe");
+    return p == PROVIDER_ELEVENLABS && model && g_strv_contains((const char *const *)live_scribe_models, model);
+}
 
 static JsonNode *member(JsonNode *node, const char *key) {
     return node && JSON_NODE_HOLDS_OBJECT(node)
@@ -533,6 +540,8 @@ static char **scribe_catalog(JsonNode *root, GError **error) {
     for (int i = 0; scribe_models[i]; i++)
         if (!g_ptr_array_find_with_equal_func(names, scribe_models[i], (GEqualFunc)g_str_equal, NULL))
             g_ptr_array_add(names, g_strdup(scribe_models[i]));
+    for (int i = 0; live_scribe_models[i]; i++)
+        g_ptr_array_add(names, g_strdup(live_scribe_models[i]));
     g_ptr_array_sort(names, compare_models);
     g_ptr_array_add(names, NULL);
     return (char **)g_ptr_array_free(g_steal_pointer(&names), FALSE);

@@ -13,12 +13,16 @@ final class RecordingUploadStream {
     private var dataOffset: UInt64?
     private var consumed: UInt64 = 0
 
-    init?(url: URL) {
+    private let live: LiveTranscription?
+
+    init?(url: URL, live: LiveTranscription? = nil) {
+        self.live = live
         guard let stream = gv_stream_new() else { return nil }
         self.url = url
         self.stream = stream
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(50))
+        let interval = live == nil ? 0.25 : 0.1
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(25))
         timer.setEventHandler { [weak self] in self?.readAppended(limit: nil) }
         self.timer = timer
         timer.resume()
@@ -48,6 +52,13 @@ final class RecordingUploadStream {
         }
     }
 
+    /// Sends the rest of the recording to the realtime session.
+    func finishLive() -> Bool {
+        guard let stream = finish() else { return false }
+        gv_stream_free(stream)
+        return true
+    }
+
     private func discard() -> OpaquePointer? {
         if let stream { gv_stream_free(stream) }
         stream = nil
@@ -68,6 +79,7 @@ final class RecordingUploadStream {
                 var count = 256 * 1024
                 if let limit { count = Int(min(UInt64(count), limit - consumed)) }
                 guard count > 0, let chunk = try file.read(upToCount: count), !chunk.isEmpty else { break }
+                live?.append(chunk)
                 let pushed = chunk.withUnsafeBytes { bytes in
                     gv_stream_push(stream, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
                 }

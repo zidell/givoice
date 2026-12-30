@@ -71,7 +71,7 @@ pub struct Recording {
 }
 
 impl Recording {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(live: Option<givoice_realtime::Input>) -> Result<Self, String> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("마이크를 찾을 수 없습니다")?;
@@ -158,7 +158,7 @@ impl Recording {
         }
         .map_err(|e| audio_error("build_stream", e))?;
         let path = crate::debug_log::new_recording_path().map_err(|e| audio_error("wav_directory", e))?;
-        let writer = thread::spawn(move || write_wav(receiver, sample_rate, path));
+        let writer = thread::spawn(move || write_capture(receiver, sample_rate, path, live));
         if let Err(error) = stream.play() {
             drop(stream);
             drop(sender);
@@ -206,10 +206,20 @@ impl Drop for Recording {
     }
 }
 
+#[cfg(test)]
 fn write_wav(
     receiver: mpsc::Receiver<Vec<i16>>,
     input_rate: u32,
     path: PathBuf,
+) -> Result<(PathBuf, Option<UploadStream>), String> {
+    write_capture(receiver, input_rate, path, None)
+}
+
+fn write_capture(
+    receiver: mpsc::Receiver<Vec<i16>>,
+    input_rate: u32,
+    path: PathBuf,
+    live: Option<givoice_realtime::Input>,
 ) -> Result<(PathBuf, Option<UploadStream>), String> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -243,6 +253,10 @@ fn write_wav(
                 sum = 0;
                 count = 0;
             }
+        }
+        if let Some(input) = &live {
+            let bytes: Vec<u8> = converted.iter().flat_map(|x| x.to_le_bytes()).collect();
+            input.push(&bytes);
         }
         // Encode on this writer thread, never in the audio callback. A failed
         // stream is dropped; the saved WAV is then prepared after stopping.

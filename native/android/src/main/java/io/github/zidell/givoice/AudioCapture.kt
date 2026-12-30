@@ -36,7 +36,7 @@ internal class AudioStream : Closeable {
     }
 }
 
-internal class AudioCapture {
+internal class AudioCapture(val live: LiveSession? = null) {
     private val levels = DoubleArray(5)
     @Volatile private var stopped = false
     @Volatile private var cancelled = false
@@ -49,10 +49,14 @@ internal class AudioCapture {
                     val count = device.read(pcm, 0, pcm.size)
                     if (count <= 0 && stopped) break
                     check(count > 0)
+                    live?.push(pcm, count)
                     stream.append(pcm, count)
                     synchronized(levels) { stream.bands.copyInto(levels) }
                 }
-                if (cancelled) byteArrayOf() else stream.finish()
+                if (cancelled) byteArrayOf() else {
+                    live?.finish()
+                    stream.finish()
+                }
             }
         } finally {
             synchronized(this) { device.release() }
@@ -86,6 +90,7 @@ internal class AudioCapture {
     @Synchronized
     fun stop(cancel: Boolean = false): FutureTask<ByteArray> {
         cancelled = cancel
+        if (cancel) live?.cancel()
         stopped = true
         if (device.recordingState == AudioRecord.RECORDSTATE_RECORDING) device.stop()
         return result

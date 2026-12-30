@@ -13,8 +13,8 @@ release on purpose.
 | Platform | Release when these change |
 | --- | --- |
 | macOS | `native/macos`, `packaging/macos-entitlements.plist` |
-| Ubuntu | `native/linux`, `native/shared/updater`, `packaging/build-deb.sh` |
-| Windows | `native/windows`, `native/shared/updater` |
+| Ubuntu | `native/linux`, `native/shared/updater`, `native/shared/realtime`, `packaging/build-deb.sh` |
+| Windows | `native/windows`, `native/shared/updater`, `native/shared/realtime` |
 
 `native/shared/audio`, `assets`, `docs/readme.txt` and `config.toml.example` count for every platform. To ship
 a minor or major version, push the tag by hand (for example `macos-v0.2.0`); automatic

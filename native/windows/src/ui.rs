@@ -30,7 +30,8 @@ use windows_sys::Win32::{
     UI::{
         Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
         Controls::{
-            InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS,
+            InitCommonControlsEx, ICC_BAR_CLASSES, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, NMHDR, TBM_SETPOS, TCIF_TEXT, TCITEMW,
+            TCM_GETCURSEL, TCM_INSERTITEMW, TCN_SELCHANGE,
             TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
         },
         Input::KeyboardAndMouse::*,
@@ -69,6 +70,10 @@ const ID_SHORTCUTS: usize = 213;
 const ID_RULE_LIST: usize = 214;
 const ID_RULE_ADD: usize = 215;
 const ID_RULE_REMOVE: usize = 216;
+const ID_TABS: usize = 230;
+const ID_MICROPHONE_PRIVACY: usize = 231;
+const ID_REPORT_MAIL: usize = 232;
+const ID_REPORT_LOGS: usize = 233;
 const GIVOICE_INPUT_MARKER: usize = 0x47495643;
 const SYSTEM_STATUS_MESSAGE: u32 = WM_APP + 6;
 const ENGINES: [(Engine, &str); 3] = [
@@ -275,6 +280,8 @@ struct App {
     model_cache: HashMap<String, Vec<String>>,
     dialog: HWND,
     recording: Option<Recording>,
+    live: Option<givoice_realtime::Live>,
+    typing: Option<crate::typing::Typing>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
     recording_seconds_shown: Option<u64>,
@@ -313,6 +320,7 @@ impl App {
 
 struct Job {
     id: u64,
+    typing: Option<crate::typing::Typing>,
     submit: bool,
     generation: u64,
     cancelled: Arc<AtomicBool>,
@@ -321,6 +329,8 @@ struct Job {
 
 struct Dialog {
     root: HWND,
+    tabs: HWND,
+    pages: [HWND; 5],
     engine: HWND,
     key_button: HWND,
     api_keys: HashMap<String, String>,
@@ -392,7 +402,7 @@ pub fn run() -> Result<(), String> {
         crate::debug_log::log(|| "audio COM initialized".into());
         let common_controls = INITCOMMONCONTROLSEX {
             dwSize: mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_BAR_CLASSES,
+            dwICC: ICC_BAR_CLASSES | ICC_TAB_CLASSES,
         };
         if InitCommonControlsEx(&common_controls) == 0 {
             return Err("설정 슬라이더를 초기화하지 못했습니다".into());
@@ -426,7 +436,16 @@ pub fn run() -> Result<(), String> {
             hbrBackground: (COLOR_BTNFACE as usize + 1) as _,
             ..root_definition
         };
-        if RegisterClassW(&root_definition) == 0 || RegisterClassW(&settings_definition) == 0 {
+        let page_class = wide("GivoiceSettingsPage");
+        let page_definition = WNDCLASSW {
+            lpfnWndProc: Some(page_proc),
+            lpszClassName: page_class.as_ptr(),
+            ..settings_definition
+        };
+        if RegisterClassW(&root_definition) == 0
+            || RegisterClassW(&settings_definition) == 0
+            || RegisterClassW(&page_definition) == 0
+        {
             return Err("Windows 창 클래스를 등록하지 못했습니다".into());
         }
         crate::debug_log::log(|| "window classes registered".into());
@@ -478,6 +497,8 @@ pub fn run() -> Result<(), String> {
             model_cache: HashMap::new(),
             dialog: ptr::null_mut(),
             recording: None,
+            live: None,
+            typing: None,
             recording_started_at: None,
             recording_deadline: None,
             recording_seconds_shown: None,
@@ -626,6 +647,10 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             && ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter()
                 .any(|key| GetAsyncKeyState(*key as i32) < 0) {
             LAST_TYPING_MS.store(key.time, Ordering::Relaxed);
+        }
+        // Keys of the user's own mean the text typed so far may no longer end at the caret.
+        if down && !injected && !recording_key && physical != VK_ESCAPE as u32 && physical != VK_SPACE as u32 {
+            crate::typing::USER_TYPED.store(true, Ordering::Relaxed);
         }
         if physical == VK_SPACE as u32 && !root.is_null() {
             let held = SUBMIT_DOWN_CAPTURED.load(Ordering::Relaxed);
@@ -878,6 +903,7 @@ unsafe extern "system" fn root_proc(
                     let immediate = app(hwnd).settings.overlay_position.starts_with("minimal_");
                     let level = app(hwnd).recording.as_ref().map(|recording| recording.levels(immediate));
                     overlay::tick(app(hwnd).overlay, level);
+                    type_live(hwnd);
                     update_recording_elapsed(hwnd);
                 }
             } else if wparam == RIGHT_ALT_TIMER {
@@ -1308,6 +1334,30 @@ unsafe fn start(hwnd: HWND) {
     start_with_sound(hwnd, true);
 }
 
+unsafe fn type_live(hwnd: HWND) {
+    // Also while the trigger is held: hold-to-talk is exactly when words should
+    // appear. `Typing::update` itself refuses while Ctrl, Alt or Win is down.
+    let Some(raw) = app(hwnd).live.as_ref().and_then(|live| live.partial()) else { return };
+    let heard = transcriber::clean_text(raw.strip_suffix("...").unwrap_or(&raw));
+    let text = app(hwnd).settings.replace_text(&heard, false);
+    // Key tokens and line breaks are only sent with the finished result.
+    if text.is_empty() || text.contains('[') || text.contains('\n') {
+        return;
+    }
+    if let Some(typing) = app(hwnd).typing.as_mut() {
+        typing.update(&text);
+    }
+}
+
+/// Cancelling also removes what was already typed.
+fn erase(typing: Option<crate::typing::Typing>) {
+    if let Some(mut typing) = typing {
+        if typing.usable() {
+            typing.rewind("");
+        }
+    }
+}
+
 unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).toggle_recording = false;
     crate::debug_log::log(|| "recording start requested".into());
@@ -1334,8 +1384,23 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     app(hwnd).generation += 1;
     let volume = if play_start_sound { app(hwnd).settings.recording_start_sound_volume } else { 0 };
     if volume > 0 { play_recording_cue(hwnd, Cue::Start); }
-    match Recording::start() {
+    let settings = &app(hwnd).settings;
+    // A failed connection falls back to sending the recording.
+    let live = settings.live_model().map(|model| {
+        givoice_realtime::Live::start(givoice_realtime::Config {
+            model: model.to_owned(),
+            key: settings.api_key.clone(),
+            language: settings.language.clone(),
+            keyterms: settings.keyterms.join("\n"),
+            no_verbatim: settings.no_verbatim,
+        })
+    });
+    match Recording::start(live.as_ref().map(|session| session.input())) {
         Ok(recording) => {
+            // An earlier result still on its way would land in the middle of this one.
+            app(hwnd).typing = (live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
+                .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
+            app(hwnd).live = live;
             app(hwnd).recording = Some(recording);
             app(hwnd).recording_started_at = Some(Instant::now());
             app(hwnd).recording_deadline = Some(
@@ -1393,6 +1458,7 @@ unsafe fn play_recording_limit_sound(hwnd: HWND) {
     });
 }
 
+
 unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     crate::debug_log::log(|| "recording stop requested".into());
     let Some(recording) = app(hwnd).recording.take() else {
@@ -1404,6 +1470,7 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     app(hwnd).recording_seconds_shown = None;
     mute::restore(app(hwnd).mute_before.take());
     if !limit_reached && app(hwnd).continue_turn { play_recording_cue(hwnd, Cue::Space); }
+    let live = app(hwnd).live.take();
     let stopped = recording.stop();
     if limit_reached {
         play_recording_limit_sound(hwnd);
@@ -1446,7 +1513,9 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     let cancelled = Arc::new(AtomicBool::new(false));
     app(hwnd).next_job += 1;
     let job = app(hwnd).next_job;
+    let typing = app(hwnd).typing.take();
     app(hwnd).jobs.push_back(Job {
+        typing,
         id: job,
         submit: app(hwnd).continue_turn,
         generation: app(hwnd).generation,
@@ -1464,7 +1533,19 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     std::thread::spawn(move || {
         // 녹음 원본은 전사 결과와 관계없이 로그 폴더에 남겨 둔다.
         crate::debug_log::log(|| format!("transcription started job={job} engine={:?}", settings.transcription_engine));
-        let result = transcriber::transcribe(&wav, upload, &settings, &cancelled);
+        let streamed = live.and_then(|session| {
+            let text = session.finish(|| cancelled.load(Ordering::Relaxed));
+            crate::debug_log::log(|| format!("realtime finished job={job} ok={}", text.is_ok()));
+            text.ok()
+        });
+        let result = match streamed {
+            Some(text) => Ok(transcriber::clean_text(&text)),
+            None => {
+                let mut settings = settings.clone();
+                settings.use_file_models();
+                transcriber::transcribe(&wav, upload, &settings, &cancelled)
+            }
+        };
         crate::debug_log::log(|| {
             let outcome = match &result {
                 _ if cancelled.load(Ordering::Relaxed) => "cancelled",
@@ -1498,20 +1579,39 @@ unsafe fn transcribing_status(hwnd: HWND) -> String {
 
 unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     // 취소된 작업은 목록에서 이미 빠져 있다.
+    let settings = app(hwnd).settings.clone();
+    let Some(job) = app(hwnd).jobs.iter_mut().find(|job| job.id == id) else {
+        return;
+    };
+    // Show the finished text right away; only finalizing it waits.
+    if let (Ok(transcript), Some(typing)) = (&result, job.typing.as_mut()) {
+        if !typing.is_empty() {
+            let text = settings.apply_replacements(transcript);
+            if !text.contains('[') && !text.contains('\n') {
+                typing.update(&text);
+            }
+        }
+    }
     let Some(job) = app(hwnd).jobs.iter_mut().find(|job| job.id == id) else {
         return;
     };
     job.result = Some(result);
+    deliver_ready(hwnd);
+}
+
+unsafe fn deliver_ready(hwnd: HWND) {
     // 먼저 녹음한 것이 끝나기 전까지는 뒤의 결과를 붙여넣지 않고 기다린다.
     while app(hwnd)
         .jobs
         .front()
-        .is_some_and(|job| job.result.is_some())
+        .is_some_and(|job| {
+            job.result.is_some()
+        })
     {
         let job = app(hwnd).jobs.pop_front().unwrap();
         let resume = job.submit && job.generation == app(hwnd).generation && app(hwnd).continue_turn;
         crate::debug_log::log(|| format!("result delivery job={}", job.id));
-        deliver(hwnd, job.result.unwrap(), resume);
+        deliver(hwnd, job.result.unwrap(), job.typing, resume);
     }
     maybe_start_next_turn(hwnd);
     refresh_escape_capture(hwnd);
@@ -1527,7 +1627,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     }
 }
 
-unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
+unsafe fn deliver(hwnd: HWND, result: Result<String, String>, typing: Option<crate::typing::Typing>, resume: bool) {
     match result {
         // 치환 규칙은 붙여넣기 직전, 전사 결과에 마지막으로 적용한다.
         Ok(transcript) => {
@@ -1545,8 +1645,26 @@ unsafe fn deliver(hwnd: HWND, result: Result<String, String>, resume: bool) {
                 )
             });
             app(hwnd).last_result = Some(text.clone());
+            let mut remaining = text.as_str();
+            let rest;
+            if let Some(mut typing) = typing.filter(|typing| !typing.is_empty()) {
+                if !typing.usable() {
+                    app(hwnd).continue_turn = false;
+                    app(hwnd).restart_after_paste = false;
+                    set_status(hwnd, "입력 중 다른 조작이 있어 보류 · 트레이에서 마지막 결과를 붙여넣으세요");
+                    return;
+                }
+                rest = typing.remaining(&text);
+                // Everything was already sent by the user.
+                if rest.is_empty() {
+                    if resume { app(hwnd).restart_after_paste = true; }
+                    set_status(hwnd, "완료");
+                    return;
+                }
+                remaining = typing.rewind(&rest);
+            }
             if resume { app(hwnd).restart_after_paste = true; }
-            match paste(hwnd, &text, app(hwnd).settings.auto_send) {
+            match paste(hwnd, remaining, app(hwnd).settings.auto_send) {
                 Ok(()) => set_status(hwnd, "완료"),
                 Err(error) => {
                     app(hwnd).continue_turn = false;
@@ -1603,12 +1721,15 @@ unsafe fn cancel(hwnd: HWND) {
     if app(hwnd).recording.is_some() {
         app(hwnd).generation += 1;
         app(hwnd).recording = None;
+        app(hwnd).live = None;
+        erase(app(hwnd).typing.take());
         app(hwnd).recording_started_at = None;
         app(hwnd).recording_deadline = None;
         app(hwnd).recording_seconds_shown = None;
         mute::restore(app(hwnd).mute_before.take());
     } else {
-        for job in app(hwnd).jobs.drain(..) {
+        for job in app(hwnd).jobs.drain(..).rev() {
+            erase(job.typing);
             job.cancelled.store(true, Ordering::Relaxed);
         }
         app(hwnd).pending_failure = None;
@@ -1924,7 +2045,7 @@ unsafe fn show_settings(root: HWND) {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         560,
-        882,
+        480,
         root,
         ptr::null_mut(),
         instance,
@@ -1939,32 +2060,60 @@ unsafe fn show_settings(root: HWND) {
     if let Some(provider) = settings.provider() {
         saved_keys.insert(provider.code().into(), settings.api_key.clone());
     }
-    let label = |text: &str, y: i32| {
+    let mut claimed = Vec::new();
+    let tabs = control(dialog, "SysTabControl32", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 8, -34, 528, 30, ID_TABS);
+    for (index, title) in ["API 키·모델", "권한", "입력", "단어·치환", "오류 신고"].iter().enumerate() {
+        let mut title = wide(title);
+        let mut item: TCITEMW = mem::zeroed();
+        item.mask = TCIF_TEXT;
+        item.pszText = title.as_mut_ptr();
+        SendMessageW(tabs, TCM_INSERTITEMW, index, &item as *const TCITEMW as LPARAM);
+    }
+    claimed.push(tabs);
+    let pages: [HWND; 5] = std::array::from_fn(|index| {
+        CreateWindowExW(
+            WS_EX_CONTROLPARENT,
+            wide("GivoiceSettingsPage").as_ptr(),
+            ptr::null(),
+            WS_CHILD | if index == 0 { WS_VISIBLE } else { 0 },
+            0,
+            40,
+            548,
+            340,
+            dialog,
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        )
+    });
+    claimed.extend(pages);
+    // `top` below is the position inside a page; control() adds 40.
+    let label = |text: &str, top: i32| {
         control(
             dialog,
             "STATIC",
             text,
             WS_CHILD | WS_VISIBLE,
             18,
-            y,
+            top - 40,
             145,
             24,
             0,
         )
     };
-    let api_label = label("API 키", 14);
+    let api_label = label("API 키", 48);
     let engine = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32,
         165,
-        -22,
+        -28,
         365,
         160,
         ID_ENGINE,
     );
-    label("음성 인식 엔진", -20);
+    label("음성 인식 엔진", 14);
     for (_, title) in ENGINES {
         SendMessageW(engine, CB_ADDSTRING, 0, wide(title).as_ptr() as isize);
     }
@@ -1992,9 +2141,9 @@ unsafe fn show_settings(root: HWND) {
         "",
         WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32,
         165,
-        11,
+        6,
         365,
-        58,
+        96,
         ID_API_KEY,
     );
     let key_button = control(
@@ -2003,19 +2152,19 @@ unsafe fn show_settings(root: HWND) {
         "키 생성 ↗",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
         18,
-        39,
+        36,
         90,
         26,
         ID_ELEVENLABS_KEY,
     );
-    let model_label = label("전사 모델", 80);
+    let model_label = label("전사 모델", 154);
     let model = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         165,
-        78,
+        112,
         265,
         260,
         ID_MODEL,
@@ -2026,7 +2175,7 @@ unsafe fn show_settings(root: HWND) {
         "새로고침",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
         440,
-        78,
+        112,
         90,
         28,
         ID_REFRESH,
@@ -2037,20 +2186,20 @@ unsafe fn show_settings(root: HWND) {
         "",
         WS_CHILD | WS_VISIBLE,
         165,
-        109,
+        142,
         365,
-        24,
+        22,
         0,
     );
-    let system_hint = control(dialog, "STATIC", "", WS_CHILD, 18, 18, 410, 116, 213);
-    label("인식 언어", 142);
+    let system_hint = control(dialog, "STATIC", "", WS_CHILD, 18, 6, 410, 116, 213);
+    label("인식 언어", 210);
     let language = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         165,
-        140,
+        168,
         365,
         280,
         ID_LANGUAGE,
@@ -2065,18 +2214,25 @@ unsafe fn show_settings(root: HWND) {
         .unwrap_or(0);
     SendMessageW(language, CB_SETCURSEL, language_index, 0);
     let language_codes = options.into_iter().map(|(code, _)| code).collect();
-    label("녹음 단축키", 184);
+    claim(dialog, pages[0], &mut claimed);
+    control(dialog, "STATIC",
+        "마이크 접근이 꺼져 있으면 녹음할 수 없습니다. 단축키와 자동 입력에는 별도 권한이 없지만, 관리자 권한으로 실행한 앱에는 입력되지 않을 수 있습니다.",
+        WS_CHILD | WS_VISIBLE, 18, -26, 500, 56, 0);
+    control(dialog, "BUTTON", "마이크 권한 설정 열기", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
+        18, 40, 220, 30, ID_MICROPHONE_PRIVACY);
+    claim(dialog, pages[1], &mut claimed);
+    label("녹음 단축키", 14);
     let shortcut_values = settings.recording_shortcuts();
     let shortcut = control(dialog, "BUTTON", &shortcut_caption(&shortcut_values),
-        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32, 165, 182, 365, 27, ID_SHORTCUTS);
-    label("녹음 시간 제한", 226);
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32, 165, -28, 365, 27, ID_SHORTCUTS);
+    label("녹음 시간 제한", 52);
     let recording_time_limit = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         165,
-        224,
+        10,
         365,
         120,
         0,
@@ -2094,14 +2250,15 @@ unsafe fn show_settings(root: HWND) {
         .position(|minutes| *minutes == settings.recording_time_limit_minutes)
         .unwrap_or(2);
     SendMessageW(recording_time_limit, CB_SETCURSEL, selected_limit, 0);
-    label("로그·녹음 보존", 268);
+    claim(dialog, pages[2], &mut claimed);
+    label("로그·녹음 보존", 166);
     let log_retention = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         165,
-        266,
+        124,
         365,
         120,
         0,
@@ -2119,14 +2276,22 @@ unsafe fn show_settings(root: HWND) {
         .position(|(hours, _)| *hours == settings.log_retention_hours)
         .unwrap_or(2);
     SendMessageW(log_retention, CB_SETCURSEL, selected_retention, 0);
-    label("녹음 위젯 위치", 310);
+    control(dialog, "STATIC",
+        "문제 상황을 적어 support@gitools.net 으로 보내 주세요. 필요하면 로그 폴더의 debug.log를 첨부하세요. 녹음 파일에는 목소리가 담겨 있습니다.",
+        WS_CHILD | WS_VISIBLE, 18, -26, 500, 56, 0);
+    control(dialog, "BUTTON", "메일 작성", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
+        18, 40, 220, 30, ID_REPORT_MAIL);
+    control(dialog, "BUTTON", "로그·녹음 폴더 열기", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
+        18, 78, 220, 30, ID_REPORT_LOGS);
+    claim(dialog, pages[4], &mut claimed);
+    label("녹음 위젯 위치", 90);
     let overlay_position = control(
         dialog,
         "COMBOBOX",
         "",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         165,
-        308,
+        48,
         365,
         225,
         0,
@@ -2155,44 +2320,46 @@ unsafe fn show_settings(root: HWND) {
         | WS_VSCROLL
         | ES_MULTILINE as u32
         | ES_AUTOVSCROLL as u32;
-    label("선호 단어 (인식 힌트)", 350);
+    claim(dialog, pages[2], &mut claimed);
+    label("선호 단어 (인식 힌트)", 16);
     let keyterms = control(
         dialog,
         "EDIT",
         &settings.keyterms.join("\r\n"),
         word_list_style,
         165,
-        348,
+        -26,
         365,
-        80,
+        90,
         0,
     );
-    label("단어 및 명령어", 436);
+    label("단어 및 명령어", 122);
     let visible = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
     let button = visible | BS_PUSHBUTTON as u32;
     let combo = visible | CBS_DROPDOWNLIST as u32 | WS_VSCROLL;
     let edit = visible | WS_BORDER | ES_AUTOHSCROLL as u32;
-    let rule_list = control(dialog, "COMBOBOX", "", combo, 165, 434, 235, 180, ID_RULE_LIST);
-    control(dialog, "BUTTON", "+ 추가", button, 405, 434, 60, 24, ID_RULE_ADD);
-    control(dialog, "BUTTON", "삭제", button, 470, 434, 60, 24, ID_RULE_REMOVE);
-    let rule_kind = control(dialog, "COMBOBOX", "", combo, 18, 466, 134, 100, 0);
+    let rule_list = control(dialog, "COMBOBOX", "", combo, 165, 80, 235, 180, ID_RULE_LIST);
+    control(dialog, "BUTTON", "+ 추가", button, 405, 80, 60, 24, ID_RULE_ADD);
+    control(dialog, "BUTTON", "삭제", button, 470, 80, 60, 24, ID_RULE_REMOVE);
+    let rule_kind = control(dialog, "COMBOBOX", "", combo, 18, 112, 134, 100, 0);
     for title in ["치환 단어", "명령어 치환"] {
         SendMessageW(rule_kind, CB_ADDSTRING, 0, wide(title).as_ptr() as isize);
     }
-    control(dialog, "BUTTON", "사용법", button, 18, 495, 134, 24, ID_REPLACEMENT_HELP);
+    control(dialog, "BUTTON", "사용법", button, 18, 141, 134, 24, ID_REPLACEMENT_HELP);
     for (title, x) in [("말할 표현", 165), ("입력할 내용", 351)] {
-        control(dialog, "STATIC", title, WS_CHILD | WS_VISIBLE, x, 465, 179, 22, 0);
+        control(dialog, "STATIC", title, WS_CHILD | WS_VISIBLE, x, 111, 179, 22, 0);
     }
-    let rule_left = control(dialog, "EDIT", "", edit, 165, 489, 179, 26, 0);
-    let rule_right = control(dialog, "EDIT", "", edit, 351, 489, 179, 26, 0);
+    let rule_left = control(dialog, "EDIT", "", edit, 165, 135, 179, 26, 0);
+    let rule_right = control(dialog, "EDIT", "", edit, 351, 135, 179, 26, 0);
     let rules = settings.replacements.iter().filter_map(|line| settings::Rule::parse(line)).collect();
+    claim(dialog, pages[3], &mut claimed);
     let no_verbatim = control(
         dialog,
         "BUTTON",
         "군더더기 말 제거 (ElevenLabs)",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
         165,
-        533,
+        204,
         365,
         25,
         0,
@@ -2203,13 +2370,14 @@ unsafe fn show_settings(root: HWND) {
         usize::from(settings.no_verbatim),
         0,
     );
+    claim(dialog, pages[0], &mut claimed);
     let mute = control(
         dialog,
         "BUTTON",
         "녹음 중 시스템 소리 음소거",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
         165,
-        568,
+        128,
         365,
         25,
         0,
@@ -2226,7 +2394,7 @@ unsafe fn show_settings(root: HWND) {
         "붙여넣은 뒤 Enter 입력",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
         165,
-        603,
+        160,
         365,
         25,
         0,
@@ -2238,20 +2406,20 @@ unsafe fn show_settings(root: HWND) {
         "로그인 시 자동 실행",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
         165,
-        673,
+        192,
         365,
         25,
         0,
     );
     SendMessageW(login_start, BM_SETCHECK, usize::from(login_item::enabled()), 0);
-    label("녹음 효과음", 638);
+    label("녹음 효과음", 128);
     let recording_start_sound_volume = control(
         dialog,
         "msctls_trackbar32",
         "",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_NOTICKS,
         165,
-        633,
+        84,
         300,
         36,
         0,
@@ -2270,29 +2438,31 @@ unsafe fn show_settings(root: HWND) {
         &format!("{}%", settings.recording_start_sound_volume),
         WS_CHILD | WS_VISIBLE,
         475,
-        638,
+        88,
         55,
         25,
         0,
     );
+    claim(dialog, pages[2], &mut claimed);
     control(
         dialog,
         "STATIC",
         "API 키는 이 컴퓨터의 사용자 설정에 저장됩니다.",
         WS_CHILD | WS_VISIBLE,
         165,
-        712,
+        252,
         365,
         26,
         0,
     );
+    claim(dialog, pages[0], &mut claimed);
     control(
         dialog,
         "BUTTON",
         "저장",
         WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON as u32,
         348,
-        752,
+        350,
         85,
         32,
         ID_SAVE,
@@ -2303,7 +2473,7 @@ unsafe fn show_settings(root: HWND) {
         "취소",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
         445,
-        752,
+        350,
         85,
         32,
         ID_CANCEL,
@@ -2349,6 +2519,8 @@ unsafe fn show_settings(root: HWND) {
         recording_start_sound_value,
         auto_send,
         login_start,
+        tabs,
+        pages,
     });
     SetWindowLongPtrW(dialog, GWLP_USERDATA, Box::into_raw(state) as isize);
     app(root).dialog = dialog;
@@ -2358,6 +2530,30 @@ unsafe fn show_settings(root: HWND) {
     ShowWindow(dialog, SW_SHOW);
     UpdateWindow(dialog);
     SetForegroundWindow(dialog);
+}
+
+/// Moves the controls created since the last call into `page`.
+unsafe fn claim(dialog: HWND, page: HWND, claimed: &mut Vec<HWND>) {
+    let mut child = GetWindow(dialog, GW_CHILD);
+    let mut fresh = Vec::new();
+    while !child.is_null() {
+        if !claimed.contains(&child) {
+            fresh.push(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    for control in fresh {
+        SetParent(control, page);
+        claimed.push(control);
+    }
+}
+
+/// A page only holds controls; what they report goes to the dialog.
+unsafe extern "system" fn page_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_COMMAND | WM_HSCROLL => SendMessageW(GetParent(hwnd), message, wparam, lparam),
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
 }
 
 unsafe fn control(
@@ -2426,8 +2622,22 @@ unsafe fn selected_model(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buffer[..length as usize])
 }
 
+fn live_models(provider: Option<Provider>) -> &'static [&'static str] {
+    match provider {
+        Some(Provider::OpenAi) => &[givoice_realtime::OPENAI],
+        Some(Provider::ElevenLabs) => &givoice_realtime::SCRIBE,
+        _ => &[],
+    }
+}
+
 unsafe fn display_models(hwnd: HWND, models: &[String], preserve: bool) {
     let controls = dialog_state(hwnd);
+    // The catalog lists file models; realtime ones are added here.
+    let mut models = models.to_vec();
+    models.retain(|id| !live_models(controls.shown_provider).contains(&id.as_str()));
+    for &id in live_models(controls.shown_provider) {
+        models.push(id.to_owned());
+    }
     let previous = selected_model(controls.model);
     SendMessageW(controls.model, CB_RESETCONTENT, 0, 0);
     if preserve && !previous.is_empty() && !models.contains(&previous) {
@@ -2438,7 +2648,7 @@ unsafe fn display_models(hwnd: HWND, models: &[String], preserve: bool) {
             wide(&previous).as_ptr() as isize,
         );
     }
-    for name in models {
+    for name in &models {
         SendMessageW(
             controls.model,
             CB_ADDSTRING,
@@ -2500,6 +2710,12 @@ unsafe fn update_no_verbatim(dialog: HWND) {
 unsafe fn model_changed(dialog: HWND) {
     let state = dialog_state(dialog);
     let selected = selected_model(state.model);
+    let notice = "실시간 전사 · 말하는 동안 입력하고 고칩니다 · Esc는 입력한 글도 지웁니다";
+    if live_models(state.shown_provider).contains(&selected.as_str()) {
+        SetWindowTextW(state.model_hint, wide(notice).as_ptr());
+    } else if text(state.model_hint) == notice {
+        SetWindowTextW(state.model_hint, wide("").as_ptr());
+    }
     if selected.is_empty() {
         update_no_verbatim(dialog);
         return;
@@ -2602,6 +2818,11 @@ unsafe fn update_provider(dialog: HWND) {
                 }
             }
         }
+        for &name in live_models(next) {
+            if name != saved {
+                SendMessageW(state.model, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+            }
+        }
     }
     EnableWindow(state.model, i32::from(next.is_some()));
     EnableWindow(state.api_key, i32::from(next.is_some()));
@@ -2693,6 +2914,17 @@ unsafe extern "system" fn dialog_proc(
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
     match message {
+        WM_NOTIFY => {
+            let header = &*(lparam as *const NMHDR);
+            if header.idFrom == ID_TABS && header.code == TCN_SELCHANGE {
+                let dialog = dialog_state(hwnd);
+                let selected = SendMessageW(dialog.tabs, TCM_GETCURSEL, 0, 0);
+                for (index, page) in dialog.pages.iter().enumerate() {
+                    ShowWindow(*page, if index as isize == selected { SW_SHOW } else { SW_HIDE });
+                }
+            }
+            0
+        }
         WM_HSCROLL => {
             let dialog = dialog_state(hwnd);
             if lparam as HWND == dialog.recording_start_sound_volume {
@@ -2728,6 +2960,11 @@ unsafe extern "system" fn dialog_proc(
             match loword(wparam) {
                 ID_SAVE => save_dialog(hwnd),
                 ID_SHORTCUTS => choose_shortcuts(hwnd),
+                ID_MICROPHONE_PRIVACY => open_api_key_page(hwnd, "ms-settings:privacy-microphone"),
+                ID_REPORT_MAIL => {
+                    open_api_key_page(hwnd, "mailto:support@gitools.net?subject=%5Bgivoice%20windows%5D%20report")
+                }
+                ID_REPORT_LOGS => open_log(hwnd),
                 ID_CANCEL => {
                     DestroyWindow(hwnd);
                 }

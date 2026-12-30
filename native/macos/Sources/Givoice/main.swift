@@ -14,6 +14,8 @@ private enum Phase {
 /// 녹음 한 번을 전사하는 작업. 녹음이 끝나는 대로 하나씩 생기고, 전사는 서로
 /// 겹쳐 돌 수 있지만 결과는 녹음한 순서대로 붙여넣는다.
 private final class TranscriptionJob {
+    var live: LiveTranscription?
+    var typing: LiveTyping?
     let transcriber = Transcriber()
     var result: Result<String, Error>?
     var submit = false
@@ -109,6 +111,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var recordingLimitTimer: Timer?
     private var recordingURL: URL?
     private var uploadStream: RecordingUploadStream?
+    private var live: LiveTranscription?
+    private var liveToken = UUID()
+    private var liveTyping: LiveTyping?
     private var recordingStartedAt: TimeInterval?
     private var recordingLimitMinutes = 30
     private var recordingSecondsShown: Int?
@@ -550,6 +555,22 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return sound
     }
 
+    private func typeLive(_ raw: String, token: UUID) {
+        // Also while the trigger is held: typed events carry no modifier flags.
+        guard liveToken == token, recordingURL != nil, let typing = liveTyping else { return }
+        var heard = raw
+        if heard.hasSuffix("...") { heard.removeLast(3) }
+        let text = settings.applyingReplacements(to: cleanText(heard), complete: false)
+        // Key tokens and line breaks are only sent with the finished result.
+        guard !text.isEmpty, !text.contains("["), !text.contains("\n") else { return }
+        typing.update(text)
+    }
+
+    /// Cancelling also removes what was already typed.
+    private func erase(_ typing: LiveTyping?) {
+        if let typing, typing.usable { _ = typing.rewind(to: "") }
+    }
+
     private func startRecording(playStartSound: Bool = true) {
         toggleRecording = false
         DebugLog.shared.record("recording start requested")
@@ -629,7 +650,17 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
             recordingURL = url
             // Encode while recording so stopping does not wait for the whole file.
-            uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url)
+            let token = UUID()
+            liveToken = token
+            live = settings.liveModel.map { model in
+                LiveTranscription(settings: settings, model: model) { [weak self] text in
+                    DispatchQueue.main.async { self?.typeLive(text, token: token) }
+                }
+            }
+            // An earlier result still on its way would land in the middle of this one.
+            liveTyping = live != nil && jobs.isEmpty && !pasteScheduled && pasteQueue.isEmpty
+                ? LiveTyping(ignoring: Set(triggerKeyCodes.map { UInt16($0) } + [49, 53])) : nil
+            uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url, live: live)
             refreshPhase()
             recordingStartedAt = ProcessInfo.processInfo.systemUptime
             recordingLimitMinutes = settings.recordingTimeLimitMinutes
@@ -706,10 +737,33 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         refreshPhase()
         setStatus(limitReached ? "시간 제한 도달 · 변환 중" : transcribingStatus())
         showActiveOverlay(.transcribing)
-        job.transcriber.transcribe(audioURL: url, upload: upload, settings: settings) { [weak self, weak job] result in
+        let finished: (Result<String, Error>) -> Void = { [weak self, weak job] result in
             DispatchQueue.main.async {
                 guard let self, let job else { return }
                 self.complete(job, with: result)
+            }
+        }
+        guard let stream = live else {
+            job.transcriber.transcribe(audioURL: url, upload: upload, settings: settings, completion: finished)
+            return
+        }
+        live = nil
+        job.live = stream
+        job.typing = liveTyping
+        liveTyping = nil
+        let fileSettings = settings.usingFileModels
+        // A failed connection falls back to sending the recording.
+        let send = { [weak job] in
+            _ = job?.transcriber.transcribe(audioURL: url, upload: nil, settings: fileSettings, completion: finished)
+        }
+        guard upload?.finishLive() == true else {
+            stream.cancel()
+            send()
+            return
+        }
+        stream.finish { text in
+            DispatchQueue.main.async {
+                if let text { finished(.success(cleanText(text))) } else { send() }
             }
         }
     }
@@ -727,10 +781,19 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // 취소된 작업은 목록에서 이미 빠져 있다.
         guard jobs.contains(where: { $0 === job }) else { return }
         job.result = result
+        // Show the finished text right away; only finalizing it waits.
+        if case .success(let transcript) = result, let typing = job.typing, typing.wrote {
+            let text = settings.applyingReplacements(to: transcript)
+            if !text.contains("["), !text.contains("\n") { typing.update(text) }
+        }
+        deliverReady()
+    }
+
+    private func deliverReady() {
         // 먼저 녹음한 것이 끝나기 전까지는 뒤의 결과를 붙여넣지 않고 기다린다.
         while let first = jobs.first, let result = first.result {
             jobs.removeFirst()
-            deliver(result,
+            deliver(result, typing: first.typing,
                     resume: first.submit && first.session == session && continueTurn)
         }
         maybeStartNextTurn()
@@ -754,7 +817,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return true
     }
 
-    private func deliver(_ result: Result<String, Error>, resume: Bool) {
+    private func deliver(_ result: Result<String, Error>, typing: LiveTyping?, resume: Bool) {
         switch result {
         case .success(let transcript):
             DebugLog.shared.record("transcription completed characters=\(transcript.count)")
@@ -766,8 +829,24 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
             lastResult = text
             updateLastResultItem()
+            var remaining = text
+            if let typing, typing.wrote {
+                guard typing.usable else {
+                    continueTurn = false
+                    pendingFailure = "입력 중 다른 조작이 있어 보류 · 메뉴에서 마지막 결과를 붙여넣으세요"
+                    return
+                }
+                let rest = typing.remaining(of: text)
+                // Everything was already sent by the user.
+                if rest.isEmpty {
+                    if resume { restartAfterPaste = true }
+                    setStatus("완료")
+                    return
+                }
+                remaining = typing.rewind(to: rest)
+            }
             if resume { restartAfterPaste = true }
-            paste(text, autoSend: settings.autoSend)
+            paste(remaining, autoSend: settings.autoSend)
             setStatus("완료")
         case .failure(let error):
             if resume { continueTurn = false }
@@ -816,6 +895,10 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         recorder?.stop()
         recorder = nil
         uploadStream = nil
+        live?.cancel()
+        live = nil
+        erase(liveTyping)
+        liveTyping = nil
         // 녹음 중 취소는 버리지만, 녹음을 끝낸 원본은 전사를 취소해도 남긴다.
         if let recordingURL { try? FileManager.default.removeItem(at: recordingURL) }
         recordingURL = nil
@@ -823,7 +906,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func cancelTranscriptions() {
-        jobs.forEach { $0.transcriber.cancel() }
+        jobs.reversed().forEach { erase($0.typing); $0.live?.cancel(); $0.transcriber.cancel() }
         jobs = []
         pendingFailure = nil
     }

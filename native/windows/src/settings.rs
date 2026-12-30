@@ -126,7 +126,7 @@ pub fn directory() -> PathBuf {
 
 impl Settings {
     pub fn supports_no_verbatim(model: &str) -> bool {
-        matches!(model, "scribe_v3" | "scribe_v2" | "scribe_v2_medical")
+        matches!(model, "scribe_v3" | "scribe_v2" | "scribe_v2_medical" | "scribe_v3_live" | "scribe_v2_realtime")
     }
 
     pub fn recording_shortcuts(&self) -> Vec<String> {
@@ -298,13 +298,38 @@ impl Settings {
         self.transcription_engine.provider(&self.api_key)
     }
 
+    /// The selected model, when it transcribes while recording.
+    pub fn live_model(&self) -> Option<&str> {
+        match self.provider()? {
+            Provider::OpenAi if self.openai_model == givoice_realtime::OPENAI => Some(&self.openai_model),
+            Provider::ElevenLabs if givoice_realtime::SCRIBE.contains(&self.elevenlabs_model.as_str()) =>
+                Some(&self.elevenlabs_model),
+            _ => None,
+        }
+    }
+
+    /// Models for sending the finished recording when the realtime session fails.
+    pub fn use_file_models(&mut self) {
+        if self.openai_model == givoice_realtime::OPENAI {
+            self.openai_model = "gpt-4o-mini-transcribe".into();
+        }
+        if givoice_realtime::SCRIBE.contains(&self.elevenlabs_model.as_str()) {
+            self.elevenlabs_model = "scribe_v3".into();
+        }
+    }
+
     pub fn apply_replacements(&self, text: &str) -> String {
+        self.replace_text(text, true)
+    }
+
+    /// Whole-utterance commands only apply once the utterance is complete.
+    pub fn replace_text(&self, text: &str, complete: bool) -> String {
         fn key(value: &str) -> String {
             value.chars().filter(|c| !".,!?;:…。，、！？；：‘’“”'\"「」『』（）()".contains(*c))
                 .collect::<String>().trim().to_lowercase()
         }
         let rules = self.replacements.iter().filter_map(|line| Rule::parse(line));
-        if rules.clone().any(|rule| rule.command) {
+        if complete && rules.clone().any(|rule| rule.command) {
             let spoken = key(text);
             for rule in rules.clone().filter(|rule| rule.command) {
                 if !spoken.is_empty() && rule.from.split(',').any(|alias| key(alias) == spoken) {
@@ -534,6 +559,19 @@ mod tests {
         assert_eq!(settings.apply_replacements("a,b"), "x,y");
         assert_eq!(settings.apply_replacements("a"), "a");
         assert_eq!(settings.apply_replacements("clear all"), "clear all");
+    }
+
+    #[test]
+    fn realtime_only_for_matching_engines() {
+        use super::Engine;
+        let mut value = Settings::default();
+        value.transcription_engine = Engine::ElevenLabs;
+        value.api_key = "sk_test_key".into();
+        assert_eq!(value.live_model(), None);
+        value.elevenlabs_model = "scribe_v3_live".into();
+        assert_eq!(value.live_model(), Some("scribe_v3_live"));
+        value.use_file_models();
+        assert_eq!(value.elevenlabs_model, "scribe_v3");
     }
 
     #[test]

@@ -16,6 +16,7 @@ static void assert_text_centered(cairo_surface_t *surface) {
     g_assert_cmpfloat(fabs((top + bottom + 1) / 2.0 - 26), <=, 1);
 }
 int main(int argc, char **argv) {
+    caption_align = -1; // The widget is drawn at the left of its wider window.
     title = g_strdup("녹음 중 (00:12)");
     recording = TRUE;
     for (int i = 0; i < 5; i++)
@@ -137,10 +138,41 @@ int main(int argc, char **argv) {
         g_autofree char *processing = g_strconcat(argv[2], ".processing.png", NULL);
         g_assert_cmpint(cairo_surface_write_to_png(surface, processing), ==, CAIRO_STATUS_SUCCESS);
     }
-    g_free(title);
-    title = NULL;
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
+    // Realtime words take the clock's place and widen the widget, both sizes.
+    g_free(title);
+    title = g_strdup("녹음 중 (00:12)");
+    recording = TRUE;
+    widget_scale = 1;
+    for (int i = 0; i < 5; i++)
+        levels[i] = 0.5;
+    live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다");
+    for (int small = 1; small >= 0; small--) {
+        minimal = small;
+        reset_caption();
+        surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, window_width(), window_height());
+        for (int frame = 0; frame < 60; frame++) {
+            cr = cairo_create(surface);
+            cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+            cairo_paint(cr);
+            draw(NULL, cr, NULL);
+            cairo_destroy(cr);
+        }
+        cairo_surface_flush(surface);
+        data = cairo_image_surface_get_data(surface);
+        stride = cairo_image_surface_get_stride(surface);
+        int row = window_height() / 2;
+        g_assert_cmpint(data[row * stride + (window_width() - 20) * 4 + 3], >, 200); // Widened.
+        g_assert_cmpint(data[row * stride + (small ? 14 : 25) * 4 + 2], >, 200); // Dot stays.
+        if (argc >= 3)
+            g_assert_cmpint(cairo_surface_write_to_png(surface, small ? "live-minimal.png" : "live-normal.png"),
+                            ==, CAIRO_STATUS_SUCCESS);
+        cairo_surface_destroy(surface);
+    }
+    g_clear_pointer(&live_text, g_free);
+    g_free(title);
+    title = NULL;
     g_print(
         "PASS: normal/scaled widget, transparent corners, spectrum bars; minimal 69x30 time/reactive dot and smooth persistent white pending dot\n");
     return 0;
