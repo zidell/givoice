@@ -121,7 +121,7 @@ class VoiceIme : InputMethodService() {
             }
             val levels = active.spectrum()
             mic.sample(levels)
-            if (previewOwner != null) preview.sample(mic.elapsedLabel, levels.maxOrNull()?.toFloat() ?: 0f)
+            if (previewOwner != null) preview.sample(levels.maxOrNull()?.toFloat() ?: 0f)
             showDraft()
             main.postDelayed(this, 80)
         }
@@ -134,7 +134,6 @@ class VoiceIme : InputMethodService() {
         if (!::preview.isInitialized || owner === previewOwner) return
         previewOwner = owner
         preview.reset()
-        preview.visibility = if (owner != null) View.VISIBLE else View.GONE
     }
 
     override fun onCreateInputView(): View {
