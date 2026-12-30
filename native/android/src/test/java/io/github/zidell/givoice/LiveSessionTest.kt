@@ -15,6 +15,13 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 class LiveSessionTest {
+    @Test fun previewDefersOnlySeparateFinalFillers() {
+        assertEquals("잘했어", livePreview("잘했어 네. ..."))
+        assertEquals("네 맞아", livePreview("네 맞아"))
+        assertEquals("맞네.", livePreview("맞네."))
+        assertEquals("", livePreview("음…"))
+    }
+
     @Test fun onlyAShortTimedWordInTrailingSilenceIsOmitted() {
         val event = JSONObject("""{"text":"응.","words":[{"text":"응","type":"word","start":10.48,"end":10.50}]}""")
         assertEquals(true, silentFiller("응.", event, 9.02, 10.52))

@@ -54,6 +54,18 @@ impl Typing {
         }
     }
 
+    pub fn prefers_bubble() -> bool {
+        let mut name = [0u16; 128];
+        let n = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(
+                GetForegroundWindow(), name.as_mut_ptr(), name.len() as i32)
+        };
+        matches!(String::from_utf16_lossy(&name[..n as usize]).as_str(),
+            "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS" | "VirtualConsoleClass")
+    }
+
+    pub fn rejected(&self) -> bool { self.touched }
+
     pub fn is_empty(&self) -> bool {
         self.written.is_empty() && self.sent_words == 0
     }

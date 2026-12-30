@@ -72,6 +72,8 @@ pub struct Settings {
         deserialize_with = "deserialize_log_retention"
     )]
     pub log_retention_hours: u32,
+    pub command_similarity: u8,
+    pub live_input: String,
     pub auto_send: bool,
     pub language: String,
     pub keyterms: Vec<String>,
@@ -99,6 +101,8 @@ impl Default for Settings {
             shortcuts: Vec::new(),
             recording_time_limit_minutes: default_recording_limit(),
             log_retention_hours: default_log_retention(),
+            command_similarity: 100,
+            live_input: "auto".into(),
             auto_send: true,
             language: "ko".into(),
             keyterms: Vec::new(),
@@ -331,11 +335,30 @@ impl Settings {
         let rules = self.replacements.iter().filter_map(|line| Rule::parse(line));
         if complete && rules.clone().any(|rule| rule.command) {
             let spoken = key(text);
-            for rule in rules.clone().filter(|rule| rule.command) {
-                if !spoken.is_empty() && rule.from.split(',').any(|alias| key(alias) == spoken) {
-                    return rule.to;
+            unsafe extern "C" {
+                fn gv_command_score(left: *const u32, l: i32, right: *const u32, r: i32) -> i32;
+            }
+            let units = |s: &str| s.chars().take(129).map(u32::from).collect::<Vec<_>>();
+            let left = units(&spoken);
+            let mut score = i32::from(self.command_similarity) * 100 - 1;
+            let mut best = None;
+            for rule in rules.clone().filter(|rule| rule.command && !spoken.is_empty()) {
+                for alias in rule.from.split(',') {
+                    let other = key(alias);
+                    if other == spoken { return rule.to; }
+                    if self.command_similarity == 100 || left.len() > 128 { continue; }
+                    let right = units(&other);
+                    // Both slices live through this call and their lengths fit i32.
+                    let similarity = unsafe {
+                        gv_command_score(left.as_ptr(), left.len() as i32, right.as_ptr(), right.len() as i32)
+                    };
+                    if similarity > score {
+                        score = similarity;
+                        best = Some(rule.to.clone());
+                    }
                 }
             }
+            if let Some(output) = best { return output; }
         }
         rules.filter(|rule| !rule.command).fold(text.to_owned(), |result, rule| {
             result.replace(&rule.from, &rule.to)
@@ -344,6 +367,8 @@ impl Settings {
 
     fn from_config(text: &str) -> Option<Self> {
         let mut value = toml::from_str::<Self>(text).ok()?;
+        if !(1..=100).contains(&value.command_similarity) { value.command_similarity = 100; }
+        if !matches!(value.live_input.as_str(), "direct" | "bubble") { value.live_input = "auto".into(); }
         let has_volume = toml::from_str::<toml::Table>(text)
             .ok()?
             .contains_key("recording_start_sound_volume");
@@ -545,6 +570,13 @@ mod tests {
 
     #[test]
     fn command_aliases_match_only_original_utterance() {
+        let mut fuzzy = Settings::default();
+        fuzzy.replacements = vec!["취소 ==> cancel".into()];
+        fuzzy.command_similarity = 75;
+        assert_eq!(fuzzy.apply_replacements("취쇼"), "cancel");
+        assert_eq!(fuzzy.replace_text("취쇼", false), "취쇼");
+        fuzzy.command_similarity = 76;
+        assert_eq!(fuzzy.apply_replacements("취쇼"), "취쇼");
         let mut settings = Settings::default();
         settings.replacements = ["클리어 => 일반", "지워 => 클리어", "/clear => other", "클리어, clear ==> /clear", "clear ==> /second", "a,b => x,y"]
             .into_iter().map(String::from).collect();

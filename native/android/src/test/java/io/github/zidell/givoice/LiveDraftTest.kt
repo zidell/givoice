@@ -6,6 +6,30 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 class LiveDraftTest {
+    @Test fun rejectedOrIgnoredCompositionUsesBubbleAndCommitsOnce() {
+        for (accepted in listOf(false, true)) {
+            val field = Field("앞", ignore = true, accepted = accepted)
+            val draft = draft(field)
+            draft.show("초안")
+            draft.verify(draft.shown)
+            assertEquals(true, draft.bubble)
+            draft.show("계속")
+            assertEquals("앞", field.text)
+            draft.commit("최종")
+            assertEquals("앞 최종", field.text)
+        }
+    }
+
+    @Test fun bubbleDoesNotComposeOrEraseOtherText() {
+        val field = Field("앞")
+        val draft = LiveDraft(field.connection, draft(field).session, "bubble")
+        draft.show("초안")
+        draft.erase()
+        assertEquals("앞", field.text)
+        draft.commit("최종")
+        assertEquals("앞 최종", field.text)
+    }
+
     @Test fun revisesInPlaceAndCommitsOnce() {
         val field = Field("메모:")
         val draft = draft(field)
@@ -54,14 +78,14 @@ class LiveDraftTest {
         LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), Vocabulary("", "")) {})
 
     /** An editor with a caret at the end: committed text plus the composing region. */
-    private class Field(var committed: String) {
+    private class Field(var committed: String, ignore: Boolean = false, accepted: Boolean = true) {
         var composing = ""
         val text get() = committed + composing
         val connection = Proxy.newProxyInstance(InputConnection::class.java.classLoader,
             arrayOf(InputConnection::class.java)) { _, method, args ->
             when (method.name) {
                 "getTextBeforeCursor" -> text.takeLast(args!![0] as Int)
-                "setComposingText" -> { composing = args!![0].toString(); true }
+                "setComposingText" -> { if (!ignore) composing = args!![0].toString(); accepted }
                 "finishComposingText" -> { committed += composing; composing = ""; true }
                 "commitText" -> { committed += args!![0].toString(); composing = ""; true }
                 else -> true

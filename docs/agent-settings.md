@@ -41,11 +41,26 @@ On all platforms, recognition hints (선호 단어) go to the provider. Both kin
 replacement run locally. Desktop TOML stores them in `replacements`, for example
 `replacements = ["지보이스 => Givoice", "클리어, clear ==> /clear"]`.
 Use `=>` for ordered case-sensitive substring replacement. Use `==>` for
-whole-utterance commands with comma-separated aliases on the left. The first
+whole-utterance commands with comma-separated aliases on the left. The best
 command matching the original transcript wins before any substring replacements.
 Ignore case, surrounding whitespace and common sentence punctuation for this
 comparison only. There are no built-in commands. The UI has separate fields for
 the spoken expression and the output, so users do not type arrows.
+
+Set command_similarity to an integer from 1 to 100 (default 100, exact).
+Only final whole utterances are compared. Below 100, the highest qualifying
+score wins, with ties resolved in registration order. The score is 100 times
+one minus the Levenshtein distance divided by the longer length, after Hangul
+syllables are split into jamo. For example 취쇼 matches 취소 at 75%, not 76%.
+Above 128 Unicode scalars on either side only exact matches qualify. Lower
+thresholds may trigger unwanted keystrokes, especially with auto_send.
+
+On macOS, Windows and Android, live_input is auto (default), direct or bubble.
+Auto uses the bubble for known terminal windows on desktop and raw editors
+on Android. Windows and Android can also detect rejected input, but some
+apps silently ignore it. Select bubble for those apps. Bubble shows a preview
+and inserts once at the end. It cannot guarantee final insertion. Keep the
+desktop widget visible for bubble mode. Linux always uses the widget.
 
 All three OSes support `shortcuts`, a TOML string array for simultaneous recording
 triggers. A nonempty array overrides the legacy `shortcut`; missing or empty arrays
@@ -87,7 +102,7 @@ Choose `openai_model = "gpt-live-transcribe"`, or set `elevenlabs_model` to
 `scribe_v3_live` or `scribe_v2_realtime`, to stream audio while recording. The
 active service must match the model; Groq only transcribes files. These choices
 are built into the picker, and account access can vary (ElevenLabs asks for
-extra terms for `scribe_v2_realtime`). On macOS,
+extra terms for `scribe_v2_realtime`). In direct mode on macOS,
 Windows and Android the words are typed into the focused field while you speak
 and revised in place (underlined on Android while unconfirmed). If you press
 send or edit the field yourself, what is there is left alone and only the later

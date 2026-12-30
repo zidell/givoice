@@ -45,6 +45,14 @@ log_retention_hours = 168
 # 붙여넣기 직후 Enter를 눌러 메시지를 자동 전송할지 여부 (true/false, 기본 true)
 auto_send = true
 
+# macOS·Windows 실시간 입력 방식. auto(기본)는 일부 터미널에서 버블로 전환합니다.
+# direct는 직접 입력, bubble은 위젯에 표시한 뒤 한 번만 입력합니다. Linux는 항상 버블입니다.
+live_input = "auto"
+
+# 명령어 유사도 1~100%. 기본 100은 정확히 일치해야 합니다. 낮추면 오작동할 수 있습니다.
+# 한글은 자모 단위로 비교합니다. 128자를 넘으면 정확히 일치할 때만 적용합니다.
+command_similarity = 100
+
 # STT 인식 언어 코드 (ISO 639-1)
 # 설정 화면에서 수십 개 언어를 선택할 수 있습니다.
 # UI는 ko/en/ja/zh/es 선택 시 각각 한국어/영어/일본어/중국어/스페인어로 표시하며,
@@ -61,7 +69,7 @@ keyterms = ["비디오스튜","후잉"]
 # 기본값: [] (없음)
 # 치환 단어는 "찾을 말 => 바꿀 말" 형식이며 문장 안에서도 순서대로 바꿉니다.
 # 명령어 치환은 "클리어, clear ==> /clear"처럼 쉼표로 표현을 나열합니다.
-# 원문 전체가 일치할 때만 첫 명령어를 적용합니다. 대소문자와 일반 문장부호는 무시합니다.
+# 원문 전체와 가장 비슷한 명령어를 적용하고 동점이면 등록 순서를 따릅니다. 대소문자와 일반 문장부호는 무시합니다.
 # 명령어가 일치하면 치환 단어를 적용하지 않습니다.
 # 바꿀 말에 [enter], [cmd+k]처럼 대괄호로 키 이름을 적으면 그 자리에서 실제 키를 누릅니다.
 # 알려진 키 이름만 키로 보고, 그 외 대괄호는 글자 그대로 붙여넣습니다.
@@ -91,7 +99,7 @@ transcription_engine = "auto"
 # OpenAI: sk-..., ElevenLabs: sk_..., Groq: gsk_...
 # OpenAI 전사 모델 이름 (문자열, 기본 gpt-transcribe)
 openai_model = "gpt-transcribe"
-# gpt-live-transcribe, scribe_v3_live, scribe_v2_realtime은 녹음하는 동안 음성을 보냅니다. macOS·Windows·Android는 말하는 대로 입력칸에 쓰고 고치며, Linux는 위젯에 보여 준 뒤 끝나면 입력합니다.
+# gpt-live-transcribe, scribe_v3_live, scribe_v2_realtime은 녹음하는 동안 음성을 보냅니다. 실시간 표시 방식은 live_input을 참고하세요.
 # ElevenLabs 전사 모델 이름 (문자열, 기본 scribe_v3)
 elevenlabs_model = "scribe_v3"
 # Groq 전사 모델 이름 (문자열, 기본 whisper-large-v3-turbo)

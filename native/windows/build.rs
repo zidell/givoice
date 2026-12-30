@@ -4,8 +4,10 @@ use std::{env, path::PathBuf};
 fn main() {
     let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../shared/audio");
     println!("cargo:rerun-if-changed={}", shared.display());
+    println!("cargo:rerun-if-changed=commands.c");
     let mut audio = cc::Build::new();
     audio.include(shared.join("include"))
+        .file("commands.c")
         .file(shared.join("audio_trim.c"))
         .file(shared.join("audio_upload.c"))
         .file(shared.join("silero_vad.c"))

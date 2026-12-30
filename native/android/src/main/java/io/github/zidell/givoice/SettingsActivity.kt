@@ -48,7 +48,8 @@ class Preferences(context: Context) {
             data.edit().putInt(LIMIT_KEY, value).apply()
         }
     val provider get() = Provider.valueOf(data.getString("provider", Provider.Groq.name)!!)
-    internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty())
+    internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty(),
+        data.getInt("command_similarity", 100))
     private fun key(): SecretKey = storageKey("givoice")
 
     internal fun storageKey(alias: String): SecretKey {
@@ -352,6 +353,21 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         label("시간이 되면 녹음을 마치고 음성을 인식합니다.")
+        label("실시간 입력", 18f)
+        val modes = listOf("auto", "direct", "bubble")
+        column.addView(Spinner(this).apply {
+            contentDescription = "실시간 입력"
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
+                listOf("자동", "직접 입력", "버블"))
+            setSelection(modes.indexOf(prefs.data.getString("live_input", "auto")).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
+                    prefs.data.edit().putString("live_input", modes[position]).apply()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>) = Unit
+            }
+        }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        label("실시간 입력이 보이지 않는 앱에서는 버블을 선택하세요. 키보드 위에 표시하고 끝나면 한 번만 입력합니다.")
         val volume = TextView(this)
         column.addView(volume)
         column.addView(SeekBar(this).apply {
@@ -438,7 +454,7 @@ class SettingsActivity : Activity() {
         fun section(command: Boolean): () -> List<WordRule> {
             val title = if (command) "명령어 치환" else "치환 단어"
             label(title, 18f)
-            label(if (command) "한 번에 이 말만 하면 오른쪽 내용을 입력합니다. 왼쪽에 ‘클리어, clear’를, 오른쪽에 ‘/clear’를 등록하면 ‘Clear?’도 바뀌고 ‘클리어 해줘’에는 적용되지 않습니다. 여러 표현은 쉼표로 구분하세요. 대소문자와 문장부호는 무시합니다."
+            label(if (command) "발화 전체와 가장 비슷한 표현을 선택합니다. 동점이면 등록 순서를 따릅니다. 왼쪽에 ‘클리어, clear’를, 오른쪽에 ‘/clear’를 등록하면 기본 설정에서 ‘Clear?’도 바뀌고 ‘클리어 해줘’에는 적용되지 않습니다. 여러 표현은 쉼표로 구분하세요. 대소문자와 문장부호는 무시합니다."
                 else "문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다. 예를 들어 ‘지보이스 실행’을 ‘Givoice 실행’으로 바꿀 수 있습니다. 대소문자를 구분하며, 오른쪽을 비우면 해당 단어를 지웁니다. 두 종류의 치환 모두 기기에서 처리합니다.")
             val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             column.addView(area)
@@ -475,16 +491,29 @@ class SettingsActivity : Activity() {
             }
         }
         val words = section(false)
+        label("명령어 유사도 (%)", 18f)
+        val similarity = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(prefs.data.getInt("command_similarity", 100).toString())
+            watch { updateWords() }
+            column.addView(this)
+        }
+        label("1~100%. 기본 100%는 정확히 일치할 때만 적용합니다. 낮추면 오작동할 수 있습니다. 한글은 자모로 비교합니다.")
         val commands = section(true)
         fun rules() = (words() + commands()).joinToString("\n") { it.encode() }
         val saveWords = button("단어 및 치환 저장") {
             val names = terms.text.toString()
             val replacements = rules()
+            val percent = similarity.text.toString().toIntOrNull()
+            if (percent == null || percent !in 1..100) {
+                similarity.error = "1~100 사이의 정수를 입력하세요"
+                return@button
+            }
             if ((words() + commands()).any { it.from.isBlank() || "=>" in it.from || (it.command && it.to.isBlank()) } ||
                 runCatching { Vocabulary(names, replacements) }.isFailure) {
                 Toast.makeText(this, "왼쪽 표현과 명령어의 입력 내용을 확인하세요", Toast.LENGTH_LONG).show()
             } else {
-                prefs.data.edit().putString("terms", names).putString("rules", replacements).apply()
+                prefs.data.edit().putString("terms", names).putString("rules", replacements).putInt("command_similarity", percent).apply()
                 baseline = replacements
                 updateWords()
                 Toast.makeText(this, "단어를 저장했습니다", Toast.LENGTH_SHORT).show()
@@ -493,7 +522,8 @@ class SettingsActivity : Activity() {
         saveWords.gravity = android.view.Gravity.CENTER
         updateWords = {
             val a = prefs.data.getString("terms", "").orEmpty()
-            val dirty = terms.text.toString() != a || rules() != baseline
+            val dirty = terms.text.toString() != a || rules() != baseline ||
+                similarity.text.toString().toIntOrNull() != prefs.data.getInt("command_similarity", 100)
             val counts = "선호 ${a.lines().count { it.isNotBlank() }}개 · 치환 ${words().size}개 · 명령어 ${commands().size}개"
             guide.words.describe(if (dirty) "저장 전 변경 있음" else counts, if (dirty) amber else muted)
             saveWords.saveState(dirty, "단어 및 치환 저장", if (a.isEmpty() && baseline.isEmpty()) "등록된 단어 없음" else "✓ 저장됨")

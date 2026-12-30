@@ -10,7 +10,21 @@ private fun words(text: String) = text.split(spaces).filter { it.isNotEmpty() }
  * editor replaces it in place. Once the user edits it, or the app takes it away
  * (its send button), what was there is left alone and later words start anew.
  */
-internal class LiveDraft(var input: InputConnection, val session: LiveSession) {
+internal class LiveDraft(var input: InputConnection, val session: LiveSession,
+                         private val mode: String = "auto", rawEditor: Boolean = false) {
+    var bubble = mode == "bubble" || (mode == "auto" && rawEditor)
+        private set
+    private var checked = false
+    val awaitingCheck get() = mode == "auto" && !checked && !attached && !bubble && shown.isNotEmpty() && sentWords == 0
+
+    // Check only our first composition. A later disappearance can be a send.
+    fun verify(expected: String) {
+        if (!awaitingCheck || shown != expected) return
+        checked = true
+        val before = input.getTextBeforeCursor(expected.length, 0)?.toString()
+        if (before != expected) bubble = true
+    }
+
     private var prefix: String? = null
     private var target = ""
     /** Words already gone from the field, never to be written again. */
@@ -33,12 +47,16 @@ internal class LiveDraft(var input: InputConnection, val session: LiveSession) {
 
     fun show(text: String) {
         val current = remaining(text)
-        if (current.isEmpty() || current == target) return
-        target = current
+        if (bubble || current.isEmpty() || current == target) return
         val space = prefix ?: spacedText(input.getTextBeforeCursor(1, 0), current).removeSuffix(current)
+        val next = space + current
+        if (!input.setComposingText(next, 1)) {
+            if (mode == "auto") bubble = true
+            return
+        }
+        target = current
         prefix = space
-        shown = space + current
-        input.setComposingText(shown, 1)
+        shown = next
     }
 
     fun userEdit() {

@@ -2,6 +2,7 @@
 #define GIVOICE_AUDIO_H
 #include <stddef.h>
 #include <stdint.h>
+#include "givoice_commands.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

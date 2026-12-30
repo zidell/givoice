@@ -17,9 +17,15 @@ static void text(void) {
     g_autofree char *s = clean_text("  안녕 [noise] \n 세계  [unfinished");
     g_assert_cmpstr(s, ==, "안녕 세계 [unfinished");
     g_autofree char *r = apply_replacements(
-        "안녕 기보이스", "기보이스 => Givoice\n안녕 -> 반가워\n => invalid");
+        "안녕 기보이스", "기보이스 => Givoice\n안녕 -> 반가워\n => invalid", 100);
     g_assert_cmpstr(r, ==, "반가워 Givoice");
     const char *rules = "클리어 => 일반\n지워 => 클리어\n/clear => other\n클리어, clear ==> /clear\nclear ==> /second\na,b => x,y";
+    g_autofree char *near = apply_replacements("취쇼.", "취소 ==> cancel", 75);
+    g_assert_cmpstr(near, ==, "cancel");
+    g_autofree char *far = apply_replacements("취쇼", "취소 ==> cancel", 76);
+    g_assert_cmpstr(far, ==, "취쇼");
+    g_autofree char *exact = apply_replacements("취쇼", "취소 ==> cancel\n취쇼 ==> exact", 75);
+    g_assert_cmpstr(exact, ==, "exact");
     const char *cases[][2] = {
         {" Clear?! ", "/clear"},
         {"“클리어。”", "/clear"},
@@ -31,7 +37,7 @@ static void text(void) {
         {"clear all", "clear all"},
     };
     for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
-        g_autofree char *value = apply_replacements(cases[i][0], rules);
+        g_autofree char *value = apply_replacements(cases[i][0], rules, 100);
         g_assert_cmpstr(value, ==, cases[i][1]);
     }
 }

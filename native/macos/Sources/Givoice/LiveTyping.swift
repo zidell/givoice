@@ -5,6 +5,14 @@ import AppKit
 /// clicks (a send button, for instance), what was typed is left alone and only
 /// the words after it are typed. Nothing is typed while another app is in front.
 final class LiveTyping {
+    // A terminal can process each synthetic key before a revision arrives.
+    // Avoid probing with text or reading the user's shell buffer.
+    static var prefersBubble: Bool {
+        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        return ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+                "org.alacritty", "net.kovidgoyal.kitty", "com.github.wez.wezterm"].contains(bundle)
+    }
+
     static let marker: Int64 = 0x4756_4c56
 
     private(set) var written = ""

@@ -281,6 +281,7 @@ struct App {
     dialog: HWND,
     recording: Option<Recording>,
     live: Option<givoice_realtime::Live>,
+    bubble_input: bool,
     typing: Option<crate::typing::Typing>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
@@ -368,6 +369,8 @@ struct Dialog {
     mute: HWND,
     recording_start_sound_volume: HWND,
     recording_start_sound_value: HWND,
+    similarity: HWND,
+    live_input: HWND,
     auto_send: HWND,
     login_start: HWND,
 }
@@ -498,6 +501,7 @@ pub fn run() -> Result<(), String> {
             dialog: ptr::null_mut(),
             recording: None,
             live: None,
+            bubble_input: false,
             typing: None,
             recording_started_at: None,
             recording_deadline: None,
@@ -1338,12 +1342,16 @@ unsafe fn type_live(hwnd: HWND) {
     // Also while the trigger is held: hold-to-talk is exactly when words should
     // appear. `Typing::update` itself refuses while Ctrl, Alt or Win is down.
     // A turn that began while an earlier result was pending starts typing now.
-    if app(hwnd).live.is_some() && app(hwnd).recording.is_some() && app(hwnd).typing.is_none()
+    if !app(hwnd).bubble_input && app(hwnd).live.is_some() && app(hwnd).recording.is_some() && app(hwnd).typing.is_none()
         && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled
     {
         app(hwnd).typing = Some(crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
     }
     let Some(raw) = app(hwnd).live.as_ref().and_then(|live| live.partial()) else { return };
+    if app(hwnd).bubble_input {
+        overlay::set_words(app(hwnd).overlay, &raw, 0);
+        return;
+    }
     let heard = transcriber::clean_text(raw.strip_suffix("...").unwrap_or(&raw));
     let text = app(hwnd).settings.replace_text(&heard, false);
     // Key tokens and line breaks are only sent with the finished result.
@@ -1352,6 +1360,10 @@ unsafe fn type_live(hwnd: HWND) {
     }
     if let Some(typing) = app(hwnd).typing.as_mut() {
         typing.update(&text);
+        if typing.rejected() && app(hwnd).settings.live_input == "auto" {
+            app(hwnd).bubble_input = true;
+            overlay::set_words(app(hwnd).overlay, &raw, 0);
+        }
     }
 }
 
@@ -1404,7 +1416,9 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
     match Recording::start(live.as_ref().map(|session| session.input())) {
         Ok(recording) => {
             // An earlier result still on its way would land in the middle of this one.
-            app(hwnd).typing = (live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
+            let mode = &app(hwnd).settings.live_input;
+            app(hwnd).bubble_input = mode == "bubble" || (mode == "auto" && crate::typing::Typing::prefers_bubble());
+            app(hwnd).typing = (!app(hwnd).bubble_input && live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
                 .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
             app(hwnd).live = live;
             app(hwnd).recording = Some(recording);
@@ -1969,11 +1983,11 @@ fn replacement_help() -> String {
         "예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.",
         "대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.",
         "",
-        "명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.",
+        "명령어 치환 · 발화 전체를 비교합니다. 기본 100%는 정확히 일치해야 합니다.",
         "왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.",
-        "Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.",
+        "유사도를 낮추면 오타도 허용합니다. 한글은 자모로 비교합니다.",
         "왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.",
-        "두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.",
+        "가장 비슷한 명령어를 적용하고 동점이면 먼저 등록한 것을 씁니다.",
         "",
         "■ 키 입력 넣기",
         "",
@@ -2359,6 +2373,12 @@ unsafe fn show_settings(root: HWND) {
     let rule_left = control(dialog, "EDIT", "", edit, 165, 135, 179, 26, 0);
     let rule_right = control(dialog, "EDIT", "", edit, 351, 135, 179, 26, 0);
     let rules = settings.replacements.iter().filter_map(|line| settings::Rule::parse(line)).collect();
+    label("명령어 유사도", 224);
+    let similarity = control(dialog, "COMBOBOX", "", combo, 165, 180, 130, 230, 0);
+    for percent in (1..=100).rev() {
+        SendMessageW(similarity, CB_ADDSTRING, 0, wide(&format!("{percent}%")).as_ptr() as isize);
+    }
+    SendMessageW(similarity, CB_SETCURSEL, usize::from(100 - settings.command_similarity), 0);
     claim(dialog, pages[3], &mut claimed);
     let no_verbatim = control(
         dialog,
@@ -2418,6 +2438,13 @@ unsafe fn show_settings(root: HWND) {
         25,
         0,
     );
+    label("실시간 입력", 274);
+    let live_input = control(dialog, "COMBOBOX", "", combo, 165, 230, 190, 130, 0);
+    for name in ["자동", "직접 입력", "버블"] {
+        SendMessageW(live_input, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+    }
+    let mode = match settings.live_input.as_str() { "direct" => 1, "bubble" => 2, _ => 0 };
+    SendMessageW(live_input, CB_SETCURSEL, mode, 0);
     SendMessageW(login_start, BM_SETCHECK, usize::from(login_item::enabled()), 0);
     label("녹음 효과음", 128);
     let recording_start_sound_volume = control(
@@ -2524,6 +2551,8 @@ unsafe fn show_settings(root: HWND) {
         mute,
         recording_start_sound_volume,
         recording_start_sound_value,
+        similarity,
+        live_input,
         auto_send,
         login_start,
         tabs,
@@ -3169,6 +3198,10 @@ unsafe fn save_dialog(hwnd: HWND) {
         0,
     )
     .clamp(0, 200) as u16;
+    updated.command_similarity = 100 - SendMessageW(dialog.similarity, CB_GETCURSEL, 0, 0).clamp(0, 99) as u8;
+    updated.live_input = match SendMessageW(dialog.live_input, CB_GETCURSEL, 0, 0) {
+        1 => "direct", 2 => "bubble", _ => "auto",
+    }.into();
     updated.auto_send = SendMessageW(dialog.auto_send, BM_GETCHECK, 0, 0) == 1;
     match updated.save() {
         Ok(()) => {

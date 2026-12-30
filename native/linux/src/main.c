@@ -34,7 +34,7 @@ extern int gtools_atspi_runtime_revision(void);
 extern int gtools_atk_bridge_runtime_revision(void);
 typedef struct {
     GtkApplication *application;
-    GtkWidget *window, *status, *result, *key, *language, *model, *refresh, *terms, *rules, *send,
+    GtkWidget *window, *status, *result, *key, *language, *model, *refresh, *terms, *rules, *similarity, *send,
         *limit, *retention, *mute, *no_verbatim, *volume, *position, *shortcut_choice, *login_start;
     AppIndicator *indicator;
     GtkWidget *menu_status, *menu_last;
@@ -518,7 +518,7 @@ static void show_final_text(Job *j) {
         g_queue_peek_tail(&app.jobs) != j)
         return;
     g_free(app.live_text);
-    app.live_text = apply_replacements(j->text, j->settings.replacements);
+    app.live_text = apply_replacements(j->text, j->settings.replacements, j->settings.command_similarity);
     g_autofree char *event =
         g_strdup_printf("final text characters=%ld", g_utf8_strlen(app.live_text, -1));
     debug_log(event);
@@ -755,7 +755,7 @@ static void deliver(Job *j) {
                        : j->error->message);
         return;
     }
-    g_autofree char *text = apply_replacements(j->text, j->settings.replacements);
+    g_autofree char *text = apply_replacements(j->text, j->settings.replacements, j->settings.command_similarity);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.result)), text, -1);
     gboolean blank = TRUE;
     for (const char *p = text; *p; p = g_utf8_next_char(p))
@@ -1482,6 +1482,7 @@ static void save_settings(GtkWidget *w, void *user) {
         set_status("API 키에는 줄바꿈을 넣을 수 없습니다");
         return;
     }
+    next.command_similarity = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(app.similarity));
     next.auto_send = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.send));
     next.no_verbatim = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.no_verbatim));
     next.mute_during_recording = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app.mute));
@@ -1537,11 +1538,11 @@ static void replacement_help(GtkWidget *w, void *user) {
         "예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.\n"
         "대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.\n"
         "\n"
-        "명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.\n"
+        "명령어 치환 · 발화 전체를 비교합니다. 기본 100%는 정확히 일치해야 합니다.\n"
         "왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.\n"
-        "Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.\n"
+        "유사도를 낮추면 오타도 허용합니다. 한글은 자모로 비교합니다.\n"
         "왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.\n"
-        "두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.\n"
+        "가장 비슷한 명령어를 적용하고 동점이면 먼저 등록한 것을 씁니다.\n"
         "\n오른쪽에 [enter], [tab], "
         "[esc], [backspace], [delete], 화살표, home/end, pageup/pagedown, f1~f12\n[ctrl+k], "
         "[cmd+k], [alt+tab], [ctrl+shift+p]\ncmd는 Linux에서 Ctrl로 동작합니다. 모르는 대괄호 "
@@ -1563,6 +1564,7 @@ static void discard_settings(GtkWidget *w, void *user) {
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app.terms)),
                              app.settings.keyterms, -1);
     load_rules();
+    if (app.similarity) gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.similarity), app.settings.command_similarity);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.send), app.settings.auto_send);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.no_verbatim), app.settings.no_verbatim);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.mute), app.settings.mute_during_recording);
@@ -1872,6 +1874,7 @@ static void build_settings_window(GtkApplication *application) {
     gtk_box_pack_start(GTK_BOX(settings), app.shortcut_choice, FALSE, FALSE, 0);
     button(settings, "키를 눌러 지정", G_CALLBACK(choose_shortcut));
     app.send = gtk_check_button_new_with_label("자동 붙여넣기 후 Enter 키 누르기");
+    if (app.similarity) gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.similarity), app.settings.command_similarity);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.send), app.settings.auto_send);
     gtk_box_pack_start(GTK_BOX(settings), app.send, FALSE, FALSE, 0);
     const char *limits[] = {"10", "20", "30", "60"},
@@ -1987,6 +1990,10 @@ static void build_settings_window(GtkApplication *application) {
     GtkWidget *help_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     button(help_row, "+ 추가", G_CALLBACK(add_rule));
     button(help_row, "사용법", G_CALLBACK(replacement_help));
+    gtk_box_pack_start(GTK_BOX(help_row), gtk_label_new("명령어 유사도(%)"), FALSE, FALSE, 6);
+    app.similarity = gtk_spin_button_new_with_range(1, 100, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(app.similarity), app.settings.command_similarity);
+    gtk_box_pack_start(GTK_BOX(help_row), app.similarity, FALSE, FALSE, 0);
     gtk_grid_attach(GTK_GRID(words_grid), help_row, 1, 2, 1, 1);
 
     GtkWidget *report = settings_page(tabs, "오류 신고");

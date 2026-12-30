@@ -12,6 +12,19 @@ import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 
 class VoiceTest {
+    @Test fun commandSimilarityOnlyOnFinalAndExactWins() {
+        val rules = "취소 ==> cancel\n클리어, clear ==> /clear"
+        val provider = Provider.OpenAI
+        assertEquals("취쇼", Vocabulary("", rules).applyTo("취쇼", provider))
+        assertEquals("취쇼", Vocabulary("", rules, 76).applyTo("취쇼", provider))
+        val words = Vocabulary("", rules, 75)
+        assertEquals("cancel", words.applyTo("취쇼!", provider))
+        assertEquals("취쇼", words.applyTo("취쇼", provider, false))
+        assertEquals("/clear", words.applyTo("ClEarR", provider))
+        assertEquals("exact", Vocabulary("", "$rules\n취쇼 ==> exact", 75).applyTo("취쇼", provider))
+        assertEquals("best", Vocabulary("", "abcde ==> first\nabcdf ==> best", 50).applyTo("abcdff", provider))
+    }
+
     @Test fun returnPositionPreservesExistingChoicesAndDefaultsToCenter() {
         assertEquals(ReturnPosition.CENTER, ReturnPosition.read(null, null))
         assertEquals(ReturnPosition.CENTER, ReturnPosition.read("unknown", null))

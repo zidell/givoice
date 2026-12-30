@@ -15,6 +15,7 @@ void settings_init(Settings *s) {
                                g_strdup("scribe_v3"), g_strdup("whisper-large-v3-turbo")},
                     .keyterms = g_strdup(""),
                     .replacements = g_strdup(""),
+                    .command_similarity = 100,
                     .auto_send = TRUE,
                     .no_verbatim = TRUE,
                     .mute_during_recording = TRUE,
@@ -195,6 +196,10 @@ static gboolean valid_settings(const Settings *s, GError **error) {
         INVALID("'recording_start_sound_volume' must be 0..200 percent");
         return FALSE;
     }
+    if (s->command_similarity < 1 || s->command_similarity > 100) {
+        INVALID("command_similarity must be 1 to 100");
+        return FALSE;
+    }
     if (s->limit_minutes != 10 && s->limit_minutes != 20 &&
         s->limit_minutes != 30 && s->limit_minutes != 60) {
         INVALID("'recording_time_limit_minutes' must be 10, 20, 30, or 60");
@@ -259,6 +264,7 @@ static gboolean load_toml(Settings *s, const char *path, GError **error) {
         read_toml_string(table, "elevenlabs_model", &s->models[2], error) &&
         read_toml_string(table, "groq_model", &s->models[3], error) &&
         read_toml_string(table, "overlay_position", &s->overlay_position, error) &&
+        read_toml_int(table, "command_similarity", &s->command_similarity, error) &&
         read_toml_bool(table, "auto_send", &s->auto_send, error) &&
         read_toml_bool(table, "no_verbatim", &s->no_verbatim, error) &&
         read_toml_bool(table, "mute_during_recording", &s->mute_during_recording, error) &&
@@ -448,6 +454,7 @@ gboolean settings_save(const Settings *s, const char *dir, GError **error) {
     append_string(out, "language", s->language, "Transcription language code, e.g. ko, en, ja. Default ko.");
     append_array(out, "keyterms", s->keyterms,
         "Recognition words: string array, at most 100 words, default []. Commas inside a word are literal.");
+    g_string_append_printf(out, "\n# Command similarity percent, 1-100. Default 100 (exact).\ncommand_similarity = %d\n", s->command_similarity);
     append_array(out, "replacements", s->replacements,
         "Ordered find => replace, or whole utterance aliases ==> output (클리어, clear ==> /clear). Default []. [enter] executes a key.");
     g_string_append_printf(out,

@@ -81,7 +81,12 @@ static char *command_key(const char *text) {
     return g_string_free(key, FALSE);
 }
 
-char *apply_replacements(const char *text, const char *rules) {
+#include "../../shared/audio/include/givoice_commands.h"
+
+char *apply_replacements(const char *text, const char *rules, int threshold) {
+    g_autofree char *best = NULL;
+    g_autofree gunichar *units = NULL;
+    int score = threshold * 100 - 1;
     g_auto(GStrv) lines = g_strsplit(rules, "\n", -1);
     g_autofree char *spoken = NULL;
     for (int i = 0; lines[i]; i++) {
@@ -101,8 +106,21 @@ char *apply_replacements(const char *text, const char *rules) {
             g_autofree char *key = command_key(aliases[j]);
             if (g_str_equal(spoken, key))
                 return g_strdup(to);
+            if (threshold >= 100 || !*key || strlen(spoken) > 512 || strlen(key) > 512)
+                continue;
+            if (!units)
+                units = g_utf8_to_ucs4_fast(spoken, -1, NULL);
+            g_autofree gunichar *alias = g_utf8_to_ucs4_fast(key, -1, NULL);
+            int match = gv_similarity(units, g_utf8_strlen(spoken, -1), alias, g_utf8_strlen(key, -1));
+            if (match > score) {
+                score = match;
+                g_free(best);
+                best = g_strdup(to);
+            }
         }
     }
+    if (best)
+        return g_steal_pointer(&best);
     char *result = g_strdup(text);
     for (int i = 0; lines[i]; i++) {
         char *from, *to;

@@ -77,6 +77,7 @@ class VoiceIme : InputMethodService() {
     }
     private val imm by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
     private lateinit var mic: RecordButton
+    private lateinit var preview: android.widget.TextView
     private lateinit var bar: VoiceBar
     private lateinit var controls: Map<BarKey, Button>
     private lateinit var cancel: Button
@@ -195,8 +196,21 @@ class VoiceIme : InputMethodService() {
         controls = mapOf(BarKey.KEYBOARD to keyboard, BarKey.DELETE to backspace,
             BarKey.SETTINGS to cancel, BarKey.ENTER to enter, BarKey.CANCEL to cancel, BarKey.SEND to enter,
             BarKey.SPACE to space)
+        preview = android.widget.TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(26, 32, 43))
+            setPadding(vertical, gap, vertical, gap)
+            textSize = 17f
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.START
+            visibility = View.GONE
+        }
         render()
-        return bar
+        return android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(preview, -1, -2)
+            addView(bar, -1, -2)
+        }
     }
 
     private fun liveSession(): LiveSession? {
@@ -209,7 +223,7 @@ class VoiceIme : InputMethodService() {
             main.post {
                 val current = draft
                 if (current != null && current.session === session && recorder != null) {
-                    current.latest = words.applyTo(heard.removeSuffix("..."), provider, final = false)
+                    current.latest = words.applyTo(livePreview(heard), provider, final = false)
                     showDraft()
                 }
             }
@@ -247,9 +261,27 @@ class VoiceIme : InputMethodService() {
     // An earlier result still on its way would replace this one's text, so wait for it.
     private fun showDraft() {
         val current = draft ?: return
-        if (busy || pending != null || current.latest.isEmpty()) return
-        follow(current)
-        current.show(current.latest)
+        if (busy || pending != null) return
+        if (!current.bubble && current.latest.isNotEmpty()) {
+            follow(current)
+            if (current.awaitingCheck) return
+            val first = !current.wrote
+            current.show(current.latest)
+            if (first && current.awaitingCheck) {
+                val expected = current.shown
+                main.postDelayed({
+                    if (draft === current && current.input === currentInputConnection) {
+                        current.verify(expected)
+                        showDraft()
+                    }
+                }, 180)
+            }
+        }
+        if (current.bubble) {
+            val text = current.remaining(current.latest)
+            if (preview.text.toString() != text) preview.text = text
+            preview.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     private fun userEdit() {
@@ -337,6 +369,10 @@ class VoiceIme : InputMethodService() {
     private fun render() {
         if (!::mic.isInitialized) return
         val running = recorder != null
+        if ((!running && !busy) || (running && draft?.bubble != true)) {
+            preview.visibility = View.GONE
+            preview.text = ""
+        }
         // Keep the cancel key where it was while recording until the text is final.
         val mode = if (running || busy) BarMode.RECORDING else BarMode.IDLE
         bar.arrange(mode.read(prefs), controls)
@@ -444,7 +480,9 @@ class VoiceIme : InputMethodService() {
             Diagnostics.record(this, Event.START)
             val live = liveSession()
             val input = currentInputConnection
-            draft = if (live != null && input != null && pending == null) LiveDraft(input, live) else null
+            draft = if (live != null && input != null && pending == null) LiveDraft(input, live,
+                prefs.data.getString("live_input", "auto") ?: "auto",
+                currentInputEditorInfo?.inputType == InputType.TYPE_NULL) else null
             recorder = AudioCapture(live).apply { start() }
             main.post(meter)
             main.postDelayed(timeout, prefs.recordingMinutes * 60_000L)
@@ -470,8 +508,8 @@ class VoiceIme : InputMethodService() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(meter)
         Diagnostics.record(this, Event.STOP)
-        cues.finished(continuous)
         val encoded = runCatching { device.stop() }.getOrNull()
+        cues.finished(continuous)
         recorder = null
         val written = draft
         draft = null

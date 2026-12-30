@@ -3,6 +3,13 @@ import XCTest
 
 final class KeyPreviewTests: XCTestCase {
     func testWholeUtteranceAliases() {
+        var fuzzy = Settings()
+        fuzzy.replacements = ["취소 ==> cancel"]
+        fuzzy.commandSimilarity = 75
+        XCTAssertEqual(fuzzy.applyingReplacements(to: "취쇼"), "cancel")
+        XCTAssertEqual(fuzzy.applyingReplacements(to: "취쇼", complete: false), "취쇼")
+        fuzzy.commandSimilarity = 76
+        XCTAssertEqual(fuzzy.applyingReplacements(to: "취쇼"), "취쇼")
         var settings = Settings()
         settings.replacements = ["클리어 => 일반","지워 => 클리어","/clear => other","클리어, clear ==> /clear","clear ==> /second","a,b => x,y"]
         XCTAssertEqual(settings.replacements.compactMap { Settings.Rule($0)?.encoded }, settings.replacements)

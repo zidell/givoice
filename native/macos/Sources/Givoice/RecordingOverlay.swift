@@ -81,6 +81,19 @@ final class RecordingOverlay {
     private let window: NSPanel
     private let label: NSTextField
     private var bars: [CALayer] = []
+    /// Realtime words on one line; the widget widens around them and, once full,
+    /// old words slide out to the left.
+    private let clip = NSView()
+    private let words = NSTextField(labelWithString: "")
+    private var reach: CGFloat = 0
+    private var reachGoal: CGFloat = 0
+    private var follow: CGFloat = 0
+    private var anchor = NSPoint.zero
+    private var alignment: CGFloat = 0.5
+    private var lead: CGFloat { minimal ? 25 : 40 }
+    private var tail: CGFloat { minimal ? 12 : 62 }
+    private var widest: CGFloat { minimal ? 320 : 360 }
+    private var shownWidth: CGFloat = 260
     private var levels = Array(repeating: CGFloat(0), count: 5)
     private var state: State?
 
@@ -108,6 +121,14 @@ final class RecordingOverlay {
         label.textColor = .white
         label.alignment = .left
         content.addSubview(label)
+        clip.wantsLayer = true
+        clip.layer?.masksToBounds = true
+        clip.isHidden = true
+        words.font = .systemFont(ofSize: 14)
+        words.lineBreakMode = .byClipping
+        words.maximumNumberOfLines = 1
+        clip.addSubview(words)
+        content.addSubview(clip)
         dot.frame = NSRect(x: 11, y: 11, width: 8, height: 8)
         dot.cornerRadius = 4
         dot.isHidden = true
@@ -137,6 +158,11 @@ final class RecordingOverlay {
         label.textColor = .white
         label.stringValue = minimal ? elapsed : state.title
         dot.isHidden = !minimal
+        // The words stay while the result is made; any other state replaces them.
+        if state != .transcribing { clearWords() }
+        label.isHidden = !clip.isHidden
+        alignment = position.rawValue.hasSuffix("_left") ? 0 : position.rawValue.hasSuffix("_right") ? 1 : 0.5
+        shownWidth = width
         phase = 0
         dot.frame = NSRect(x: 8, y: 9, width: 12, height: 12)
         dot.cornerRadius = 6
@@ -145,9 +171,52 @@ final class RecordingOverlay {
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
-            window.setFrameOrigin(position.origin(in: frame, size: NSSize(width: width, height: height)))
+            anchor = position.origin(in: frame, size: NSSize(width: width, height: height))
+            window.setFrameOrigin(anchor)
         }
         window.orderFrontRegardless()
+    }
+
+    /// `settled` is the start of `text` the service will not change any more.
+    func setWords(_ text: String, settled: String) {
+        guard state == .recording || state == .transcribing, !text.isEmpty else { return }
+        let line = text.replacingOccurrences(of: "\n", with: " ")
+        let styled = NSMutableAttributedString(string: line, attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.white,
+        ])
+        let start = (settled as NSString).length
+        if start < styled.length {
+            styled.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
+                                range: NSRange(location: start, length: styled.length - start))
+        }
+        words.attributedStringValue = styled
+        words.sizeToFit()
+        clip.isHidden = false
+        label.isHidden = true
+    }
+
+    private func clearWords() {
+        clip.isHidden = true
+        label.isHidden = false
+        words.stringValue = ""
+        reach = 0
+        reachGoal = 0
+        follow = 0
+    }
+
+    private func layoutWords() {
+        guard !clip.isHidden else { return }
+        let length = ceil(words.frame.width)
+        reachGoal = max(reachGoal, length)
+        reach += (reachGoal - reach) * 0.4
+        follow += (length - follow) * 0.4
+        shownWidth = max(width, lead + min(widest - lead - tail, ceil(reach)) + tail)
+        let room = shownWidth - lead - tail
+        window.setFrame(NSRect(x: (anchor.x - (shownWidth - width) * alignment).rounded(), y: anchor.y,
+                               width: shownWidth, height: height), display: true)
+        clip.frame = NSRect(x: lead, y: 0, width: room, height: height)
+        words.setFrameOrigin(NSPoint(x: -max(0, (follow - room).rounded()),
+                                     y: ((height - words.frame.height) / 2).rounded()))
     }
 
     func updateRecordingTime(_ seconds: Int, warning: Bool) {
@@ -185,11 +254,19 @@ final class RecordingOverlay {
         dot.frame = NSRect(x: 14 - diameter / 2, y: 15 - diameter / 2,
                            width: diameter, height: diameter)
         dot.cornerRadius = diameter / 2
+        layoutWords()
+        // The normal widget's title carries its mark; with words shown the dot does.
+        if !minimal {
+            dot.isHidden = clip.isHidden
+            dot.backgroundColor = (state == .recording ? NSColor.systemRed : NSColor.white).cgColor
+            dot.frame = NSRect(x: 19, y: 20, width: 12, height: 12)
+            dot.cornerRadius = 6
+        }
         for (index, bar) in bars.enumerated() {
             bar.isHidden = minimal
             let barHeight = 4 + self.levels[index] * 24
             bar.backgroundColor = NSColor(calibratedRed: 1, green: 0.28, blue: 0.28, alpha: 1).cgColor
-            bar.frame = NSRect(x: 210 + CGFloat(index) * 7,
+            bar.frame = NSRect(x: shownWidth - 50 + CGFloat(index) * 7,
                                y: (height - barHeight) / 2,
                                width: 3, height: barHeight)
         }
@@ -198,6 +275,7 @@ final class RecordingOverlay {
 
     func hide() {
         levels = Array(repeating: 0, count: 5)
+        clearWords()
         window.orderOut(nil)
     }
 }

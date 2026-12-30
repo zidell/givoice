@@ -46,6 +46,9 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private let recordingStartSoundVolume = NSSlider()
     private let recordingStartSoundValue = NSTextField(labelWithString: "100%")
     private var recordingStartSoundPreview: AVAudioPlayer?
+    private let similarity = NSPopUpButton()
+    private let liveInput = NSPopUpButton()
+    private let modes = ["auto", "direct", "bubble"]
     private let autoSend = NSButton(checkboxWithTitle: "붙여넣은 뒤 Enter 입력", target: nil, action: nil)
     private let loginStart = NSButton(checkboxWithTitle: "로그인 시 자동 실행", target: nil, action: nil)
     /// 저장을 누른 순간의 로그인 시 자동 실행 선택. 설정 파일이 아니라 LoginItem에 반영한다.
@@ -101,6 +104,8 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         updated.noVerbatim = noVerbatim.state == .on
         updated.muteDuringRecording = mute.state == .on
         updated.recordingStartSoundVolume = Int(recordingStartSoundVolume.doubleValue.rounded())
+        updated.commandSimilarity = 100 - similarity.indexOfSelectedItem
+        updated.liveInput = modes[liveInput.indexOfSelectedItem]
         updated.autoSend = autoSend.state == .on
         launchAtLogin = loginStart.state == .on
         return updated
@@ -302,6 +307,10 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             loginStart.toolTip = "개발용 LaunchAgent가 로그인 실행을 관리합니다"
         }
         place(loginStart, top: 232)
+        addLabel("실시간 입력", top: 268)
+        liveInput.addItems(withTitles: ["자동", "직접 입력", "버블"])
+        liveInput.selectItem(at: modes.firstIndex(of: original.liveInput) ?? 0)
+        place(liveInput, top: 266)
 
         form = page("단어·치환")
         addLabel("선호 단어\n인식 힌트", top: 16, height: 40)
@@ -331,6 +340,12 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
             button.contentTintColor = .linkColor
             place(button, x: index == 0 ? 133 : 199, top: 298, width: 60, height: 24)
         }
+
+        let similarityLabel = NSTextField(labelWithString: "명령어 유사도")
+        place(similarityLabel, x: 282, top: 301, width: 100)
+        similarity.addItems(withTitles: (1...100).reversed().map { "\($0)%" })
+        similarity.selectItem(at: 100 - original.commandSimilarity)
+        place(similarity, x: 384, top: 296, width: 96)
 
         form = page("오류 신고")
         addNote("문제 상황을 적어 support@gitools.net 으로 보내 주세요. 필요하면 로그 폴더의 debug.log를 "
@@ -551,11 +566,11 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         예를 들어 지보이스를 Givoice로 등록하면 지보이스 실행도 Givoice 실행으로 바뀝니다.
         대소문자를 구분하고 등록 순서대로 적용합니다. 오른쪽을 비우면 해당 단어를 지웁니다.
 
-        명령어 치환 · 한 번에 등록한 말만 했을 때 적용합니다.
+        명령어 치환 · 발화 전체를 비교합니다. 기본 100%는 정확히 일치해야 합니다.
         왼쪽에 클리어, clear를 쓰고 오른쪽에 /clear를 쓰세요.
-        Clear?도 /clear로 바뀌지만 클리어 해줘에는 적용되지 않습니다.
+        유사도를 낮추면 오타도 허용합니다. 한글은 자모로 비교합니다.
         왼쪽의 여러 표현은 쉼표로 구분합니다. 대소문자와 문장부호는 무시합니다.
-        두 치환은 기기에서 처리합니다. 명령어가 일치하면 첫 결과만 사용합니다.
+        가장 비슷한 명령어를 적용하고 동점이면 먼저 등록한 것을 씁니다.
 
         ■ 키 입력 넣기
 

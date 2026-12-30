@@ -49,7 +49,39 @@ private fun cleanTranscript(raw: String): String = buildString(raw.length) {
     }
 }
 
-internal class Vocabulary(names: String, rules: String) {
+// Same bound and Hangul decomposition as givoice_commands.h. Keep JVM
+// command matching independent of microphone and native library loading.
+private fun commandUnits(text: String): IntArray {
+    if (text.length > 256 || text.codePointCount(0, text.length) > 128) return intArrayOf()
+    return buildList<Int> {
+        text.codePoints().forEachOrdered { cp ->
+            if (cp in 0xac00..0xd7a3) {
+                val c = cp - 0xac00
+                add(0x1100 + c / 588)
+                add(0x1161 + c / 28 % 21)
+                if (c % 28 != 0) add(0x11a7 + c % 28)
+            } else add(cp)
+        }
+    }.toIntArray()
+}
+
+private fun commandScore(a: IntArray, b: IntArray): Int {
+    if (a.isEmpty() || b.isEmpty()) return 0
+    val row = IntArray(b.size + 1) { it }
+    for (i in a.indices) {
+        var diagonal = row[0]
+        row[0] = i + 1
+        for (j in b.indices) {
+            val edit = diagonal + if (a[i] == b[j]) 0 else 1
+            diagonal = row[j + 1]
+            row[j + 1] = minOf(edit, diagonal + 1, row[j] + 1)
+        }
+    }
+    val longest = maxOf(a.size, b.size)
+    return (longest - row.last()) * 10000 / longest
+}
+
+internal class Vocabulary(names: String, rules: String, private val similarity: Int = 100) {
     val terms = names.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val prompt = "고유명사 표기 참고: " + terms.joinToString(", ")
     private fun commandKey(value: String) =
@@ -71,7 +103,23 @@ internal class Vocabulary(names: String, rules: String) {
             val candidate = text.trimEnd('.', '。', '!', ' ')
             if (candidate == prompt || candidate == "이 녹음에는 다음 용어가 포함됩니다: " + terms.joinToString(", ")) return ""
         }
-        if (final && commands.isNotEmpty()) commands[commandKey(text)]?.let { return it }
+        if (final && commands.isNotEmpty()) {
+            val spoken = commandKey(text)
+            commands[spoken]?.let { return it }
+            if (similarity in 1..99) {
+                val left = commandUnits(spoken)
+                var score = similarity * 100 - 1
+                var best: String? = null
+                if (left.isNotEmpty()) for ((alias, output) in commands) {
+                    val match = commandScore(left, commandUnits(alias))
+                    if (match > score) {
+                        best = output
+                        score = match
+                    }
+                }
+                best?.let { return it }
+            }
+        }
         return replacements.fold(text) { result, (from, to) ->
             buildString {
                 var start = 0

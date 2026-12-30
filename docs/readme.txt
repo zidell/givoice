@@ -122,7 +122,7 @@ template can supply different values; keep those unless the user requests a chan
 | Recording triggers | `shortcuts` | String array on every OS. A nonempty array overrides `shortcut`; `[]` keeps the legacy single trigger. Every selected key has the same tap/hold behavior |
 | Linux shortcut authorization state | `shortcuts_enabled` | Linux only; app-managed boolean, default `false`; do not edit to bypass portal authorization |
 
-Realtime models: OpenAI `gpt-live-transcribe`, ElevenLabs `scribe_v3_live` or `scribe_v2_realtime`. macOS and Windows type the words into the focused field while you speak and revise them in place; Linux shows them in the recording widget and types once at the end. There is no delay after recording; Esc during recording cancels. A failed connection sends the recording to a regular model instead.
+Realtime models: OpenAI `gpt-live-transcribe`, ElevenLabs `scribe_v3_live` or `scribe_v2_realtime`. In direct mode macOS and Windows type the words into the focused field while you speak and revise them in place; Linux shows them in the recording widget and types once at the end. There is no delay after recording; Esc during recording cancels. A failed connection sends the recording to a regular model instead.
 
 Start at login is not a preferences key. The Settings checkbox (로그인 시 자동 실행)
 reads and writes the OS registration itself, and an enabled registration is
@@ -269,10 +269,25 @@ single-line words/rules; use separate entries instead of embedded line breaks.
 Recognition words are provider hints. The two local replacement types have
 separate left and right fields in Settings. In TOML, a whole-utterance command
 uses `==>`, e.g. `replacements = ["클리어, clear ==> /clear"]`. Only commands
-split the left field on commas. The first matching command returns its output
+split the left field on commas. The best matching command returns its output
 before ordinary replacements. Matching ignores case, surrounding whitespace and
-common sentence punctuation. "Clear?" matches, "clear all" does not. No command
+common sentence punctuation. By default "Clear?" matches, "clear all" does not. No command
 is installed by default.
+
+Set command_similarity to an integer from 1 to 100 (default 100, exact).
+Only final whole utterances are compared. Below 100, the highest qualifying
+score wins, with ties resolved in registration order. The score is 100 times
+one minus the Levenshtein distance divided by the longer length, after Hangul
+syllables are split into jamo. For example 취쇼 matches 취소 at 75%, not 76%.
+Above 128 Unicode scalars on either side only exact matches qualify. Lower
+thresholds may trigger unwanted keystrokes, especially with auto_send.
+
+On macOS, Windows and Android, live_input is auto (default), direct or bubble.
+Auto uses the bubble for known terminal windows on desktop and raw editors
+on Android. Windows and Android can also detect rejected input, but some
+apps silently ignore it. Select bubble for those apps. Bubble shows a preview
+and inserts once at the end. It cannot guarantee final insertion. Keep the
+desktop widget visible for bubble mode. Linux always uses the widget.
 
 Ordinary replacement rules run in order and accept `=>` or `->`; an empty right side
 deletes matching text. On all three platforms, recognized bracket tokens such as

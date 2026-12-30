@@ -1,4 +1,5 @@
 import Foundation
+import GivoiceAudio
 
 enum TranscriptionEngine: String, CaseIterable {
     case system, openai, elevenlabs, groq
@@ -37,6 +38,8 @@ struct Settings {
     }
     var recordingTimeLimitMinutes = 30
     var logRetentionHours = Settings.defaultLogRetentionHours
+    var commandSimilarity = 100
+    var liveInput = "auto"
     var autoSend = true
     var language = "ko"
     var keyterms: [String] = []
@@ -90,6 +93,12 @@ struct Settings {
             if let hours = values["log_retention_hours"] as? Int,
                logRetentionOptions.contains(hours) {
                 result.logRetentionHours = hours
+            }
+            if let score = values["command_similarity"] as? Int, (1...100).contains(score) {
+                result.commandSimilarity = score
+            }
+            if let mode = values["live_input"] as? String, ["auto", "direct", "bubble"].contains(mode) {
+                result.liveInput = mode
             }
             result.autoSend = values["auto_send"] as? Bool ?? result.autoSend
             result.language = values["language"] as? String ?? result.language
@@ -153,6 +162,8 @@ struct Settings {
             "shortcuts = [\(recordingShortcuts.map(jsonString).joined(separator: ", "))]",
             "recording_time_limit_minutes = \(recordingTimeLimitMinutes)",
             "log_retention_hours = \(logRetentionHours)",
+            "command_similarity = \(commandSimilarity)",
+            "live_input = \(jsonString(liveInput))",
             "auto_send = \(autoSend)",
             "language = \(jsonString(language))",
             "keyterms = [\(keyterms.map(jsonString).joined(separator: ", "))]",
@@ -241,11 +252,20 @@ extension Settings {
         let rules = replacements.compactMap { Rule($0) }
         if complete && rules.contains(where: { $0.command }) {
             let spoken = key(text)
+            var best: String?
+            var score = Int32(commandSimilarity * 100 - 1)
+            let units = spoken.unicodeScalars.prefix(129).map(\.value)
             for rule in rules where rule.command && !spoken.isEmpty {
-                if rule.from.split(separator: ",").contains(where: { key(String($0)) == spoken }) {
-                    return rule.to
+                for alias in rule.from.split(separator: ",") {
+                    let other = key(String(alias))
+                    if other == spoken { return rule.to }
+                    guard commandSimilarity < 100, units.count <= 128 else { continue }
+                    let rhs = other.unicodeScalars.prefix(129).map(\.value)
+                    let match = gv_similarity(units, Int32(units.count), rhs, Int32(rhs.count))
+                    if match > score { score = match; best = rule.to }
                 }
             }
+            if let best { return best }
         }
         return rules.filter { !$0.command }.reduce(text) { result, rule in
             result.replacingOccurrences(of: rule.from, with: rule.to)

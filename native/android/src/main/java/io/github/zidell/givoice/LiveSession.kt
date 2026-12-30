@@ -31,6 +31,11 @@ private const val LISTEN_PACKETS = 20
 private const val SETTLE_MS = 500L
 private val FILLERS = setOf("아", "어", "응", "음", "네", "예")
 
+private val previewTail = Regex("""(?:^|\s+)[아어응음네예][\p{P}\s]*$""")
+
+// Keep the original transcript for timestamp checks and the final commit.
+internal fun livePreview(text: String) = text.removeSuffix("...").replace(previewTail, "").trimEnd()
+
 private fun letters(text: String) = text.filter { it.isLetterOrDigit() }
 internal fun silentFiller(text: String, event: JSONObject, quiet: Double, duration: Double): Boolean {
     val token = letters(text)
