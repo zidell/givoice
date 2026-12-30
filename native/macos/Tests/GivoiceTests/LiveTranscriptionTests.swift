@@ -48,7 +48,7 @@ final class LiveTranscriptionTests: XCTestCase {
         settings.openAIModel = model
         settings.language = "ko"
         XCTAssertEqual(settings.liveModel, model)
-        let session = LiveTranscription(settings: settings, model: model) { text, _ in print("partial: \(text)") }
+        let session = LiveTranscription(settings: settings, model: model) { print("partial: \($0)") }
         var wav = Data(try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(44))
         wav.append(Data(count: 32000))
         while !wav.isEmpty {

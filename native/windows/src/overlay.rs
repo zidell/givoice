@@ -2,8 +2,7 @@ use std::{mem, ptr};
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetDC, IntersectClipRect,
-        ReleaseDC, RestoreDC, SaveDC, SetViewportOrgEx, SRCCOPY, CreateFontW, CreateSolidBrush, DeleteObject, Ellipse, EndPaint, FillRect, GetMonitorInfoW,
+        BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, Ellipse, EndPaint, FillRect, GetMonitorInfoW,
         GetStockObject, GetTextExtentPoint32W, InvalidateRect, MonitorFromPoint, RoundRect,
         SelectObject, SetBkMode, SetTextColor, TextOutW, DEFAULT_GUI_FONT, MONITORINFO,
         MONITOR_DEFAULTTONEAREST, NULL_PEN, PAINTSTRUCT, HDC,
@@ -20,40 +19,6 @@ use windows_sys::Win32::{
 const WIDTH: i32 = 260;
 const HEIGHT: i32 = 52;
 const MARGIN: i32 = 40;
-/// How far the widget widens around realtime words.
-const WIDE: i32 = 360;
-const WIDE_MINIMAL: i32 = 320;
-
-/// The words being spoken, on one line. The widget only widens; once full, old
-/// words slide out to the left.
-#[derive(Default)]
-struct Caption {
-    text: Vec<u16>,
-    /// Length of the part the service will not change any more.
-    sure: usize,
-    /// Text dropped from the front because it is long gone.
-    skip: usize,
-    reach: f32,
-    reach_goal: f32,
-    follow: f32,
-    follow_goal: f32,
-}
-
-impl Caption {
-    /// One animation step for text now `length` pixels wide.
-    fn advance(&mut self, length: f32) {
-        self.reach_goal = self.reach_goal.max(length);
-        self.reach += (self.reach_goal - self.reach) * 0.4;
-        // A much shorter revision comes back into view instead of staying away.
-        self.follow_goal = length.max(self.follow_goal.min(length + 40.0));
-        self.follow += (self.follow_goal - self.follow) * 0.4;
-    }
-    /// Widget width and how far the words have slid, for the given padding.
-    fn layout(&self, base: i32, max: i32, lead: i32, tail: i32) -> (i32, i32) {
-        let width = base.max(lead + (self.reach.ceil() as i32).min(max - lead - tail) + tail);
-        (width, (self.follow.round() as i32 - (width - lead - tail)).max(0))
-    }
-}
 
 /// 설정에 저장되는 값과 설정 창에 표시할 이름.
 pub const POSITIONS: [(&str, &str); 15] = [
@@ -96,13 +61,6 @@ impl Position {
     }
     fn is_minimal(self) -> bool { self.0.starts_with("minimal_") }
     fn size(self) -> (i32, i32) { if self.is_minimal() { (69, 30) } else { (WIDTH, HEIGHT) } }
-    fn widest(self) -> i32 { if self.is_minimal() { WIDE_MINIMAL } else { WIDE } }
-    /// Left edge of a pill `width` wide inside the window, which always has room
-    /// for the widest one: the pill grows from the widget's side of the screen.
-    fn inset(self, width: i32) -> i32 {
-        let spare = self.widest() - width;
-        if self.0.ends_with("_left") { 0 } else if self.0.ends_with("_right") { spare } else { spare / 2 }
-    }
 
     /// 작업 표시줄을 제외한 화면 영역(rcWork) 안에서 위젯이 놓일 왼쪽 위 좌표.
     fn origin(self, work: RECT) -> (i32, i32) {
@@ -157,7 +115,6 @@ struct Data {
     levels: [f32; 5],
     phase: f32,
     position: Position,
-    caption: Caption,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -185,6 +142,7 @@ fn widget_fallback_covers_every_status() {
         assert!(fallback.is_ascii() && fallback != "Givoice");
     }
     unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
         let dc = CreateCompatibleDC(ptr::null_mut());
         assert!(!dc.is_null());
         let font = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, wide("Arial").as_ptr());
@@ -256,7 +214,6 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
             levels: [0.0; 5],
             phase: 0.0,
             position: Position::default(),
-            caption: Caption::default(),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(data) as isize);
         SetLayeredWindowAttributes(hwnd, 0x00ff00ff, 235, LWA_ALPHA | LWA_COLORKEY);
@@ -278,24 +235,7 @@ pub unsafe fn set_position(hwnd: HWND, position: &str) {
     }
 }
 
-/// `sure` is how many bytes of `text` are settled; the rest is underlined.
-pub unsafe fn set_words(hwnd: HWND, text: &str, sure: usize) {
-    if hwnd.is_null() {
-        return;
-    }
-    let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
-    let text = text.replace(['\r', '\n', '\t'], " ");
-    let sure = text.get(..sure).map_or(0, |part| part.encode_utf16().count());
-    data.caption.text = text.encode_utf16().collect();
-    data.caption.sure = sure;
-    InvalidateRect(hwnd, ptr::null(), 0);
-}
-
 pub unsafe fn show(hwnd: HWND, state: State) {
-    // The words stay while the result is made; any other state replaces them.
-    if !hwnd.is_null() && !matches!(state, State::Transcribing) {
-        (*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data)).caption = Caption::default();
-    }
     let indicator = match state {
         State::Recording => Indicator::Recording,
         State::Transcribing => Indicator::Transcribing,
@@ -305,9 +245,6 @@ pub unsafe fn show(hwnd: HWND, state: State) {
 }
 
 pub unsafe fn show_message(hwnd: HWND, message: &str) {
-    if !hwnd.is_null() {
-        (*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data)).caption = Caption::default();
-    }
     show_with_message(hwnd, message, Indicator::None);
 }
 
@@ -358,7 +295,7 @@ unsafe fn position_window(hwnd: HWND, position: Position) {
     if GetMonitorInfoW(monitor, &mut info) != 0 {
         let (x, y) = position.origin(info.rcWork);
         let (width, height) = position.size();
-        SetWindowPos(hwnd, HWND_TOPMOST, x - position.inset(width), y, position.widest(), height, SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
     }
 }
 
@@ -369,77 +306,11 @@ pub unsafe fn tick(hwnd: HWND, levels: Option<[f32; 5]>) {
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
     data.phase += 0.4;
     data.levels = levels.unwrap_or([0.0; 5]);
-    if !data.caption.text.is_empty() {
-        advance_caption(hwnd, data);
-    }
     InvalidateRect(hwnd, ptr::null(), 0);
-}
-
-unsafe fn text_width(dc: HDC, text: &[u16]) -> i32 {
-    let mut size = mem::zeroed();
-    GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
-    size.cx
-}
-
-unsafe fn caption_font() -> windows_sys::Win32::Graphics::Gdi::HFONT {
-    CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, wide("Malgun Gothic").as_ptr())
-}
-
-unsafe fn advance_caption(hwnd: HWND, data: &mut Data) {
-    let dc = GetDC(hwnd);
-    let font = caption_font();
-    let previous = SelectObject(dc, font as _);
-    let caption = &mut data.caption;
-    if caption.skip > caption.text.len() {
-        caption.skip = 0;
-        caption.reach = 0.0;
-        caption.reach_goal = 0.0;
-        caption.follow = 0.0;
-        caption.follow_goal = 0.0;
-    }
-    if caption.text.len() - caption.skip > 400 {
-        let next = caption.text.len() - 200;
-        let removed = text_width(dc, &caption.text[caption.skip..next]) as f32;
-        for value in [&mut caption.reach, &mut caption.reach_goal, &mut caption.follow, &mut caption.follow_goal] {
-            *value = (*value - removed).max(0.0);
-        }
-        caption.skip = next;
-    }
-    let length = text_width(dc, &caption.text[caption.skip..]) as f32;
-    caption.advance(length);
-    SelectObject(dc, previous);
-    DeleteObject(font as _);
-    ReleaseDC(hwnd, dc);
-}
-
-/// The words between `lead` and `width - tail`, underlined while unsettled.
-unsafe fn draw_caption(dc: HDC, caption: &Caption, lead: i32, width: i32, tail: i32, scroll: i32, height: i32) {
-    let font = caption_font();
-    let previous = SelectObject(dc, font as _);
-    let skip = caption.skip.min(caption.text.len());
-    let shown = &caption.text[skip..];
-    let mut size = mem::zeroed();
-    GetTextExtentPoint32W(dc, shown.as_ptr(), shown.len() as i32, &mut size);
-    let (x, y) = (lead - scroll, (height - size.cy) / 2);
-    let saved = SaveDC(dc);
-    IntersectClipRect(dc, lead, 0, width - tail, height);
-    SetTextColor(dc, 0x00ffffff);
-    TextOutW(dc, x, y, shown.as_ptr(), shown.len() as i32);
-    let sure = caption.sure.saturating_sub(skip).min(shown.len());
-    if sure < shown.len() {
-        let line = RECT { left: x + text_width(dc, &shown[..sure]), top: y + size.cy - 1, right: x + size.cx, bottom: y + size.cy };
-        let brush = CreateSolidBrush(0x00ffffff);
-        FillRect(dc, &line, brush);
-        DeleteObject(brush as _);
-    }
-    RestoreDC(dc, saved);
-    SelectObject(dc, previous);
-    DeleteObject(font as _);
 }
 
 pub unsafe fn hide(hwnd: HWND) {
     if !hwnd.is_null() {
-        (*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data)).caption = Caption::default();
         ShowWindow(hwnd, SW_HIDE);
     }
 }
@@ -482,14 +353,28 @@ unsafe fn draw_spinner(dc: HDC, phase: f32, x: i32, y: i32, size: i32) {
     }
 }
 
-unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
+unsafe extern "system" fn procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match message {
+        WM_PAINT => {
+            let mut paint: PAINTSTRUCT = mem::zeroed();
+            let dc = BeginPaint(hwnd, &mut paint);
             let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data;
             let position = if pointer.is_null() { Position::default() } else { (*pointer).position };
-            let (base, height) = position.size();
-            let (lead, tail) = if position.is_minimal() { (25, 12) } else { (40, 62) };
-            let caption = (!pointer.is_null()).then(|| &(*pointer).caption).filter(|c| !c.text.is_empty());
-            let (width, scroll) = caption.map_or((base, 0), |c| c.layout(base, position.widest(), lead, tail));
-            SetViewportOrgEx(dc, position.inset(width), 0, ptr::null_mut());
+            let (width, height) = position.size();
+            let rect = windows_sys::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let transparent = CreateSolidBrush(0x00ff00ff);
+            FillRect(dc, &rect, transparent);
+            DeleteObject(transparent as _);
             let background = CreateSolidBrush(0x001a1a1a);
             let old_brush = SelectObject(dc, background as _);
             let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -523,12 +408,6 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
                         SelectObject(dc, old_brush);
                         DeleteObject(brush as _);
                     }
-                    if let Some(caption) = caption {
-                        draw_caption(dc, caption, lead, width, tail, scroll, height);
-                        SelectObject(dc, old_font);
-                        SelectObject(dc, old_pen);
-                        return;
-                    }
                     let font = CreateFontW(-14, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, wide("Consolas").as_ptr());
                     if !font.is_null() { SelectObject(dc, font as _); }
                     SetTextColor(dc, if data.time_warning { 0x005959ff } else { 0x00ffffff });
@@ -537,7 +416,8 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
                     SelectObject(dc, old_font);
                     if !font.is_null() { DeleteObject(font as _); }
                     SelectObject(dc, old_pen);
-                    return;
+                    EndPaint(hwnd, &paint);
+                    return 0;
                 }
                 let font = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, wide("Malgun Gothic").as_ptr());
                 if !font.is_null() { SelectObject(dc, font as _); }
@@ -547,9 +427,7 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
                     REPORTED.call_once(|| crate::debug_log::log(|| "overlay fallback=english reason=missing_glyphs".into()));
                 }
                 let title = if korean { data.title.as_str() } else { fallback_title(&data.title) };
-                if let Some(caption) = caption {
-                    draw_caption(dc, caption, lead, width, tail, scroll, height);
-                } else if data.indicator == Indicator::Recording {
+                if data.indicator == Indicator::Recording {
                     if let Some(time) = data.title.strip_prefix("녹음 중 ") {
                         let prefix: Vec<u16> = (if korean { "녹음 중 " } else { "Recording " }).encode_utf16().collect();
                         let time: Vec<u16> = time.encode_utf16().collect();
@@ -600,7 +478,7 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
                 }
                 for index in 0..5 {
                     let height = (4.0 + data.levels[index as usize] * 24.0) as i32;
-                    let x = width - 50 + index * 7;
+                    let x = 210 + index * 7;
                     RoundRect(
                         dc,
                         x,
@@ -614,33 +492,6 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
             }
             SelectObject(dc, old_pen);
             SelectObject(dc, old_font);
-}
-
-unsafe extern "system" fn procedure(
-    hwnd: HWND,
-    message: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
-    match message {
-        WM_PAINT => {
-            let mut paint: PAINTSTRUCT = mem::zeroed();
-            let screen = BeginPaint(hwnd, &mut paint);
-            let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data;
-            let position = if pointer.is_null() { Position::default() } else { (*pointer).position };
-            let (full, tall) = (position.widest(), position.size().1);
-            let dc = CreateCompatibleDC(screen);
-            let bitmap = CreateCompatibleBitmap(screen, full, tall);
-            let old_bitmap = SelectObject(dc, bitmap as _);
-            let transparent = CreateSolidBrush(0x00ff00ff);
-            FillRect(dc, &RECT { left: 0, top: 0, right: full, bottom: tall }, transparent);
-            DeleteObject(transparent as _);
-            paint_widget(hwnd, dc);
-            SetViewportOrgEx(dc, 0, 0, ptr::null_mut());
-            BitBlt(screen, 0, 0, full, tall, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, old_bitmap);
-            DeleteObject(bitmap as _);
-            DeleteDC(dc);
             EndPaint(hwnd, &paint);
             0
         }
@@ -667,22 +518,6 @@ mod tests {
         right: 1920,
         bottom: 1080,
     };
-
-    #[test]
-    fn widens_with_the_words_then_slides_them() {
-        let mut caption = super::Caption::default();
-        for _ in 0..40 {
-            caption.advance(50.0);
-        }
-        assert_eq!(caption.layout(260, 360, 40, 62), (260, 0));
-        for _ in 0..40 {
-            caption.advance(500.0);
-        }
-        assert_eq!(caption.layout(260, 360, 40, 62), (360, 500 - 258));
-        assert_eq!(Position::parse("bottom_left").inset(260), 0);
-        assert_eq!(Position::parse("bottom_center").inset(260), 50);
-        assert_eq!(Position::parse("bottom_right").inset(360), 0);
-    }
 
     #[test]
     fn places_widget_at_the_requested_corner() {
