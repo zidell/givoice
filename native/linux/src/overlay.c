@@ -299,9 +299,9 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
         }
     }
     double length_now = skipped_width + text_width(layout, start, -1);
-    // Reserve about three Hangul glyphs as soon as any bar rises by a pixel.
+    // Lead by about one Hangul glyph in the minimal widget, three in the normal one.
     // Anchor the gap to the measured end so sustained sound cannot scroll forever.
-    double gap = 40;
+    double gap = minimal ? 12 : 40;
     double target = length_now;
     for (int i = 0; recording && i < 5; i++)
         if (levels[i] * 24 >= 1)

@@ -195,21 +195,22 @@ int main(int argc, char **argv) {
         g_assert_cmpfloat(reach, >, end);
         for (int frame = 0; frame < 60; frame++)
             draw(NULL, cr, NULL);
-        g_assert_cmpfloat_with_epsilon(reach, end + 40, 0.1);
+        double expected = end + (small ? 12 : 40);
+        g_assert_cmpfloat_with_epsilon(reach, expected, 0.1);
         levels[2] = 0;
         draw(NULL, cr, NULL);
-        g_assert_cmpfloat(reach_goal, ==, end + 40);
+        g_assert_cmpfloat(reach_goal, ==, expected);
         char *original = live_text;
         live_text = g_strdup("교정으로 짧아진 문장");
         for (int frame = 0; frame < 20; frame++) {
             double previous = reach;
             draw(NULL, cr, NULL);
             g_assert_cmpfloat(reach, >=, previous);
-            g_assert_cmpfloat(reach_goal, ==, end + 40);
+            g_assert_cmpfloat(reach_goal, ==, expected);
         }
         recording = FALSE;
         draw(NULL, cr, NULL);
-        g_assert_cmpfloat(reach, ==, end + 40);
+        g_assert_cmpfloat(reach, ==, expected);
         g_free(live_text);
         live_text = g_strnfill(220, 'W');
         draw(NULL, cr, NULL);
