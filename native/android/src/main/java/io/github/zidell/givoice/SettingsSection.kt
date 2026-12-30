@@ -45,7 +45,8 @@ internal class SettingsMenu(private val pages: List<SettingsSection>) : BaseAdap
         }
         val page = getItem(position)
         val pad = parent.context.px(20)
-        row.setPadding(pad, pad / 2, pad, pad / 2)
+        val vertical = parent.context.px(18)
+        row.setPadding(pad, vertical, pad, vertical)
         row.minimumHeight = parent.context.px(76)
         row.findViewById<TextView>(android.R.id.text1).apply {
             text = page.name

@@ -83,7 +83,7 @@ internal class SetupGuide(private val activity: SettingsActivity, private val pr
     private val optional = TextView(activity).apply {
         text = "선택 사항"
         setTextColor(muted)
-        setPadding(0, gap, 0, gap / 2)
+        setPadding(0, activity.px(28), 0, gap / 2)
     }
     fun addKeyboardOptions() {
         keyboard.body.addView(optional)

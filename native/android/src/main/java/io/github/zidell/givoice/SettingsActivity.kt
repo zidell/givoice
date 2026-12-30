@@ -214,15 +214,22 @@ class SettingsActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
             android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
-        fun label(title: String, size: Float = 15f) = column.addView(TextView(this).apply {
+        fun itemLayout(gap: Int) = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(gap) }
+        fun heading(title: String) = TextView(this).apply {
             text = title
-            textSize = size
+            textSize = 18f
+            setTextColor(accent)
+            typeface = android.graphics.Typeface.create(typeface, 700, false)
+            isAccessibilityHeading = true
+            column.addView(this, itemLayout(if (column.childCount == 0) 0 else 28))
+        }
+        fun label(title: String, gap: Int = 6) = column.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
             setTextColor(muted)
-            setPadding(0, dp(if (size > 16) 14 else 6), 0, dp(6))
-            if (size > 16) {
-                setTextColor(accent)
-                typeface = android.graphics.Typeface.create(typeface, 700, false)
-            }
+            setPadding(0, dp(gap), 0, dp(6))
         })
         fun button(title: String, action: () -> Unit) = Button(this).apply {
             text = title
@@ -232,7 +239,7 @@ class SettingsActivity : Activity() {
             setPadding(dp(12), 0, dp(12), 0)
             backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(234, 240, 242))
             setOnClickListener { action() }
-            column.addView(this)
+            column.addView(this, itemLayout(10))
         }
         guide = SetupGuide(this, prefs, scroll, column, menu)
         column = guide.service.body
@@ -254,7 +261,7 @@ class SettingsActivity : Activity() {
             setLineSpacing(dp(3).toFloat(), 1f)
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        column.addView(instructions)
+        column.addView(instructions, itemLayout(20))
         val issue = TextView(this).apply {
             textSize = 16f
             setTextColor(android.graphics.Color.rgb(22, 85, 174))
@@ -270,7 +277,7 @@ class SettingsActivity : Activity() {
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         column.addView(secret)
-        label("음성 인식 모델")
+        heading("음성 인식 모델")
         catalog = ModelPicker(this, prefs, initial, secret, column) { guide.saved(secret) }
         fun showProvider(provider: Provider) {
             instructions.text = if (provider == Provider.Groq)
@@ -316,17 +323,17 @@ class SettingsActivity : Activity() {
             guide.sound.describe("최대 ${prefs.recordingMinutes}분  ·  자동 엔터 $state  ·  효과음 $level%")
         }
         soundSummary()
-        label("버튼 배치", 18f)
+        heading("버튼 배치")
         label("버튼을 원하는 자리로 끌거나 두 자리를 차례로 누르세요. 가운데 녹음 버튼은 고정됩니다.")
         label("기본 상태")
         val idleBar = BarEditor(column, prefs, BarMode.IDLE)
-        label("녹음 중")
+        label("녹음 중", gap = 18)
         val recordingBar = BarEditor(column, prefs, BarMode.RECORDING)
         button("두 줄 모두 기본 배치로 복원") {
             idleBar.reset()
             recordingBar.reset()
         }
-        label("일반 키보드의 복귀 마이크 위치", 18f)
+        heading("일반 키보드의 복귀 마이크 위치")
         column.addView(RadioGroup(this).apply {
             orientation = LinearLayout.HORIZONTAL
             val selected = prefs.returnPosition
@@ -342,7 +349,7 @@ class SettingsActivity : Activity() {
                 }, RadioGroup.LayoutParams(0, dp(48), 1f))
             }
         })
-        label("최대 녹음 시간")
+        heading("최대 녹음 시간")
         column.addView(Spinner(this).apply {
             contentDescription = "최대 녹음 시간"
             val limits = Preferences.recordingLimits
@@ -358,7 +365,7 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         label("시간이 되면 녹음을 마치고 음성을 인식합니다.")
-        label("실시간 입력", 18f)
+        heading("실시간 입력")
         val modes = listOf("bubble", "auto", "direct")
         column.addView(liveInput.apply {
             contentDescription = "실시간 입력"
@@ -374,8 +381,7 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         label("OpenAI·ElevenLabs 실시간 모델에서만 설정할 수 있습니다. 기본값은 가능한 앱에서만 커서에 입력하고, 그 외에는 최종 결과만 입력합니다.")
-        val volume = TextView(this)
-        column.addView(volume)
+        val volume = heading("")
         column.addView(SeekBar(this).apply {
             max = 100
             progress = prefs.data.getInt("cue_volume", RecordingCues.DEFAULT_VOLUME)
@@ -414,12 +420,12 @@ class SettingsActivity : Activity() {
                 prefs.data.edit().putBoolean("auto_send", checked).apply()
                 soundSummary()
             }
-        })
+        }, itemLayout(24))
         label("켜면 인식한 글을 입력한 뒤 전송하거나 줄을 바꿉니다. 보내기 전에 검토하려면 꺼 두세요.")
         label("녹음 중 종이비행기를 누르면 이 설정과 관계없이 이번 문장을 전송하고 다음 녹음을 시작합니다.")
         label("×를 누르거나 화면을 끄면 녹음과 전송을 취소합니다. 이미 서버에 도착한 음성은 회수할 수 없습니다.")
         column = guide.keyboard.body
-        label("기기 설정 변경")
+        heading("기기 설정 변경")
         button("마이크 권한 관리   ›") { guide.microphone() }
         button("키보드 목록 열기   ›") { guide.keyboards() }
         button("기본 키보드 선택   ›") { guide.choose() }
@@ -442,7 +448,7 @@ class SettingsActivity : Activity() {
             typing.text = listOf("일반 키보드", "$name   ›").joinToString("  ·  ")
         }
         column = guide.words.body
-        label("선호 단어", 18f)
+        heading("선호 단어")
         label("사람 이름이나 제품명을 한 줄에 하나씩 적으세요. 인식 서비스에 힌트로 보내며, 결과가 항상 이 표기로 바뀌지는 않습니다.")
         val terms = EditText(this).apply {
             hint = "예) Givoice"
@@ -459,7 +465,7 @@ class SettingsActivity : Activity() {
         var updateWords: () -> Unit = {}
         fun section(command: Boolean): () -> List<WordRule> {
             val title = if (command) "명령어 치환" else "치환 단어"
-            label(title, 18f)
+            heading(title)
             label(if (command) "발화 전체와 가장 비슷한 표현을 선택합니다. 동점이면 등록 순서를 따릅니다. 왼쪽에 ‘클리어, clear’를, 오른쪽에 ‘/clear’를 등록하면 기본 설정에서 ‘Clear?’도 바뀌고 ‘클리어 해줘’에는 적용되지 않습니다. 여러 표현은 쉼표로 구분하세요. 대소문자와 문장부호는 무시합니다."
                 else "문장 안에서도 왼쪽 단어를 오른쪽 표기로 바꿉니다. 예를 들어 ‘지보이스 실행’을 ‘Givoice 실행’으로 바꿀 수 있습니다. 대소문자를 구분하며, 오른쪽을 비우면 해당 단어를 지웁니다. 두 종류의 치환 모두 기기에서 처리합니다.")
             val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -497,7 +503,7 @@ class SettingsActivity : Activity() {
             }
         }
         val words = section(false)
-        label("명령어 유사도 (%)", 18f)
+        heading("명령어 유사도 (%)")
         val similarity = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(prefs.data.getInt("command_similarity", 100).toString())
