@@ -282,6 +282,7 @@ struct App {
     recording: Option<Recording>,
     live: Option<givoice_realtime::Live>,
     bubble_input: bool,
+    cursor_input: bool,
     live_confirmed: String,
     live_caption: String,
     typing: Option<crate::typing::Typing>,
@@ -504,6 +505,7 @@ pub fn run() -> Result<(), String> {
             recording: None,
             live: None,
             bubble_input: false,
+            cursor_input: false,
             live_confirmed: String::new(),
             live_caption: String::new(),
             typing: None,
@@ -1357,7 +1359,8 @@ unsafe fn type_live(hwnd: HWND) {
     // Also while the trigger is held: hold-to-talk is exactly when words should
     // appear. `Typing::update` itself refuses while Ctrl, Alt or Win is down.
     // A turn that began while an earlier result was pending starts typing now.
-    if !app(hwnd).bubble_input && app(hwnd).live.is_some() && app(hwnd).recording.is_some() && app(hwnd).typing.is_none()
+    if !app(hwnd).bubble_input && !app(hwnd).cursor_input { return; }
+    if app(hwnd).cursor_input && app(hwnd).live.is_some() && app(hwnd).recording.is_some() && app(hwnd).typing.is_none()
         && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled
     {
         app(hwnd).typing = Some(crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
@@ -1379,7 +1382,9 @@ unsafe fn type_live(hwnd: HWND) {
     }
     if let Some(typing) = app(hwnd).typing.as_mut() {
         typing.update(&text);
-        if typing.rejected() && app(hwnd).settings.live_input == "auto" {
+        if typing.rejected() {
+            app(hwnd).cursor_input = false;
+            if app(hwnd).settings.live_input != "auto" { return; }
             app(hwnd).bubble_input = true;
             overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position, true);
             SetTimer(hwnd, 1, 16, None);
@@ -1438,11 +1443,13 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
         Ok(recording) => {
             // An earlier result still on its way would land in the middle of this one.
             let mode = &app(hwnd).settings.live_input;
-            app(hwnd).bubble_input = live.is_some() &&
-                (mode == "bubble" || (mode == "auto" && crate::typing::Typing::prefers_bubble()));
+            let cursor = live.is_some() && mode != "bubble" && !crate::typing::Typing::prefers_bubble();
+            let bubble = live.is_some() && !cursor && mode != "direct";
+            app(hwnd).cursor_input = cursor;
+            app(hwnd).bubble_input = bubble;
             app(hwnd).live_confirmed.clear();
             app(hwnd).live_caption.clear();
-            app(hwnd).typing = (!app(hwnd).bubble_input && live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
+            app(hwnd).typing = (cursor && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
                 .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
             app(hwnd).live = live;
             app(hwnd).recording = Some(recording);
@@ -2463,11 +2470,11 @@ unsafe fn show_settings(root: HWND) {
         0,
     );
     label("실시간 입력", 274);
-    let live_input = control(dialog, "COMBOBOX", "", combo, 165, 230, 190, 130, 0);
-    for name in ["자동", "직접 입력", "버블"] {
+    let live_input = control(dialog, "COMBOBOX", "", combo, 165, 230, 365, 130, 0);
+    for name in ["항상 버블로 표시", "커서 입력이 안 될 때 버블로 표시", "가능할 때만 커서에 입력"] {
         SendMessageW(live_input, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
     }
-    let mode = match settings.live_input.as_str() { "direct" => 1, "bubble" => 2, _ => 0 };
+    let mode = match settings.live_input.as_str() { "bubble" => 0, "auto" => 1, _ => 2 };
     SendMessageW(live_input, CB_SETCURSEL, mode, 0);
     SendMessageW(login_start, BM_SETCHECK, usize::from(login_item::enabled()), 0);
     label("녹음 효과음", 128);
@@ -2759,25 +2766,26 @@ unsafe fn cached_or_refresh_models(hwnd: HWND) {
     }
 }
 
-unsafe fn update_no_verbatim(dialog: HWND) {
+unsafe fn update_model_controls(dialog: HWND) {
     let state = dialog_state(dialog);
     let model = selected_model(state.model);
     let enabled = state.shown_provider == Some(Provider::ElevenLabs)
         && Settings::supports_no_verbatim(model.as_str());
     EnableWindow(state.no_verbatim, i32::from(enabled));
+    EnableWindow(state.live_input, i32::from(live_models(state.shown_provider).contains(&model.as_str())));
 }
 
 unsafe fn model_changed(dialog: HWND) {
     let state = dialog_state(dialog);
     let selected = selected_model(state.model);
-    let notice = "실시간 전사 · 말하는 동안 입력하고 고칩니다 · Esc는 입력한 글도 지웁니다";
+    let notice = "실시간 전사 · 입력 탭에서 표시 방식을 선택하세요";
     if live_models(state.shown_provider).contains(&selected.as_str()) {
         SetWindowTextW(state.model_hint, wide(notice).as_ptr());
     } else if text(state.model_hint) == notice {
         SetWindowTextW(state.model_hint, wide("").as_ptr());
     }
     if selected.is_empty() {
-        update_no_verbatim(dialog);
+        update_model_controls(dialog);
         return;
     }
     match state.shown_provider {
@@ -2786,7 +2794,7 @@ unsafe fn model_changed(dialog: HWND) {
         Some(Provider::Groq) => state.groq_model = selected,
         None => {}
     }
-    update_no_verbatim(dialog);
+    update_model_controls(dialog);
 }
 
 fn masked_api_key(key: &str) -> String {
@@ -2923,7 +2931,7 @@ unsafe fn update_provider(dialog: HWND) {
         })
         .as_ptr(),
     );
-    update_no_verbatim(dialog);
+    update_model_controls(dialog);
 }
 
 unsafe fn selected_engine(dialog: HWND) -> Engine {
@@ -3224,7 +3232,7 @@ unsafe fn save_dialog(hwnd: HWND) {
     .clamp(0, 200) as u16;
     updated.command_similarity = 100 - SendMessageW(dialog.similarity, CB_GETCURSEL, 0, 0).clamp(0, 99) as u8;
     updated.live_input = match SendMessageW(dialog.live_input, CB_GETCURSEL, 0, 0) {
-        1 => "direct", 2 => "bubble", _ => "auto",
+        0 => "bubble", 1 => "auto", _ => "direct",
     }.into();
     updated.auto_send = SendMessageW(dialog.auto_send, BM_GETCHECK, 0, 0) == 1;
     match updated.save() {

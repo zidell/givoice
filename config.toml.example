@@ -45,9 +45,10 @@ log_retention_hours = 168
 # 붙여넣기 직후 Enter를 눌러 메시지를 자동 전송할지 여부 (true/false, 기본 true)
 auto_send = true
 
-# macOS·Windows 실시간 입력 방식. auto(기본)는 일부 터미널에서 버블로 전환합니다.
-# direct는 직접 입력, bubble은 위젯에 표시한 뒤 한 번만 입력합니다. Linux는 항상 버블입니다.
-live_input = "auto"
+# OpenAI·ElevenLabs 실시간 모델에서만 적용합니다. Linux는 항상 버블로 표시합니다.
+# bubble은 항상 버블, auto는 커서 입력이 불가능할 때 버블로 표시합니다.
+# direct(기본)는 가능한 경우에만 커서에 실시간 입력합니다. 그 외에는 최종 결과만 전달합니다.
+live_input = "direct"
 
 # 명령어 유사도 1~100%. 기본 100은 정확히 일치해야 합니다. 낮추면 오작동할 수 있습니다.
 # 한글은 자모 단위로 비교합니다. 128자를 넘으면 정확히 일치할 때만 적용합니다.

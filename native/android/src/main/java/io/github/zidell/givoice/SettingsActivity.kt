@@ -47,6 +47,8 @@ class Preferences(context: Context) {
             require(value in recordingLimits)
             data.edit().putInt(LIMIT_KEY, value).apply()
         }
+    val liveInput get() = data.getString("live_input", null)
+        ?.takeIf { it == "auto" || it == "bubble" } ?: "direct"
     val provider get() = Provider.valueOf(data.getString("provider", Provider.Groq.name)!!)
     internal fun vocabulary() = Vocabulary(data.getString("terms", "").orEmpty(), data.getString("rules", "").orEmpty(),
         data.getInt("command_similarity", 100))
@@ -289,7 +291,10 @@ class SettingsActivity : Activity() {
         button("모델 목록 새로고침  ↻") { catalog.refresh() }
         val saveService = button("서비스 설정 저장") { catalog.save() }
         saveService.gravity = android.view.Gravity.CENTER
+        val liveInput = Spinner(this)
         catalog.onStateChange = {
+            liveInput.isEnabled = catalog.isLive
+            liveInput.alpha = if (catalog.isLive) 1f else 0.5f
             val stored = prefs.provider
             val pending = catalog.changed
             val hasSavedKey = prefs.data.contains(stored.name)
@@ -354,20 +359,21 @@ class SettingsActivity : Activity() {
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         label("시간이 되면 녹음을 마치고 음성을 인식합니다.")
         label("실시간 입력", 18f)
-        val modes = listOf("auto", "direct", "bubble")
-        column.addView(Spinner(this).apply {
+        val modes = listOf("bubble", "auto", "direct")
+        column.addView(liveInput.apply {
             contentDescription = "실시간 입력"
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
-                listOf("자동", "직접 입력", "버블"))
-            setSelection(modes.indexOf(prefs.data.getString("live_input", "auto")).coerceAtLeast(0))
+                listOf("항상 버블로 표시", "커서 입력이 안 될 때 버블로 표시", "가능할 때만 커서에 입력"))
+            setSelection(modes.indexOf(prefs.liveInput))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
-                    prefs.data.edit().putString("live_input", modes[position]).apply()
+                    if (parent.isEnabled && modes[position] != prefs.liveInput)
+                        prefs.data.edit().putString("live_input", modes[position]).apply()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>) = Unit
             }
         }, LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
-        label("실시간 입력이 보이지 않는 앱에서는 버블을 선택하세요. 키보드 위에 표시하고 끝나면 한 번만 입력합니다.")
+        label("OpenAI·ElevenLabs 실시간 모델에서만 설정할 수 있습니다. 기본값은 가능한 앱에서만 커서에 입력하고, 그 외에는 최종 결과만 입력합니다.")
         val volume = TextView(this)
         column.addView(volume)
         column.addView(SeekBar(this).apply {

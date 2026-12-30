@@ -2,6 +2,13 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
+    func testCursorOnlyByDefaultAndRealtimeChoices() {
+        XCTAssertEqual(Settings().liveInput, "direct")
+        XCTAssertEqual(TranscriptionProvider.openAI.liveModels, ["gpt-live-transcribe"])
+        XCTAssertTrue(TranscriptionProvider.elevenLabs.liveModels.contains("scribe_v3_live"))
+        XCTAssertTrue(TranscriptionProvider.groq.liveModels.isEmpty)
+    }
+
     func testBubbleKeepsTheClockAtTheConfiguredAnchor() {
         XCTAssertEqual(OverlayPosition.bottomCenter.bubblePosition, .minimalBottomCenter)
         XCTAssertEqual(OverlayPosition.minimalTopRight.bubblePosition, .minimalTopRight)

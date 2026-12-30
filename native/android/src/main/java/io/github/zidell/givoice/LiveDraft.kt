@@ -11,18 +11,19 @@ private fun words(text: String) = text.split(spaces).filter { it.isNotEmpty() }
  * (its send button), what was there is left alone and later words start anew.
  */
 internal class LiveDraft(var input: InputConnection, val session: LiveSession,
-                         private val mode: String = "auto", rawEditor: Boolean = false) {
-    var bubble = mode == "bubble" || (mode == "auto" && rawEditor)
+                         private val mode: String = "direct", rawEditor: Boolean = false) {
+    var canCompose = !rawEditor && mode != "bubble"
         private set
+    val bubble get() = mode == "bubble" || (mode == "auto" && !canCompose)
     private var checked = false
-    val awaitingCheck get() = mode == "auto" && !checked && !attached && !bubble && shown.isNotEmpty() && sentWords == 0
+    val awaitingCheck get() = canCompose && !checked && !attached && shown.isNotEmpty() && sentWords == 0
 
     // Check only our first composition. A later disappearance can be a send.
     fun verify(expected: String) {
         if (!awaitingCheck || shown != expected) return
         checked = true
         val before = input.getTextBeforeCursor(expected.length, 0)?.toString()
-        if (before != expected) bubble = true
+        if (before != expected) canCompose = false
     }
 
     private var prefix: String? = null
@@ -48,11 +49,11 @@ internal class LiveDraft(var input: InputConnection, val session: LiveSession,
 
     fun show(text: String) {
         val current = remaining(text)
-        if (bubble || current.isEmpty() || current == target) return
+        if (!canCompose || current.isEmpty() || current == target) return
         val space = prefix ?: spacedText(input.getTextBeforeCursor(1, 0), current).removeSuffix(current)
         val next = space + current
         if (!input.setComposingText(next, 1)) {
-            if (mode == "auto") bubble = true
+            canCompose = false
             return
         }
         target = current

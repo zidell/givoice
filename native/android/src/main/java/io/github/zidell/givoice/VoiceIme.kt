@@ -263,7 +263,7 @@ class VoiceIme : InputMethodService() {
     private fun showDraft() {
         val current = draft ?: return
         if (busy || pending != null) return
-        if (!current.bubble && current.latest.isNotEmpty()) {
+        if (current.canCompose && current.latest.isNotEmpty()) {
             follow(current)
             if (current.awaitingCheck) return
             val first = !current.wrote
@@ -483,7 +483,7 @@ class VoiceIme : InputMethodService() {
             val live = liveSession()
             val input = currentInputConnection
             draft = if (live != null && input != null && pending == null) LiveDraft(input, live,
-                prefs.data.getString("live_input", "auto") ?: "auto",
+                prefs.liveInput,
                 currentInputEditorInfo?.inputType == InputType.TYPE_NULL) else null
             recorder = AudioCapture(live).apply { start() }
             main.post(meter)

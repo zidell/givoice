@@ -39,7 +39,7 @@ struct Settings {
     var recordingTimeLimitMinutes = 30
     var logRetentionHours = Settings.defaultLogRetentionHours
     var commandSimilarity = 100
-    var liveInput = "auto"
+    var liveInput = "direct"
     var autoSend = true
     var language = "ko"
     var keyterms: [String] = []

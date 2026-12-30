@@ -114,6 +114,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var live: LiveTranscription?
     private var liveToken = UUID()
     private var bubbleInput = false
+    private var cursorInput = false
     private var liveTyping: LiveTyping?
     private var recordingStartedAt: TimeInterval?
     private var recordingLimitMinutes = 30
@@ -564,6 +565,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             return
         }
         // A turn that began while an earlier result was pending starts typing now.
+        guard cursorInput else { return }
         if recordingURL != nil, liveTyping == nil, jobs.isEmpty, !pasteScheduled, pasteQueue.isEmpty {
             liveTyping = LiveTyping(ignoring: Set(triggerKeyCodes.map { UInt16($0) } + [49, 53]))
         }
@@ -669,9 +671,9 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 }
             }
             // An earlier result still on its way would land in the middle of this one.
-            bubbleInput = live != nil && (settings.liveInput == "bubble" ||
-                (settings.liveInput == "auto" && LiveTyping.prefersBubble))
-            liveTyping = !bubbleInput && live != nil && jobs.isEmpty && !pasteScheduled && pasteQueue.isEmpty
+            cursorInput = live != nil && settings.liveInput != "bubble" && !LiveTyping.prefersBubble
+            bubbleInput = live != nil && !cursorInput && settings.liveInput != "direct"
+            liveTyping = cursorInput && jobs.isEmpty && !pasteScheduled && pasteQueue.isEmpty
                 ? LiveTyping(ignoring: Set(triggerKeyCodes.map { UInt16($0) } + [49, 53])) : nil
             uploadStream = settings.engine == .system ? nil : RecordingUploadStream(url: url, live: live)
             refreshPhase()

@@ -9,7 +9,7 @@ class LiveDraftTest {
     @Test fun rejectedOrIgnoredCompositionUsesBubbleAndCommitsOnce() {
         for (accepted in listOf(false, true)) {
             val field = Field("앞", ignore = true, accepted = accepted)
-            val draft = draft(field)
+            val draft = LiveDraft(field.connection, draft(field).session, "auto")
             draft.show("초안")
             draft.verify(draft.shown)
             assertEquals(true, draft.bubble)
@@ -17,6 +17,31 @@ class LiveDraftTest {
             assertEquals("앞", field.text)
             draft.commit("최종")
             assertEquals("앞 최종", field.text)
+        }
+    }
+
+    @Test fun defaultSkipsUnsupportedEditorsWithoutShowingBubble() {
+        for (accepted in listOf(false, true)) {
+            val field = Field("앞", ignore = true, accepted = accepted)
+            val draft = draft(field)
+            draft.show("초안")
+            draft.verify(draft.shown)
+            assertEquals(false, draft.canCompose)
+            assertEquals(false, draft.bubble)
+            draft.commit("결과")
+            assertEquals("앞 결과", field.text)
+        }
+    }
+
+    @Test fun rawEditorsNeverReceiveDrafts() {
+        for (mode in listOf("direct", "auto", "bubble")) {
+            val field = Field("")
+            val draft = LiveDraft(field.connection, draft(field).session, mode, rawEditor = true)
+            draft.show("초안")
+            assertEquals("", field.text)
+            assertEquals(mode != "direct", draft.bubble)
+            draft.commit("결과")
+            assertEquals("결과", field.text)
         }
     }
 

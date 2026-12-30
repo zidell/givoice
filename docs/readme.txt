@@ -282,12 +282,16 @@ syllables are split into jamo. For example 취쇼 matches 취소 at 75%, not 76%
 Above 128 Unicode scalars on either side only exact matches qualify. Lower
 thresholds may trigger unwanted keystrokes, especially with auto_send.
 
-On macOS, Windows and Android, live_input is auto (default), direct or bubble.
-Auto uses the bubble for known terminal windows on desktop and raw editors
-on Android. Windows and Android can also detect rejected input, but some
-apps silently ignore it. Select bubble for those apps. Bubble shows a preview
-and inserts once at the end. It cannot guarantee final insertion. Keep the
-desktop widget visible for bubble mode. Linux always uses the widget.
+On macOS, Windows and Android, live_input is enabled only for OpenAI and
+ElevenLabs realtime models. The saved choice persists across model changes.
+- bubble always shows a preview and inserts the final result once.
+- auto uses the bubble when direct input is unavailable.
+- direct (default) types live only where supported. Else it delivers the
+  final result without a preview.
+Known terminal windows on desktop and raw editors on Android skip live typing.
+Windows and Android also detect some rejected input. Apps may silently
+ignore input. Select bubble for those apps. Keep the desktop widget visible
+to see previews. Linux shows the fixed bubble choice and ignores live_input.
 
 Ordinary replacement rules run in order and accept `=>` or `->`; an empty right side
 deletes matching text. On all three platforms, recognized bracket tokens such as

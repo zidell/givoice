@@ -20,7 +20,7 @@ internal class ModelPicker(
     private val defaultHintColors = secret.hintTextColors
     private val status = TextView(activity)
     private val liveNotice = TextView(activity).apply {
-        text = "실시간 전사 · 녹음하는 동안 음성을 보내고 입력칸에 바로 쓰며 고칩니다. 녹음을 취소하면 쓰던 글도 지웁니다."
+        text = "실시간 전사 · 입력기 설정에서 커서 입력과 버블 표시 방식을 선택할 수 있습니다."
         visibility = View.GONE
     }
     private val clean = CheckBox(activity).apply {
@@ -37,6 +37,7 @@ internal class ModelPicker(
     private val selected get() = models.selectedItem as? String
     private val delayed = Runnable { refresh() }
     var onStateChange: () -> Unit = {}
+    val isLive get() = choice() in provider.liveModels()
     val keyStored get() = prefs.data.contains(provider.name)
     val hasKey get() = secret.text.isNotBlank() || keyStored
     val changed get() = secret.text.isNotBlank() || provider != prefs.provider ||

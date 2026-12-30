@@ -48,7 +48,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     private var recordingStartSoundPreview: AVAudioPlayer?
     private let similarity = NSPopUpButton()
     private let liveInput = NSPopUpButton()
-    private let modes = ["auto", "direct", "bubble"]
+    private let modes = ["bubble", "auto", "direct"]
     private let autoSend = NSButton(checkboxWithTitle: "붙여넣은 뒤 Enter 입력", target: nil, action: nil)
     private let loginStart = NSButton(checkboxWithTitle: "로그인 시 자동 실행", target: nil, action: nil)
     /// 저장을 누른 순간의 로그인 시 자동 실행 선택. 설정 파일이 아니라 LoginItem에 반영한다.
@@ -308,8 +308,8 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         }
         place(loginStart, top: 232)
         addLabel("실시간 입력", top: 268)
-        liveInput.addItems(withTitles: ["자동", "직접 입력", "버블"])
-        liveInput.selectItem(at: modes.firstIndex(of: original.liveInput) ?? 0)
+        liveInput.addItems(withTitles: ["항상 버블로 표시", "커서 입력이 안 될 때 버블로 표시", "가능할 때만 커서에 입력"])
+        liveInput.selectItem(at: modes.firstIndex(of: original.liveInput) ?? 2)
         place(liveInput, top: 266)
 
         form = page("단어·치환")
@@ -426,7 +426,7 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         model.isEnabled = provider != nil
         refreshButton.isEnabled = true
         refreshButton.title = provider == nil ? "설정 안내" : "새로고침"
-        updateNoVerbatim()
+        updateModelControls()
     }
 
     private var selectedEngine: TranscriptionEngine {
@@ -454,8 +454,9 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
         modelHint.textColor = problem == nil ? .secondaryLabelColor : .systemRed
     }
 
-    private func updateNoVerbatim() {
+    private func updateModelControls() {
         let selected = model.titleOfSelectedItem ?? ""
+        liveInput.isEnabled = shownProvider?.liveModels.contains(selected) == true
         noVerbatim.isEnabled = shownProvider == .elevenLabs
             && Settings.supportsNoVerbatim(selected)
     }
@@ -463,14 +464,14 @@ final class SettingsDialog: NSObject, NSTextFieldDelegate {
     @objc private func modelSelectionChanged(_ sender: Any?) {
         if let shownProvider, let selected = model.titleOfSelectedItem {
             selectedModels[shownProvider] = selected
-            let notice = "실시간 전사 · 말하는 동안 입력하고 고칩니다 · Esc는 입력한 글도 지웁니다"
+            let notice = "실시간 전사 · 입력 탭에서 표시 방식을 선택하세요"
             if shownProvider.liveModels.contains(selected) {
                 modelHint.stringValue = notice
             } else if modelHint.stringValue == notice {
                 modelHint.stringValue = ""
             }
         }
-        updateNoVerbatim()
+        updateModelControls()
     }
 
     @objc private func refreshModels(_ sender: Any?) {

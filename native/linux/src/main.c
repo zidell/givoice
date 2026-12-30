@@ -1983,6 +1983,20 @@ static void build_settings_window(GtkApplication *application) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app.login_start), login_start_enabled());
     gtk_grid_attach(GTK_GRID(compact), app.login_start, 1, 6, 1, 1);
 
+    GtkWidget *live_input = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(live_input), "항상 버블로 표시");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(live_input), 0);
+    gtk_widget_set_sensitive(live_input, FALSE);
+    gtk_widget_set_hexpand(live_input, TRUE);
+    GtkWidget *live_label = gtk_label_new("실시간 입력");
+    gtk_widget_set_halign(live_label, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(compact), live_label, 0, 7, 1, 1);
+    gtk_grid_attach(GTK_GRID(compact), live_input, 1, 7, 1, 1);
+    GtkWidget *live_help = gtk_label_new("Linux에서는 항상 버블로 표시하는 방식만 지원합니다.");
+    gtk_label_set_line_wrap(GTK_LABEL(live_help), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(live_help), 0);
+    gtk_grid_attach(GTK_GRID(compact), live_help, 1, 8, 1, 1);
+
     GtkWidget *words = settings_page(tabs, "단어·치환");
     GtkWidget *words_grid = form_grid(words);
     form_row(words_grid, 0, "선호 단어\n인식 힌트", words_scroll);

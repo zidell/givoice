@@ -102,7 +102,7 @@ impl Default for Settings {
             recording_time_limit_minutes: default_recording_limit(),
             log_retention_hours: default_log_retention(),
             command_similarity: 100,
-            live_input: "auto".into(),
+            live_input: "direct".into(),
             auto_send: true,
             language: "ko".into(),
             keyterms: Vec::new(),
@@ -368,7 +368,7 @@ impl Settings {
     fn from_config(text: &str) -> Option<Self> {
         let mut value = toml::from_str::<Self>(text).ok()?;
         if !(1..=100).contains(&value.command_similarity) { value.command_similarity = 100; }
-        if !matches!(value.live_input.as_str(), "direct" | "bubble") { value.live_input = "auto".into(); }
+        if !matches!(value.live_input.as_str(), "auto" | "bubble") { value.live_input = "direct".into(); }
         let has_volume = toml::from_str::<toml::Table>(text)
             .ok()?
             .contains_key("recording_start_sound_volume");
@@ -597,6 +597,11 @@ mod tests {
     fn realtime_only_for_matching_engines() {
         use super::Engine;
         let mut value = Settings::default();
+        assert_eq!(value.live_input, "direct");
+        for mode in ["bubble", "auto", "direct"] {
+            let loaded = Settings::from_config(&format!("live_input = \"{mode}\"")).unwrap();
+            assert_eq!(loaded.live_input, mode);
+        }
         value.transcription_engine = Engine::ElevenLabs;
         value.api_key = "sk_test_key".into();
         assert_eq!(value.live_model(), None);
