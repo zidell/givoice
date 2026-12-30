@@ -22,6 +22,8 @@ library.gv_stream_new.restype = ctypes.c_void_p
 library.gv_stream_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
 library.gv_stream_samples.argtypes = [ctypes.c_void_p]
 library.gv_stream_samples.restype = ctypes.c_size_t
+library.gv_stream_quiet_tail.argtypes = [ctypes.c_void_p]
+library.gv_stream_quiet_tail.restype = ctypes.c_double
 library.gv_stream_finish.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
 library.gv_stream_free.argtypes = [ctypes.c_void_p]
 
@@ -57,6 +59,15 @@ reference = json.loads(Path(sys.argv[2]).with_suffix('.word-spans.json').read_te
 last_word = max(end for start, end in reference['word_spans'])
 protected_end = math.ceil((last_word + .1) * 16000) * 2
 speech = speech[:protected_end]
+stream = library.gv_stream_new()
+assert stream and library.gv_stream_quiet_tail(stream) == 0
+assert library.gv_stream_push(stream, speech, len(speech)) == 0
+assert library.gv_stream_quiet_tail(stream) == 0
+assert library.gv_stream_push(stream, bytes(64000), 64000) == 0
+assert last_word < library.gv_stream_quiet_tail(stream) < last_word + 1
+assert library.gv_stream_push(stream, speech, len(speech)) == 0
+assert library.gv_stream_quiet_tail(stream) == 0
+library.gv_stream_free(stream)
 assert trim(wav(speech))[0] == 0
 assert trim(wav(bytes(16000)))[0] == 0  # Don't classify/truncate sub-second utterances.
 assert trim(wav(bytes(32000)))[0] == 2  # One second of silence is enough to skip input.
@@ -232,6 +243,9 @@ def streamed(pcm, step):
     for at in range(0, len(pcm), step):
         assert library.gv_stream_push(stream, pcm[at:at + step], len(pcm[at:at + step])) == 0
     assert library.gv_stream_samples(stream) == len(pcm) // 2
+    tail = library.gv_stream_quiet_tail(stream)
+    assert tail == library.gv_stream_quiet_tail(stream)
+    assert 0 <= tail <= len(pcm) / 32000
     output, size = ctypes.c_void_p(), ctypes.c_size_t()
     status = library.gv_stream_finish(stream, ctypes.byref(output), ctypes.byref(size))
     result = ctypes.string_at(output, size.value) if output.value else None

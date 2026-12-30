@@ -38,6 +38,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Buffers {
+    quiet_tail: f64,
+    samples_bytes: usize,
     audio: Vec<u8>,
     voice: Voice,
     /// Audio not yet long enough to judge as one packet.
@@ -69,6 +71,7 @@ impl Input {
             return;
         }
         b.audio.extend_from_slice(pcm);
+        b.samples_bytes += pcm.len();
         b.heard.extend_from_slice(pcm);
         while b.heard.len() >= PACKET {
             let packet: Vec<u8> = b.heard.drain(..PACKET).collect();
@@ -127,7 +130,14 @@ impl Live {
         matches!(self.0.buffers.lock().unwrap().result, Some(Err(())))
     }
     pub fn finish(&self, cancelled: impl Fn() -> bool) -> Result<String, ()> {
-        self.0.buffers.lock().unwrap().end = true;
+        self.finish_with_tail(0.0, cancelled)
+    }
+    pub fn finish_with_tail(&self, quiet_tail: f64, cancelled: impl Fn() -> bool) -> Result<String, ()> {
+        {
+            let mut b = self.0.buffers.lock().unwrap();
+            b.quiet_tail = quiet_tail;
+            b.end = true;
+        }
         let start = Instant::now();
         while !cancelled() && start.elapsed() < Duration::from_secs(25) {
             if let Some(result) = self.0.buffers.lock().unwrap().result.take() {
@@ -355,7 +365,7 @@ fn encode(text: &str) -> String {
 fn scribe_url(config: &Config) -> String {
     let mut url = format!(
         "wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id={}&audio_format=pcm_16000\
-         &commit_strategy=vad&vad_silence_threshold_secs={PAUSE_SECONDS}",
+         &commit_strategy=vad&vad_silence_threshold_secs={PAUSE_SECONDS}&include_timestamps=true",
         config.model
     );
     if config.no_verbatim {
@@ -429,6 +439,21 @@ fn run(input: &Input, config: &Config) -> Result<String, ()> {
     pump(input, openai, &mut ws)
 }
 
+// Only a separate final commit, never a suffix of a spoken sentence.
+fn silent_filler(text: &str, event: &Value, quiet: f64, duration: f64) -> bool {
+    let token = letters(text);
+    if quiet <= 0.0 || event["text"].as_str() != Some(text)
+        || !["아", "어", "응", "음", "네", "예"].contains(&token.as_str()) {
+        return false;
+    }
+    let Some(words) = event["words"].as_array() else { return false };
+    let mut words = words.iter().filter(|w| w["type"] == "word");
+    let Some(w) = words.next() else { return false };
+    let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { return false };
+    words.next().is_none() && w["text"].as_str().map(letters).as_ref() == Some(&token)
+        && start >= quiet && end > start && end <= duration && end - start <= 0.05
+}
+
 fn pump<S: std::io::Read + std::io::Write>(
     input: &Input,
     openai: bool,
@@ -440,6 +465,8 @@ fn pump<S: std::io::Read + std::io::Write>(
     // Deadline for more Scribe replies once one has arrived after the end.
     let mut settle: Option<Instant> = None;
     let mut transcript = Transcript::default();
+    let mut last_commit = None;
+    let mut omit_from = None;
     let mut pause = Voice::default();
     let mut commits = 0;
     let start = Instant::now();
@@ -496,6 +523,9 @@ fn pump<S: std::io::Read + std::io::Write>(
             };
             if complete {
                 let _ = ws.close(None);
+                if let Some(at) = omit_from {
+                    transcript.stable.truncate(at);
+                }
                 return Ok(transcript.stable);
             }
         }
@@ -546,6 +576,8 @@ fn pump<S: std::io::Read + std::io::Write>(
             "committed_transcript" => {
                 let before = transcript.stable.len();
                 let text = event["text"].as_str().ok_or(())?;
+                omit_from = None;
+                last_commit = (ended.is_some() && before > 0).then(|| (before, text.to_owned()));
                 join(&mut transcript.stable, text);
                 if !letters(text).is_empty() {
                     transcript.echo = letters(text);
@@ -556,6 +588,15 @@ fn pump<S: std::io::Read + std::io::Write>(
                 if ended.is_some() {
                     settle = Some(Instant::now());
                 }
+            }
+            "committed_transcript_with_timestamps" => {
+                if let Some((at, text)) = last_commit.take() {
+                    let b = input.buffers.lock().unwrap();
+                    if silent_filler(&text, &event, b.quiet_tail, b.samples_bytes as f64 / 32000.0) {
+                        omit_from = Some(at);
+                    }
+                }
+                continue;
             }
             // Scribe reports a commit with too little audio this way; the text
             // already committed is complete.

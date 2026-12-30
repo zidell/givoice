@@ -103,6 +103,29 @@ static float infer(GvVad *v) {
     return sigmoid(out);
 }
 
+double gv_vad_quiet_tail(const GvVad *v, const int16_t *pending, size_t count) {
+    // Use all voices, including quiet ones. Finish the partial chunks on a
+    // snapshot so a failed live connection can still use the original upload.
+    GvVad snapshot = *v;
+    for (size_t i = 0; i < count; i++) {
+        snapshot.chunk[snapshot.filled++] = pending[i] / 32768.f;
+        if (snapshot.filled == CHUNK) {
+            if (infer(&snapshot) >= SPEECH_THRESHOLD) return 0;
+            snapshot.filled = 0;
+        }
+    }
+    if (snapshot.filled) {
+        memset(snapshot.chunk + snapshot.filled, 0, (CHUNK - snapshot.filled) * sizeof(float));
+        if (infer(&snapshot) >= SPEECH_THRESHOLD) return 0;
+    }
+    size_t last = v->count;
+    while (last && v->probabilities[last - 1] < SPEECH_THRESHOLD) last--;
+    // Require a full second without speech and preserve the usual 300 ms edge.
+    size_t samples = v->count * CHUNK + v->filled + count;
+    if (!last || samples - last * CHUNK < 16000) return 0;
+    return last * CHUNK / 16000.0 + 0.3;
+}
+
 GvVad *gv_vad_new(void) {
     GvVad *v = calloc(1, sizeof(*v));
     if (!v) return NULL;

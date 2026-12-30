@@ -2,6 +2,15 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
+    func testSilentFillerRequiresASeparateTimedWord() {
+        let word: [String: Any] = ["text": "응", "type": "word", "start": 10.48, "end": 10.50]
+        let event: [String: Any] = ["text": "응.", "words": [word]]
+        XCTAssertTrue(silentFiller("응.", event: event, quiet: 9.02, duration: 10.52))
+        XCTAssertFalse(silentFiller("응.", event: event, quiet: 10.51, duration: 10.52))
+        XCTAssertFalse(silentFiller("나의 대답은? 응.", event: event, quiet: 9.02, duration: 10.52))
+        XCTAssertFalse(silentFiller("응.", event: [:], quiet: 9.02, duration: 10.52))
+    }
+
     func testTranscriptDropsEchoesFillersAndCutOffGuesses() {
         var transcript = LiveTranscript()
         transcript.hear("네")

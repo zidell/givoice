@@ -49,10 +49,11 @@ extern "C" fn gv_live_failed(session: &Live) -> i32 {
 #[no_mangle]
 extern "C" fn gv_live_finish(
     session: &Live,
+    quiet_tail: f64,
     cancelled: extern "C" fn(*mut c_void) -> i32,
     data: *mut c_void,
 ) -> *mut c_char {
-    export(session.finish(|| cancelled(data) != 0).ok())
+    export(session.finish_with_tail(quiet_tail, || cancelled(data) != 0).ok())
 }
 #[no_mangle]
 unsafe extern "C" fn gv_live_release(text: *mut c_char) {

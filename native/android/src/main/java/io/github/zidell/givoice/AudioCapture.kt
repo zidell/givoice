@@ -16,6 +16,8 @@ internal class AudioStream : Closeable {
     private external fun create(): Long
     private external fun push(handle: Long, pcm: ShortArray, count: Int, levels: DoubleArray): Boolean
     private external fun finish(handle: Long): ByteArray?
+    private external fun quietTailStart(handle: Long): Double
+    fun quietTail() = quietTailStart(handle)
     private external fun destroy(handle: Long)
 
     private var handle = create().also { check(it != 0L) }
@@ -54,7 +56,7 @@ internal class AudioCapture(val live: LiveSession? = null) {
                     synchronized(levels) { stream.bands.copyInto(levels) }
                 }
                 if (cancelled) byteArrayOf() else {
-                    live?.finish()
+                    live?.finish(stream.quietTail())
                     stream.finish()
                 }
             }

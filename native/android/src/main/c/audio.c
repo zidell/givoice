@@ -34,6 +34,11 @@ JNIEXPORT jboolean JNICALL METHOD(push)(JNIEnv *env, jobject self, jlong handle,
     return JNI_TRUE;
 }
 
+JNIEXPORT jdouble JNICALL METHOD(quietTailStart)(JNIEnv *env, jobject self, jlong handle) {
+    Capture *c = (Capture *)(intptr_t)handle;
+    return c ? gv_stream_quiet_tail(c->stream) : 0;
+}
+
 // Empty means no speech. A null result indicates a processing error.
 JNIEXPORT jbyteArray JNICALL METHOD(finish)(JNIEnv *env, jobject self, jlong handle) {
     Capture *c = (Capture *)(intptr_t)handle;

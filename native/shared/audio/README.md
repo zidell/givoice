@@ -392,3 +392,24 @@ recordings, splits fell from 30 to 13. All nine from the noisy cafe session
 backgrounds of -28.9 dB or lower. Who spoke in them was not labelled.
 The earlier 384-utterance level simulation predates this rule. A neighbour who
 is clearly audible in an otherwise quiet room is now uploaded.
+
+## Checking the last word of a live transcript
+
+All four capture paths use `gv_stream_quiet_tail` before finishing the stream.
+It reads the existing Silero probabilities before speaker separation. After
+at least one second without detected speech, the protected region extends
+300 ms past the last speech chunk, matching the upload margin. A snapshot
+checks pending samples without modifying the fallback upload.
+
+The Scribe realtime adapters request word times. Only a separate one-word
+commit received after the final packet, after other text, can be omitted.
+Its timestamp event must match the commit, contain exactly one word from
+the existing Korean filler list, and place that word entirely in the quiet
+tail with a positive duration of at most 50 ms. A later commit overrides the
+decision. Missing timing, continuous text and untimed providers keep the text.
+There is no extra wait for the timing event.
+
+On 2026-12-30, five reproduced unwanted final syllables lasted 1–40 ms in
+the returned word times. A spoken control lasted 220 ms. The 50 ms ceiling
+leaves a small margin above the observed artifacts. Replays also produced an
+empty word list for a spurious final commit, which remains unfiltered.

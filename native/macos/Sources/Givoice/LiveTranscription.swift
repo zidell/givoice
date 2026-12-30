@@ -27,6 +27,17 @@ extension Settings {
 }
 
 private func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
+func silentFiller(_ text: String, event: [String: Any], quiet: Double, duration: Double) -> Bool {
+    let token = letters(text)
+    guard quiet > 0, ["아", "어", "응", "음", "네", "예"].contains(token),
+          event["text"] as? String == text,
+          let words = event["words"] as? [[String: Any]] else { return false }
+    let spoken = words.filter { $0["type"] as? String == "word" }
+    guard spoken.count == 1, let word = spoken.first,
+          letters(word["text"] as? String ?? "") == token,
+          let start = word["start"] as? Double, let end = word["end"] as? Double else { return false }
+    return start >= quiet && end > start && end <= duration && end - start <= 0.05
+}
 
 private func joined(_ a: String, _ b: String) -> String {
     let next = b.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -163,6 +174,14 @@ final class LiveTranscription {
     private var commits = 0
     private var endedAt: TimeInterval = 0
     private var settleAt: TimeInterval = 0
+    private var capturedBytes = 0
+    private var quietTail = 0.0
+    private var lastCommit: (String, String)?
+    private var withoutTail: String?
+
+    func setQuietTail(_ seconds: Double) {
+        queue.async { self.quietTail = seconds }
+    }
     private var shown = ""
     private var completion: ((String?) -> Void)?
     private var timer: DispatchSourceTimer?
@@ -172,7 +191,7 @@ final class LiveTranscription {
         var endpoint = "wss://api.openai.com/v1/realtime?intent=transcription"
         if !openAI {
             endpoint = "wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=\(model)" +
-                "&audio_format=pcm_16000&commit_strategy=vad&vad_silence_threshold_secs=1.0"
+                "&audio_format=pcm_16000&commit_strategy=vad&vad_silence_threshold_secs=1.0&include_timestamps=true"
             if settings.noVerbatim { endpoint += "&no_verbatim=true" }
             if let code = language(settings.language) { endpoint += "&language_code=" + code }
             // Realtime limits: 100 terms and 1000 characters in total.
@@ -277,7 +296,7 @@ final class LiveTranscription {
                     (now - endedAt >= 6 && transcript.interim.isEmpty)
             if complete {
                 socket.cancel(with: .normalClosure, reason: nil)
-                return deliver(transcript.stable)
+                return deliver(withoutTail ?? transcript.stable)
             }
         }
         if now > deadline { fail() }
@@ -301,6 +320,7 @@ final class LiveTranscription {
         // 30 s of backlog means the connection cannot keep up.
         if audio.count + data.count > 960_000 { return fail() }
         audio.append(data)
+        capturedBytes += data.count
         heard.append(data)
         var fed = false
         while heard.count >= Self.packet {
@@ -412,9 +432,18 @@ final class LiveTranscription {
             if !transcript.interim.isEmpty { settleAt = 0 }
         case "committed_transcript":
             guard let text = event["text"] as? String else { return fail() }
+            withoutTail = nil
+            lastCommit = sentEnd && !transcript.stable.isEmpty ? (transcript.stable, text) : nil
             transcript.commit(text)
             voice.committed()
             if sentEnd { settleAt = now }
+        case "committed_transcript_with_timestamps":
+            if let (before, text) = lastCommit,
+               silentFiller(text, event: event, quiet: quietTail, duration: Double(capturedBytes) / 32000) {
+                withoutTail = before
+            }
+            lastCommit = nil
+            return
         default:
             // Too little audio for the last commit: the committed text is complete.
             if sentEnd && (kind == "commit_throttled" || kind == "insufficient_audio_activity") {

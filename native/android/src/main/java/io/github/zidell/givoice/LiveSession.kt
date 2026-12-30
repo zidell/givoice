@@ -32,6 +32,17 @@ private const val SETTLE_MS = 500L
 private val FILLERS = setOf("아", "어", "응", "음", "네", "예")
 
 private fun letters(text: String) = text.filter { it.isLetterOrDigit() }
+internal fun silentFiller(text: String, event: JSONObject, quiet: Double, duration: Double): Boolean {
+    val token = letters(text)
+    if (quiet <= 0 || token !in FILLERS || event.optString("text") != text) return false
+    val words = event.optJSONArray("words") ?: return false
+    val word = (0 until words.length()).mapNotNull { words.optJSONObject(it) }
+        .singleOrNull { it.optString("type") == "word" } ?: return false
+    val start = word.optDouble("start")
+    val end = word.optDouble("end")
+    return letters(word.optString("text")) == token && start >= quiet &&
+        end > start && end <= duration && end - start <= 0.05
+}
 private fun joined(a: String, b: String): String {
     val next = b.trim()
     return if (next.isEmpty()) a else if (a.isEmpty()) next else "$a $next"
@@ -149,7 +160,7 @@ internal class LiveSession(
 
         fun url(model: String, words: Vocabulary, noVerbatim: Boolean = false): String {
             val url = StringBuilder("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=$model" +
-                "&audio_format=pcm_16000&commit_strategy=vad&vad_silence_threshold_secs=1.0&language_code=ko&no_verbatim=$noVerbatim")
+                "&audio_format=pcm_16000&commit_strategy=vad&vad_silence_threshold_secs=1.0&language_code=ko&no_verbatim=$noVerbatim&include_timestamps=true")
             // Realtime limits: 100 terms and 1000 characters in total.
             var total = 0
             for (word in words.terms.filter { '<' !in it && '>' !in it }.take(100)) {
@@ -175,6 +186,10 @@ internal class LiveSession(
     private var commits = 0
     private var endedAt = 0L
     private var settleAt = 0L
+    private var samples = 0L
+    private var quietTail = 0.0
+    private var lastCommit: Pair<String, String>? = null
+    private var withoutTail: String? = null
     private var shown = ""
     private val started = System.nanoTime()
 
@@ -225,6 +240,7 @@ internal class LiveSession(
         // 30 s of backlog means the connection cannot keep up.
         if (pending.size() + bytes.size > 30 * RATE * 2) return fail()
         pending.write(bytes)
+        samples += count
         heard.write(bytes)
         if (heard.size() >= PACKET) {
             val block = heard.toByteArray()
@@ -301,7 +317,8 @@ internal class LiveSession(
         }
     }
 
-    @Synchronized fun finish() {
+    @Synchronized fun finish(quiet: Double = 0.0) {
+        quietTail = quiet
         ended = true
         flush()
     }
@@ -317,7 +334,7 @@ internal class LiveSession(
             else (settleAt != 0L && now() - settleAt >= SETTLE_MS) ||
                 // Nothing was left to commit after the server's own VAD.
                 (now() - endedAt >= 6000 && transcript.interim.isEmpty())
-        return complete to if (complete) transcript.stable else null
+        return complete to if (complete) withoutTail ?: transcript.stable else null
     }
 
     /** Waits for the whole transcript after finish(); null means send the recording instead. */
@@ -362,9 +379,21 @@ internal class LiveSession(
                     if (transcript.interim.isNotEmpty()) settleAt = 0
                 }
                 "committed_transcript" -> {
-                    transcript.commit(event.getString("text"))
+                    val text = event.getString("text")
+                    withoutTail = null
+                    lastCommit = if (sentEnd && transcript.stable.isNotEmpty())
+                        transcript.stable to text else null
+                    transcript.commit(text)
                     voice.committed()
                     if (sentEnd) settleAt = now()
+                }
+                "committed_transcript_with_timestamps" -> {
+                    lastCommit?.let { (before, text) ->
+                        if (silentFiller(text, event, quietTail, samples.toDouble() / RATE))
+                            withoutTail = before
+                    }
+                    lastCommit = null
+                    return
                 }
                 else -> {
                     // Too little audio for the last commit: the committed text is complete.

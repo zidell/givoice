@@ -29,7 +29,8 @@ char *fixture_live_partial(GvLive *live) {
     live_partial_text = NULL;
     return copy;
 }
-char *fixture_live_finish(GvLive *live, gboolean (*cancelled)(void *), void *data) {
+char *fixture_live_finish(GvLive *live, double quiet_tail, gboolean (*cancelled)(void *), void *data) {
+    (void)quiet_tail;
     (void)live; (void)cancelled; (void)data;
     return g_strdup(live_final_text); // NULL: the connection failed.
 }

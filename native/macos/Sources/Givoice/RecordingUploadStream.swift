@@ -55,6 +55,7 @@ final class RecordingUploadStream {
     /// Sends the rest of the recording to the realtime session.
     func finishLive() -> Bool {
         guard let stream = finish() else { return false }
+        live?.setQuietTail(gv_stream_quiet_tail(stream))
         gv_stream_free(stream)
         return true
     }

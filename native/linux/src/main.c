@@ -809,7 +809,7 @@ static void transcribe_worker(GTask *task, void *source, void *data, GCancellabl
     GError *error = NULL;
     char *text = NULL;
     if (j->live) {
-        char *live = gv_live_finish(j->live, live_cancelled, cancel);
+        char *live = gv_live_finish(j->live, gv_stream_quiet_tail(j->upload), live_cancelled, cancel);
         if (live) {
             text = g_strdup(live);
             gv_live_release(live);

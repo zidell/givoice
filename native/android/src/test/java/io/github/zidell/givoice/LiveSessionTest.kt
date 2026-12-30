@@ -15,6 +15,14 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 class LiveSessionTest {
+    @Test fun onlyAShortTimedWordInTrailingSilenceIsOmitted() {
+        val event = JSONObject("""{"text":"응.","words":[{"text":"응","type":"word","start":10.48,"end":10.50}]}""")
+        assertEquals(true, silentFiller("응.", event, 9.02, 10.52))
+        assertEquals(false, silentFiller("응.", event, 10.51, 10.52))
+        assertEquals(false, silentFiller("나의 대답은? 응.", event, 9.02, 10.52))
+        assertEquals(false, silentFiller("응.", JSONObject(), 9.02, 10.52))
+    }
+
     private val words = Vocabulary("", "")
     private fun tone(samples: Int) = ShortArray(samples) { if (it % 40 < 20) 6000 else -6000 }
 

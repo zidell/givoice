@@ -120,6 +120,10 @@ void gv_stream_free(GvUploadStream *s) {
     free(s->decisions); free(s->offsets); free(s->packets.data);
     free(s);
 }
+double gv_stream_quiet_tail(const GvUploadStream *s) {
+    if (!s || s->failed || !s->trim || s->has_carry) return 0;
+    return gv_vad_quiet_tail(s->vad, s->frame, s->pending);
+}
 static int encode_packet(GvUploadStream *s, const int16_t *frame) {
     uint8_t packet[1276];
     int bytes = opus_encode(s->encoder, frame, GV_FRAME_SAMPLES, packet, sizeof(packet));
