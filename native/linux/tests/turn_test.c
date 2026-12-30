@@ -22,7 +22,13 @@
 static int sent_enters, sent_texts;
 static GString *typed;
 static const char *live_partial_text, *live_final_text;
-char *fixture_live_confirmed(GvLive *live) { (void)live; return NULL; }
+static const char *live_confirmed_text;
+char *fixture_live_confirmed(GvLive *live) {
+    (void)live;
+    char *copy = g_strdup(live_confirmed_text);
+    live_confirmed_text = NULL;
+    return copy;
+}
 char *fixture_live_partial(GvLive *live) {
     (void)live;
     char *copy = g_strdup(live_partial_text);
@@ -133,6 +139,40 @@ static void reset(void);
 static void live_turns(void) {
     typed = g_string_new(NULL);
     app.settings.auto_send = TRUE;
+    recording(TRUE);
+    app.live = (GvLive *)&app;
+    app.live_view = TRUE;
+    const char *tails[] = {"아", "어.", "응?", "음…", "네!", "예. "};
+    for (unsigned i = 0; i < G_N_ELEMENTS(tails); i++) {
+        g_autofree char *partial = g_strconcat("나의 대답은? ", tails[i], NULL);
+        live_partial_text = partial;
+        live_tick(NULL);
+        g_assert_cmpstr(app.live_text, ==, "\x1f나의 대답은?");
+        g_assert_cmpstr(app.live_partial, ==, partial);
+    }
+    live_partial_text = "나의 대답은? 응 맞네.";
+    live_tick(NULL);
+    g_assert_cmpstr(app.live_text, ==, "\x1f나의 대답은? 응 맞네.");
+    live_partial_text = "나의 대답은? 응";
+    live_tick(NULL);
+    live_confirmed_text = "나의 대답은? 응";
+    live_tick(NULL);
+    g_assert_cmpstr(app.live_text, ==, "나의 대답은? 응\x1f");
+    live_final_text = "나의 대답은? 응";
+    stop_recording(STOP_NORMAL);
+    wait_for_result();
+    drain_paste();
+    g_assert_cmpstr(typed->str, ==, "나의 대답은? 응|");
+    reset();
+    live_clear();
+    // A late commit can still be removed by the timestamp check.
+    Job pending = {.live = (GvLive *)&app};
+    g_queue_push_tail(&app.jobs, &pending);
+    live_partial_text = live_confirmed_text = "끝. 음.";
+    live_tick(NULL);
+    g_assert_cmpstr(app.live_text, ==, "\x1f끝.");
+    g_queue_pop_head(&app.jobs);
+    live_clear();
     // The second round loses the connection and uses the recorded audio.
     for (int lost = 0; lost < 2; lost++) {
         g_string_truncate(typed, 0);

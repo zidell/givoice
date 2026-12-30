@@ -553,6 +553,28 @@ static gboolean maybe_start_next_turn(void) {
     if (app.state != RECORDING && app.state != CONNECTING) set_state(IDLE);
     return TRUE;
 }
+// Hold only a standalone filler at the end of the provisional caption.
+// Keep the full transcript so a continuation or confirmation restores it.
+static size_t preview_length(const char *text, size_t sure) {
+    const char *start = text + sure, *end = text + strlen(text);
+    const char *p = end;
+    while (p > start) {
+        const char *prev = g_utf8_prev_char(p);
+        gunichar c = g_utf8_get_char(prev);
+        if (!g_unichar_isspace(c) && !g_unichar_ispunct(c))
+            break;
+        p = prev;
+    }
+    if (p == start)
+        return end - text;
+    p = g_utf8_prev_char(p);
+    if (!g_utf8_strchr("아어응음네예", -1, g_utf8_get_char(p)) ||
+        (p > text && !g_unichar_isspace(g_utf8_get_char(g_utf8_prev_char(p)))))
+        return end - text;
+    while (p > start && g_unichar_isspace(g_utf8_get_char(g_utf8_prev_char(p))))
+        p = g_utf8_prev_char(p);
+    return p - text;
+}
 static gboolean live_tick(void *user) {
     (void)user;
     // Words keep arriving after the key is released, so follow them until the result.
@@ -565,8 +587,11 @@ static gboolean live_tick(void *user) {
     if (!confirmed && !text)
         return G_SOURCE_CONTINUE;
     if (confirmed) {
-        g_free(app.live_confirmed);
-        app.live_confirmed = g_strdup(confirmed);
+        // A commit after release still awaits the final timestamp check.
+        if (app.live || preview_length(confirmed, 0) == strlen(confirmed)) {
+            g_free(app.live_confirmed);
+            app.live_confirmed = g_strdup(confirmed);
+        }
         gv_live_release(confirmed);
     }
     if (text) {
@@ -584,9 +609,10 @@ static gboolean live_tick(void *user) {
     size_t sure = app.live_confirmed && g_str_has_prefix(app.live_partial, app.live_confirmed)
                       ? strlen(app.live_confirmed)
                       : 0;
-    app.live_text = *app.live_partial ? g_strdup_printf("%.*s\x1f%s", (int)sure, app.live_partial,
-                                                        app.live_partial + sure)
-                                      : g_strdup("");
+    size_t visible = preview_length(app.live_partial, sure);
+    app.live_text = visible ? g_strdup_printf("%.*s\x1f%.*s", (int)sure, app.live_partial,
+                                               (int)(visible - sure), app.live_partial + sure)
+                            : g_strdup("");
     update_overlay();
     return G_SOURCE_CONTINUE;
 }
