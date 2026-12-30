@@ -12,6 +12,11 @@ final class LiveTranscriptionTests: XCTestCase {
         let empty: [String: Any] = ["text": "네.", "words": [[String: Any]]()]
         XCTAssertTrue(silentFiller("네.", event: empty, quiet: 6.604, duration: 7.8))
         XCTAssertFalse(silentFiller("네.", event: empty, quiet: 0, duration: 7.8))
+        for (end, expected) in [(8.15, true), (8.151, false), (8.18, false)] {
+            let timed: [String: Any] = ["text": "응", "type": "word", "start": 8.0, "end": end]
+            XCTAssertEqual(silentFiller("응.", event: ["text": "응.", "words": [timed]],
+                                        quiet: 7.74, duration: 9.06), expected)
+        }
     }
 
     func testTranscriptDropsEchoesFillersAndCutOffGuesses() {

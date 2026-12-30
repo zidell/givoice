@@ -37,7 +37,7 @@ func silentFiller(_ text: String, event: [String: Any], quiet: Double, duration:
     guard spoken.count == 1, let word = spoken.first,
           letters(word["text"] as? String ?? "") == token,
           let start = word["start"] as? Double, let end = word["end"] as? Double else { return false }
-    return start >= quiet && end > start && end <= duration && end <= start + 0.1
+    return start >= quiet && end > start && end <= duration && end <= start + 0.15
 }
 
 private func joined(_ a: String, _ b: String) -> String {

@@ -42,7 +42,7 @@ internal fun silentFiller(text: String, event: JSONObject, quiet: Double, durati
     val start = word.optDouble("start")
     val end = word.optDouble("end")
     return letters(word.optString("text")) == token && start >= quiet &&
-        end > start && end <= duration && end <= start + 0.1
+        end > start && end <= duration && end <= start + 0.15
 }
 private fun joined(a: String, b: String): String {
     val next = b.trim()

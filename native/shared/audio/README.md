@@ -405,12 +405,13 @@ The Scribe realtime adapters request word times. Only a separate one-word
 commit received after the final packet, after other text, can be omitted.
 The text must be a single Korean filler and match the timestamp event.
 With a detected quiet tail, an explicitly empty word list qualifies. For a
-timed word the whole span must lie inside that tail and last at most 100 ms.
+timed word the whole span must lie inside that tail and last at most 150 ms.
 A later commit overrides the decision. Missing events, missing fields,
 continuous text and untimed providers keep the text. There is no extra wait.
 
 On 2026-12-30, one replay each of 28 recordings produced 20 unwanted final
 syllables. Seven had empty word lists and 13 lasted 1–80 ms, including cases
-above the initial 50 ms ceiling. The new ceiling of one 100 ms audio packet
-keeps a margin below the 180–220 ms observed for a spoken control. Replays
+above the initial 50 ms ceiling. We raised the ceiling first to 100 ms and
+then to 150 ms to allow more variation while keeping a 30 ms margin below
+the shortest spoken Korean control (180–220 ms). Replays
 can vary and a short utterance missed by the detector may still be lost.

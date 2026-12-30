@@ -24,6 +24,10 @@ class LiveSessionTest {
         val empty = JSONObject("""{"text":"네.","words":[]}""")
         assertEquals(true, silentFiller("네.", empty, 6.604, 7.8))
         assertEquals(false, silentFiller("네.", empty, 0.0, 7.8))
+        for ((end, expected) in listOf(8.15 to true, 8.151 to false, 8.18 to false)) {
+            val timed = JSONObject("""{"text":"응.","words":[{"text":"응","type":"word","start":8.0,"end":$end}]}""")
+            assertEquals(expected, silentFiller("응.", timed, 7.74, 9.06))
+        }
     }
 
     private val words = Vocabulary("", "")
