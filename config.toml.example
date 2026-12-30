@@ -91,7 +91,7 @@ transcription_engine = "auto"
 # OpenAI: sk-..., ElevenLabs: sk_..., Groq: gsk_...
 # OpenAI 전사 모델 이름 (문자열, 기본 gpt-transcribe)
 openai_model = "gpt-transcribe"
-# gpt-live-transcribe, scribe_v3_live, scribe_v2_realtime은 녹음하는 동안 음성을 보냅니다. macOS·Windows·Android는 말하는 대로 입력칸에 쓰고 고치며, Linux는 위젯에 보여 준 뒤 끝나면 입력합니다.
+# gpt-live-transcribe, scribe_v3_live, scribe_v2_realtime은 녹음하는 동안 음성을 보냅니다. macOS·Windows·Android는 말하는 대로 입력칸에 쓰고 고치며, Linux는 끝나면 입력합니다. 데스크톱은 위젯에도 말한 글을 보여 줍니다.
 # ElevenLabs 전사 모델 이름 (문자열, 기본 scribe_v3)
 elevenlabs_model = "scribe_v3"
 # Groq 전사 모델 이름 (문자열, 기본 whisper-large-v3-turbo)

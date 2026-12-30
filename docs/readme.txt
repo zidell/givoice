@@ -122,7 +122,7 @@ template can supply different values; keep those unless the user requests a chan
 | Recording triggers | `shortcuts` | String array on every OS. A nonempty array overrides `shortcut`; `[]` keeps the legacy single trigger. Every selected key has the same tap/hold behavior |
 | Linux shortcut authorization state | `shortcuts_enabled` | Linux only; app-managed boolean, default `false`; do not edit to bypass portal authorization |
 
-Realtime models: OpenAI `gpt-live-transcribe`, ElevenLabs `scribe_v3_live` or `scribe_v2_realtime`. macOS and Windows type the words into the focused field while you speak and revise them in place; Linux shows them in the recording widget and types once at the end. There is no delay after recording; Esc during recording cancels. A failed connection sends the recording to a regular model instead.
+Realtime models: OpenAI `gpt-live-transcribe`, ElevenLabs `scribe_v3_live` or `scribe_v2_realtime`. macOS and Windows type the words into the focused field while you speak and revise them in place; Linux types them once at the end. All three desktops also show the words inside the recording widget. There is no delay after recording; Esc during recording cancels. A failed connection sends the recording to a regular model instead.
 
 Start at login is not a preferences key. The Settings checkbox (로그인 시 자동 실행)
 reads and writes the OS registration itself, and an enabled registration is

@@ -91,8 +91,9 @@ extra terms for `scribe_v2_realtime`). On macOS,
 Windows and Android the words are typed into the focused field while you speak
 and revised in place (underlined on Android while unconfirmed). If you press
 send or edit the field yourself, what is there is left alone and only the later
-words are typed. Linux shows the words inside the recording widget and types the
-result once; a hidden widget shows no live text there. The finished result is
+words are typed. Linux types the result once, at the end. All three desktops also
+show the words inside the recording widget, which widens around them; a hidden
+widget shows none. The finished result is
 delivered at once, with no delay. Esc or cancel during recording removes what
 was typed. ElevenLabs realtime models honor `no_verbatim`. If the realtime
 connection fails, the same recording is sent with `gpt-4o-mini-transcribe` or

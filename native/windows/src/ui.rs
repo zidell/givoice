@@ -281,6 +281,8 @@ struct App {
     dialog: HWND,
     recording: Option<Recording>,
     live: Option<givoice_realtime::Live>,
+    /// Settled part of the realtime transcript.
+    live_sure: String,
     typing: Option<crate::typing::Typing>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
@@ -498,6 +500,7 @@ pub fn run() -> Result<(), String> {
             dialog: ptr::null_mut(),
             recording: None,
             live: None,
+            live_sure: String::new(),
             typing: None,
             recording_started_at: None,
             recording_deadline: None,
@@ -1337,7 +1340,19 @@ unsafe fn start(hwnd: HWND) {
 unsafe fn type_live(hwnd: HWND) {
     // Also while the trigger is held: hold-to-talk is exactly when words should
     // appear. `Typing::update` itself refuses while Ctrl, Alt or Win is down.
+    if let Some(sure) = app(hwnd).live.as_ref().and_then(|live| live.confirmed()) {
+        app(hwnd).live_sure = sure;
+    }
+    // A turn that began while an earlier result was pending starts typing now.
+    if app(hwnd).live.is_some() && app(hwnd).recording.is_some() && app(hwnd).typing.is_none()
+        && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled
+    {
+        app(hwnd).typing = Some(crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
+    }
     let Some(raw) = app(hwnd).live.as_ref().and_then(|live| live.partial()) else { return };
+    let sure = &app(hwnd).live_sure;
+    let sure = if raw.starts_with(sure.as_str()) { sure.len() } else { 0 };
+    overlay::set_words(app(hwnd).overlay, &raw, sure);
     let heard = transcriber::clean_text(raw.strip_suffix("...").unwrap_or(&raw));
     let text = app(hwnd).settings.replace_text(&heard, false);
     // Key tokens and line breaks are only sent with the finished result.
@@ -1401,6 +1416,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
             app(hwnd).typing = (live.is_some() && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
                 .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
             app(hwnd).live = live;
+            app(hwnd).live_sure.clear();
             app(hwnd).recording = Some(recording);
             app(hwnd).recording_started_at = Some(Instant::now());
             app(hwnd).recording_deadline = Some(

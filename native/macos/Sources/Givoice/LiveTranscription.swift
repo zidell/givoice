@@ -150,7 +150,7 @@ final class LiveTranscription {
     private let queue = DispatchQueue(label: "Givoice.live")
     private let socket: URLSessionWebSocketTask
     private let openAI: Bool
-    private let partial: (String) -> Void
+    private let partial: (_ text: String, _ settled: String) -> Void
     private var audio = Data()
     private var heard = Data()
     private var voice = LiveVoice()
@@ -164,6 +164,7 @@ final class LiveTranscription {
     private var endedAt: TimeInterval = 0
     private var settleAt: TimeInterval = 0
     private var shown = ""
+    private var shownSettled = ""
     private var completion: ((String?) -> Void)?
     private var timer: DispatchSourceTimer?
 
@@ -199,7 +200,7 @@ final class LiveTranscription {
             .filter { !$0.isEmpty && !$0.contains("<") && !$0.contains(">") }
     }
 
-    init(settings: Settings, model: String, partial: @escaping (String) -> Void) {
+    init(settings: Settings, model: String, partial: @escaping (_ text: String, _ settled: String) -> Void) {
         self.partial = partial
         openAI = settings.engine.provider == .openAI
         socket = URLSession.shared.webSocketTask(with: Self.request(settings: settings, model: model))
@@ -361,9 +362,10 @@ final class LiveTranscription {
     private func show() {
         var text = transcript.display
         if !transcript.pending && voice.listening { text = joined(text, "...") }
-        if text != shown {
+        if text != shown || transcript.stable != shownSettled {
             shown = text
-            partial(text)
+            shownSettled = transcript.stable
+            partial(text, shownSettled)
         }
     }
 

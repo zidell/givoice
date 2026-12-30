@@ -555,9 +555,15 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return sound
     }
 
-    private func typeLive(_ raw: String, token: UUID) {
+    private func typeLive(_ raw: String, settled: String, token: UUID) {
+        guard liveToken == token else { return }
+        overlay?.setWords(raw, settled: raw.hasPrefix(settled) ? settled : "")
+        // A turn that began while an earlier result was pending starts typing now.
+        if recordingURL != nil, liveTyping == nil, jobs.isEmpty, !pasteScheduled, pasteQueue.isEmpty {
+            liveTyping = LiveTyping(ignoring: Set(triggerKeyCodes.map { UInt16($0) } + [49, 53]))
+        }
         // Also while the trigger is held: typed events carry no modifier flags.
-        guard liveToken == token, recordingURL != nil, let typing = liveTyping else { return }
+        guard recordingURL != nil, let typing = liveTyping else { return }
         var heard = raw
         if heard.hasSuffix("...") { heard.removeLast(3) }
         let text = settings.applyingReplacements(to: cleanText(heard), complete: false)
@@ -653,8 +659,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             let token = UUID()
             liveToken = token
             live = settings.liveModel.map { model in
-                LiveTranscription(settings: settings, model: model) { [weak self] text in
-                    DispatchQueue.main.async { self?.typeLive(text, token: token) }
+                LiveTranscription(settings: settings, model: model) { [weak self] text, settled in
+                    DispatchQueue.main.async { self?.typeLive(text, settled: settled, token: token) }
                 }
             }
             // An earlier result still on its way would land in the middle of this one.
