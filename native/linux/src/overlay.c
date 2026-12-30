@@ -32,7 +32,9 @@ static int widget_width(void) { return minimal ? 69 : 260; }
 static int widget_height(void) { return minimal ? 30 : 52; }
 // The window always has room for the widened widget: a popup resized while
 // hidden is mapped at its old position, which pushed the widget off the screen.
-static int window_width(void) { return minimal ? 416 : 468; }
+static int minimal_caption_start(void) { return widget_width() + 5; }
+// Keep the same 379px of caption space beside the minimal clock.
+static int window_width(void) { return minimal ? minimal_caption_start() + 379 + 12 : 468; }
 static int window_height(void) { return widget_height(); }
 static int aligned(int width) { // Offset of something this wide inside the window.
     return (window_width() - width) * (caption_align + 1) / 2;
@@ -344,7 +346,8 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
     *wide = width;
 }
 // Recording level while listening, a breathing dot while the result is made.
-static void draw_minimal_dot(cairo_t *cr, double x, double y) {
+static void draw_minimal_status(cairo_t *cr, double left) {
+    double x = left + 14, y = 15;
     if (recording) {
         double level = 0;
         for (int i = 0; i < 5; i++) level = MAX(level, levels[i]);
@@ -356,6 +359,7 @@ static void draw_minimal_dot(cairo_t *cr, double x, double y) {
         cairo_arc(cr, x, y, 4, 0, 2 * G_PI);
     }
     cairo_fill(cr);
+    draw_text(cr, elapsed, left + 25, y, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
 }
 static void draw_bars(cairo_t *cr, double x) {
     cairo_set_source_rgb(cr, 1, recording ? 0.28 : 1, recording ? 0.28 : 1);
@@ -383,11 +387,11 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     cairo_paint(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     cairo_scale(cr, widget_scale, widget_scale);
-    if (live_text && *live_text) { // Words take the place of the clock or title.
+    if (live_text && *live_text) {
         double x, width;
         if (minimal) {
-            draw_words(cr, 25, 12, &x, &width);
-            draw_minimal_dot(cr, x + 14, 15);
+            draw_words(cr, minimal_caption_start(), 12, &x, &width);
+            draw_minimal_status(cr, x);
         } else {
             draw_words(cr, 40, 62, &x, &width);
             draw_mark(cr, x);
@@ -402,8 +406,7 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, void *user) {
     pill(cr, 0, 0, widget_width(), widget_height());
     cairo_fill(cr);
     if (minimal) {
-        draw_minimal_dot(cr, 14, 15);
-        draw_text(cr, elapsed, 25, 15, 1, time_warning ? 0.35 : 1, time_warning ? 0.35 : 1);
+        draw_minimal_status(cr, 0);
         return TRUE;
     }
     draw_mark(cr, 0);

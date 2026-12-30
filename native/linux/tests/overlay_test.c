@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
     }
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
-    // Realtime words take the clock's place and widen the widget, both sizes.
+    // Live captions widen both widgets. The minimal clock stays beside them.
     g_free(title);
     title = g_strdup("녹음 중 (00:12)");
     recording = TRUE;
@@ -150,10 +150,22 @@ int main(int argc, char **argv) {
     live_text = g_strdup("오늘은 위젯 안에서 말이 쭉 늘어나며 흘러가는 모습을 확인합니다. 긴 문장으로 끝까지 채웁니다.");
     for (int small = 1; small >= 0; small--) {
         minimal = small;
-        g_assert_cmpint(window_width(), ==, small ? 416 : 468);
+        g_assert_cmpint(window_width(), ==, small ? 465 : 468);
         memset(levels, 0, sizeof(levels));
         reset_caption();
         surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, window_width(), window_height());
+        if (small) {
+            char *words = live_text;
+            live_text = g_strdup("");
+            cr = cairo_create(surface);
+            draw(NULL, cr, NULL);
+            cairo_destroy(cr);
+            cairo_surface_flush(surface);
+            before = g_memdup2(cairo_image_surface_get_data(surface),
+                               cairo_image_surface_get_stride(surface) * window_height());
+            g_free(live_text);
+            live_text = words;
+        }
         for (int frame = 0; frame < 60; frame++) {
             cr = cairo_create(surface);
             cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
@@ -167,6 +179,14 @@ int main(int argc, char **argv) {
         int row = window_height() / 2;
         g_assert_cmpint(data[row * stride + (window_width() - 20) * 4 + 3], >, 200); // Widened.
         g_assert_cmpint(data[row * stride + (small ? 14 : 25) * 4 + 2], >, 200); // Dot stays.
+        if (small) {
+            // Compare the clock ink, excluding the rounded right edge of the idle pill.
+            for (int y = 6; y < 24; y++) {
+                int offset = y * stride + 25 * 4;
+                g_assert_cmpmem(before + offset, 39 * 4, data + offset, 39 * 4);
+            }
+            g_free(before);
+        }
         double end = reach_goal;
         g_assert_cmpfloat(end, >, window_width());
         levels[2] = 0.5;
