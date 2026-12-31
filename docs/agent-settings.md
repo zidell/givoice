@@ -1,17 +1,5 @@
 # Changing Givoice settings with an agent
 
-The [Android prototype](../native/android/README.md) uses its own settings
-activity and Android Keystore. Do not copy desktop credentials or TOML files
-to a device. Refresh models in the app and save the selected service, model
-and key together. The app stores the model per provider. Auto Enter and cue
-volume apply immediately. The paper plane always appears during recording and requests a send for
-that segment even with Auto Enter off. The center button follows Auto Enter.
-The floating microphone defaults to the center above the keyboard. Existing left or right selections are preserved.
-Tapping the floating microphone returns to the same field in standby. Tap the center button to record.
-Closing the typing keyboard never starts recording.
-Recording cues use Android media volume and an app slider from
-0 to 100% (default 80%). The rest of this document covers the three desktop apps.
-
 The complete, offline settings guide is [readme.txt](readme.txt). The same file is
 included in installed apps:
 
@@ -55,24 +43,22 @@ syllables are split into jamo. For example 취쇼 matches 취소 at 75%, not 76%
 Above 128 Unicode scalars on either side only exact matches qualify. Lower
 thresholds may trigger unwanted keystrokes, especially with auto_send.
 
-On macOS, Windows and Android, live_input is enabled only for OpenAI and
+On macOS and Windows, live_input is enabled only for OpenAI and
 ElevenLabs realtime models. The saved choice persists across model changes.
 - bubble always shows a preview and inserts the final result once.
 - auto uses the bubble when direct input is unavailable.
 - direct (default) types live only where supported. Else it delivers the
   final result without a preview.
-Known terminal windows on desktop and raw editors on Android skip live typing.
-Windows and Android also detect some rejected input. Apps may silently
+Known terminal windows skip live typing.
+Windows also detects some rejected input. Apps may silently
 ignore input. Select bubble for those apps. Keep the desktop widget visible
 to see previews. Linux shows the fixed bubble choice and ignores live_input.
 
-Android, macOS and Windows use the Linux minimal design for bubble input.
-Desktop bubbles include the volume-reactive dot and clock. Android shows
-only the transcript in a temporary overlay above the fixed-height keyboard.
-The recording button retains the clock and meter. Provisional words
+macOS and Windows use the Linux minimal design for bubble input.
+Desktop bubbles include the volume-reactive dot and clock. Provisional words
 are underlined. The capsule grows around its anchor, then scrolls to the
-left. Android centers it above the keyboard. Desktop positions still use
-the selected anchor and respect hidden. Direct input keeps the configured
+left. Desktop positions use the selected anchor and respect hidden.
+Direct input keeps the configured
 recording widget style.
 
 All three OSes support `shortcuts`, a TOML string array for simultaneous recording
@@ -115,9 +101,9 @@ Choose `openai_model = "gpt-live-transcribe"`, or set `elevenlabs_model` to
 `scribe_v3_live` or `scribe_v2_realtime`, to stream audio while recording. The
 active service must match the model; Groq only transcribes files. These choices
 are built into the picker, and account access can vary (ElevenLabs asks for
-extra terms for `scribe_v2_realtime`). In direct mode on macOS,
-Windows and Android the words are typed into the focused field while you speak
-and revised in place (underlined on Android while unconfirmed). If you press
+extra terms for `scribe_v2_realtime`). In direct mode on macOS and
+Windows, words are typed into the focused field while you speak
+and revised in place. If you press
 send or edit the field yourself, what is there is left alone and only the later
 words are typed. Linux shows the words inside the recording widget and types the
 result once; a hidden widget shows no live text there. The finished result is

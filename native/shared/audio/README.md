@@ -395,7 +395,7 @@ is clearly audible in an otherwise quiet room is now uploaded.
 
 ## Checking the last word of a live transcript
 
-All four capture paths use `gv_stream_speech_map` before finishing the stream.
+All desktop capture paths use `gv_stream_speech_map` before finishing the stream.
 The snapshot applies the same waveform detection and speaker loudness analysis
 as file uploads to each 20 ms frame, before any pauses are trimmed. This leaves
 the original upload intact for fallback.

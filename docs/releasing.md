@@ -1,9 +1,5 @@
 # Releasing
 
-Android has a [Google Play release plan](android-play-release.md) and a
-[Korean store listing draft](android-play-listing.ko.md). The desktop workflows
-do not build or publish Android.
-
 Desktop releases are automatic. When a push to `main` passes CI, `auto-release.yml` checks
 each platform for changes since its last tag, raises the patch version by one, tags the
 tested commit and starts that platform's release workflow. A push that changes only

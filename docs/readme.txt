@@ -282,14 +282,14 @@ syllables are split into jamo. For example 취쇼 matches 취소 at 75%, not 76%
 Above 128 Unicode scalars on either side only exact matches qualify. Lower
 thresholds may trigger unwanted keystrokes, especially with auto_send.
 
-On macOS, Windows and Android, live_input is enabled only for OpenAI and
+On macOS and Windows, live_input is enabled only for OpenAI and
 ElevenLabs realtime models. The saved choice persists across model changes.
 - bubble always shows a preview and inserts the final result once.
 - auto uses the bubble when direct input is unavailable.
 - direct (default) types live only where supported. Else it delivers the
   final result without a preview.
-Known terminal windows on desktop and raw editors on Android skip live typing.
-Windows and Android also detect some rejected input. Apps may silently
+Known terminal windows skip live typing.
+Windows also detects some rejected input. Apps may silently
 ignore input. Select bubble for those apps. Keep the desktop widget visible
 to see previews. Linux shows the fixed bubble choice and ignores live_input.
 
