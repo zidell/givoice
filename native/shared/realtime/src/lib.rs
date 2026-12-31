@@ -38,8 +38,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Buffers {
-    quiet_tail: f64,
-    samples_bytes: usize,
+    speech: Vec<u8>,
     audio: Vec<u8>,
     voice: Voice,
     /// Audio not yet long enough to judge as one packet.
@@ -71,7 +70,6 @@ impl Input {
             return;
         }
         b.audio.extend_from_slice(pcm);
-        b.samples_bytes += pcm.len();
         b.heard.extend_from_slice(pcm);
         while b.heard.len() >= PACKET {
             let packet: Vec<u8> = b.heard.drain(..PACKET).collect();
@@ -130,12 +128,12 @@ impl Live {
         matches!(self.0.buffers.lock().unwrap().result, Some(Err(())))
     }
     pub fn finish(&self, cancelled: impl Fn() -> bool) -> Result<String, ()> {
-        self.finish_with_tail(0.0, cancelled)
+        self.finish_with_speech(Vec::new(), cancelled)
     }
-    pub fn finish_with_tail(&self, quiet_tail: f64, cancelled: impl Fn() -> bool) -> Result<String, ()> {
+    pub fn finish_with_speech(&self, speech: Vec<u8>, cancelled: impl Fn() -> bool) -> Result<String, ()> {
         {
             let mut b = self.0.buffers.lock().unwrap();
-            b.quiet_tail = quiet_tail;
+            b.speech = speech;
             b.end = true;
         }
         let start = Instant::now();
@@ -257,10 +255,6 @@ impl Transcript {
         let shown = letters(&self.interim).chars().count();
         // Long segments alternate with cut-off guesses; keep the fuller one.
         if heard.chars().count() + 6 < shown {
-            return;
-        }
-        // A segment that starts as a lone filler is usually noise.
-        if shown == 0 && ["아", "어", "응", "음", "네", "예"].contains(&heard.as_str()) {
             return;
         }
         self.interim.clear();
@@ -439,22 +433,28 @@ fn run(input: &Input, config: &Config) -> Result<String, ()> {
     pump(input, openai, &mut ws)
 }
 
-// Only a separate final commit, never a suffix of a spoken sentence.
-fn silent_filler(text: &str, event: &Value, quiet: f64, duration: f64) -> bool {
-    let token = letters(text);
-    if quiet <= 0.0 || event["text"].as_str() != Some(text)
-        || !["아", "어", "응", "음", "네", "예"].contains(&token.as_str()) {
-        return false;
+// Check the last word of the last Scribe segment on the original PCM timeline.
+fn checked_text<'a>(text: &'a str, event: &Value, speech: &[u8]) -> &'a str {
+    let Some(words) = event["words"].as_array() else { return text };
+    let Some(segment) = event["text"].as_str() else { return text };
+    let segment = segment.trim();
+    if segment.is_empty() || !text.ends_with(segment) { return text; }
+    let tail = segment.split_whitespace().next_back().unwrap();
+    let token = letters(tail);
+    if token.is_empty() { return text; }
+    let before = text[..text.len() - tail.len()].trim_end();
+    let Some(word) = words.iter().rev().find(|w| w["type"] == "word") else { return before };
+    if word["text"].as_str().map(letters).as_ref() != Some(&token) {
+        // A trailing word may be absent from the alignment altogether.
+        let aligned: String = words.iter().filter_map(|w| w["text"].as_str()).collect();
+        return if letters(&aligned) == letters(&segment[..segment.len() - tail.len()]) { before } else { text };
     }
-    let Some(words) = event["words"].as_array() else { return false };
-    // Explicitly unaligned final filler. A missing timestamp event or field
-    // is different: keep the original text in that case.
-    if words.is_empty() { return true; }
-    let mut words = words.iter().filter(|w| w["type"] == "word");
-    let Some(w) = words.next() else { return false };
-    let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { return false };
-    words.next().is_none() && w["text"].as_str().map(letters).as_ref() == Some(&token)
-        && start >= quiet && end > start && end <= duration && end <= start + 0.15
+    let (Some(start), Some(end)) = (word["start"].as_f64(), word["end"].as_f64()) else { return before };
+    if start < 0.0 || end <= start { return before; }
+    if speech.is_empty() || end * 50.0 > speech.len() as f64 + 1e-8 { return text; }
+    let from = (start * 50.0).floor() as usize;
+    let to = ((end * 50.0).ceil() as usize).min(speech.len());
+    if speech[from..to].contains(&1) { text } else { before }
 }
 
 fn pump<S: std::io::Read + std::io::Write>(
@@ -468,8 +468,8 @@ fn pump<S: std::io::Read + std::io::Write>(
     // Deadline for more Scribe replies once one has arrived after the end.
     let mut settle: Option<Instant> = None;
     let mut transcript = Transcript::default();
-    let mut last_commit = None;
-    let mut omit_from = None;
+    let mut last_commit = String::new();
+    let mut timestamps = Value::Null;
     let mut pause = Voice::default();
     let mut commits = 0;
     let start = Instant::now();
@@ -526,10 +526,8 @@ fn pump<S: std::io::Read + std::io::Write>(
             };
             if complete {
                 let _ = ws.close(None);
-                if let Some(at) = omit_from {
-                    transcript.stable.truncate(at);
-                }
-                return Ok(transcript.stable);
+                let b = input.buffers.lock().unwrap();
+                return Ok(checked_text(&transcript.stable, &timestamps, &b.speech).to_owned());
             }
         }
         let message = match ws.read() {
@@ -568,7 +566,7 @@ fn pump<S: std::io::Read + std::io::Write>(
                 grew = transcript.settle();
             }
             "partial_transcript" => {
-                // Scribe invents short words ("네", "응") out of silence.
+                // Require fresh voice activity to start a new partial.
                 if !transcript.interim.is_empty() || input.buffers.lock().unwrap().voice.fresh {
                     transcript.hear(event["text"].as_str().ok_or(())?);
                 }
@@ -579,8 +577,10 @@ fn pump<S: std::io::Read + std::io::Write>(
             "committed_transcript" => {
                 let before = transcript.stable.len();
                 let text = event["text"].as_str().ok_or(())?;
-                omit_from = None;
-                last_commit = (ended.is_some() && before > 0).then(|| (before, text.to_owned()));
+                if !text.trim().is_empty() {
+                    timestamps = Value::Null;
+                    last_commit = text.to_owned();
+                }
                 join(&mut transcript.stable, text);
                 if !letters(text).is_empty() {
                     transcript.echo = letters(text);
@@ -593,11 +593,8 @@ fn pump<S: std::io::Read + std::io::Write>(
                 }
             }
             "committed_transcript_with_timestamps" => {
-                if let Some((at, text)) = last_commit.take() {
-                    let b = input.buffers.lock().unwrap();
-                    if silent_filler(&text, &event, b.quiet_tail, b.samples_bytes as f64 / 32000.0) {
-                        omit_from = Some(at);
-                    }
+                if event["text"].as_str() == Some(&last_commit) {
+                    timestamps = event;
                 }
                 continue;
             }
@@ -618,6 +615,10 @@ fn pump<S: std::io::Read + std::io::Write>(
             }
         }
         let mut buffers = input.buffers.lock().unwrap();
+        // Defer a late commit until its timestamp check or final delivery.
+        if !openai && ended.is_some() {
+            continue;
+        }
         if grew {
             buffers.confirmed = Some(transcript.stable.clone());
         }

@@ -1585,8 +1585,8 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
         // 녹음 원본은 전사 결과와 관계없이 로그 폴더에 남겨 둔다.
         crate::debug_log::log(|| format!("transcription started job={job} engine={:?}", settings.transcription_engine));
         let streamed = live.and_then(|session| {
-            let quiet = upload.as_ref().map_or(0.0, |stream| stream.quiet_tail());
-            let text = session.finish_with_tail(quiet, || cancelled.load(Ordering::Relaxed));
+            let speech = upload.as_ref().map(|stream| stream.speech_map()).unwrap_or_default();
+            let text = session.finish_with_speech(speech, || cancelled.load(Ordering::Relaxed));
             crate::debug_log::log(|| format!("realtime finished job={job} ok={}", text.is_ok()));
             text.ok()
         });

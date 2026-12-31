@@ -55,7 +55,9 @@ final class RecordingUploadStream {
     /// Sends the rest of the recording to the realtime session.
     func finishLive() -> Bool {
         guard let stream = finish() else { return false }
-        live?.setQuietTail(gv_stream_quiet_tail(stream))
+        let count = (gv_stream_samples(stream) + 319) / 320
+        var speech = [UInt8](repeating: 0, count: count)
+        if gv_stream_speech_map(stream, &speech, count) == count { live?.setSpeech(speech) }
         gv_stream_free(stream)
         return true
     }

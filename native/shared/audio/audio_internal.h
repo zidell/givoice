@@ -8,7 +8,7 @@ enum { GV_FRAME_SAMPLES = 320 };
 typedef struct GvVad GvVad;
 GvVad *gv_vad_new(void);
 void gv_vad_free(GvVad *vad);
-double gv_vad_quiet_tail(const GvVad *vad, const int16_t *pending, size_t count);
+int gv_vad_speech_map(const GvVad *vad, const int16_t *pending, size_t count, uint8_t *out);
 /* Feed one zero-padded 20 ms frame in order; *nonzero: not digital zero. -1 on failure. */
 int gv_analyze_frame(GvVad *vad, const int16_t *frame, uint8_t *nonzero);
 /* After the last frame: keep decisions[f] only where Silero detected speech. */

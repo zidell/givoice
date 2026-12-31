@@ -35,8 +35,8 @@ char *fixture_live_partial(GvLive *live) {
     live_partial_text = NULL;
     return copy;
 }
-char *fixture_live_finish(GvLive *live, double quiet_tail, gboolean (*cancelled)(void *), void *data) {
-    (void)quiet_tail;
+char *fixture_live_finish(GvLive *live, const uint8_t *speech, size_t frames, gboolean (*cancelled)(void *), void *data) {
+    (void)speech; (void)frames;
     (void)live; (void)cancelled; (void)data;
     return g_strdup(live_final_text); // NULL: the connection failed.
 }
@@ -142,14 +142,9 @@ static void live_turns(void) {
     recording(TRUE);
     app.live = (GvLive *)&app;
     app.live_view = TRUE;
-    const char *tails[] = {"아", "어.", "응?", "음…", "네!", "예. "};
-    for (unsigned i = 0; i < G_N_ELEMENTS(tails); i++) {
-        g_autofree char *partial = g_strconcat("나의 대답은? ", tails[i], NULL);
-        live_partial_text = partial;
-        live_tick(NULL);
-        g_assert_cmpstr(app.live_text, ==, "\x1f나의 대답은?");
-        g_assert_cmpstr(app.live_partial, ==, partial);
-    }
+    live_partial_text = "나의 대답은? 응.";
+    live_tick(NULL);
+    g_assert_cmpstr(app.live_text, ==, "\x1f나의 대답은? 응.");
     live_partial_text = "나의 대답은? 응 맞네.";
     live_tick(NULL);
     g_assert_cmpstr(app.live_text, ==, "\x1f나의 대답은? 응 맞네.");
@@ -165,12 +160,12 @@ static void live_turns(void) {
     g_assert_cmpstr(typed->str, ==, "나의 대답은? 응|");
     reset();
     live_clear();
-    // A late commit can still be removed by the timestamp check.
+    // The realtime adapter decides which late commits to publish.
     Job pending = {.live = (GvLive *)&app};
     g_queue_push_tail(&app.jobs, &pending);
     live_partial_text = live_confirmed_text = "끝. 음.";
     live_tick(NULL);
-    g_assert_cmpstr(app.live_text, ==, "\x1f끝.");
+    g_assert_cmpstr(app.live_text, ==, "끝. 음.\x1f");
     g_queue_pop_head(&app.jobs);
     live_clear();
     // The second round loses the connection and uses the recorded audio.

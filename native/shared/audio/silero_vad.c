@@ -103,27 +103,32 @@ static float infer(GvVad *v) {
     return sigmoid(out);
 }
 
-double gv_vad_quiet_tail(const GvVad *v, const int16_t *pending, size_t count) {
-    // Use all voices, including quiet ones. Finish the partial chunks on a
-    // snapshot so a failed live connection can still use the original upload.
-    GvVad snapshot = *v;
-    for (size_t i = 0; i < count; i++) {
-        snapshot.chunk[snapshot.filled++] = pending[i] / 32768.f;
-        if (snapshot.filled == CHUNK) {
-            if (infer(&snapshot) >= SPEECH_THRESHOLD) return 0;
-            snapshot.filled = 0;
+// Finish pending PCM on an independent snapshot so a failed live request
+// can still finish the original upload unchanged.
+int gv_vad_speech_map(const GvVad *v, const int16_t *pending, size_t count, uint8_t *out) {
+    GvVad copy = *v;
+    copy.capacity = v->count + 2;
+    copy.frame_capacity = v->frame_count + 1;
+    copy.probabilities = malloc(copy.capacity * sizeof(float));
+    copy.energies = malloc(copy.frame_capacity * sizeof(float));
+    copy.voiced = NULL;
+    int status = -1;
+    if (copy.probabilities && copy.energies) {
+        if (v->count) memcpy(copy.probabilities, v->probabilities, v->count * sizeof(float));
+        if (v->frame_count) memcpy(copy.energies, v->energies, v->frame_count * sizeof(float));
+        if (count) {
+            int16_t frame[GV_FRAME_SAMPLES] = {0};
+            memcpy(frame, pending, count * sizeof(*frame));
+            if (gv_analyze_frame(&copy, frame, out + v->frame_count) < 0) goto done;
         }
+        for (size_t i = 0; i < copy.frame_count; i++) out[i] = copy.energies[i] > 0;
+        status = gv_vad_speech(&copy, out, copy.frame_count);
     }
-    if (snapshot.filled) {
-        memset(snapshot.chunk + snapshot.filled, 0, (CHUNK - snapshot.filled) * sizeof(float));
-        if (infer(&snapshot) >= SPEECH_THRESHOLD) return 0;
-    }
-    size_t last = v->count;
-    while (last && v->probabilities[last - 1] < SPEECH_THRESHOLD) last--;
-    // Require a full second without speech and preserve the usual 300 ms edge.
-    size_t samples = v->count * CHUNK + v->filled + count;
-    if (!last || samples - last * CHUNK < 16000) return 0;
-    return last * CHUNK / 16000.0 + 0.3;
+done:
+    free(copy.probabilities);
+    free(copy.energies);
+    free(copy.voiced);
+    return status;
 }
 
 GvVad *gv_vad_new(void) {

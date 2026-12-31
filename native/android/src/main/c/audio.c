@@ -34,9 +34,15 @@ JNIEXPORT jboolean JNICALL METHOD(push)(JNIEnv *env, jobject self, jlong handle,
     return JNI_TRUE;
 }
 
-JNIEXPORT jdouble JNICALL METHOD(quietTailStart)(JNIEnv *env, jobject self, jlong handle) {
+JNIEXPORT jbyteArray JNICALL METHOD(speechMap)(JNIEnv *env, jobject self, jlong handle) {
     Capture *c = (Capture *)(intptr_t)handle;
-    return c ? gv_stream_quiet_tail(c->stream) : 0;
+    size_t frames = c ? (gv_stream_samples(c->stream) + 319) / 320 : 0;
+    uint8_t *flags = malloc(frames);
+    size_t count = c ? gv_stream_speech_map(c->stream, flags, frames) : 0;
+    jbyteArray result = (*env)->NewByteArray(env, (jsize)count);
+    if (result && count) (*env)->SetByteArrayRegion(env, result, 0, (jsize)count, (jbyte *)flags);
+    free(flags);
+    return result;
 }
 
 // Empty means no speech. A null result indicates a processing error.

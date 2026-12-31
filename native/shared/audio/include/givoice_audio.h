@@ -38,9 +38,9 @@ typedef struct GvUploadStream GvUploadStream;
 GvUploadStream *gv_stream_new(void);
 int gv_stream_push(GvUploadStream *stream, const uint8_t *pcm16le, size_t bytes);
 size_t gv_stream_samples(const GvUploadStream *stream);
-/* After capture, before finish: earliest safe time (seconds) for checking
- * isolated words in trailing silence, or zero if unknown. Non-destructive. */
-double gv_stream_quiet_tail(const GvUploadStream *stream);
+/* Non-destructive snapshot before finish. One flag per 20 ms of original
+ * audio after speech and loudness analysis. Returns frames written, or zero. */
+size_t gv_stream_speech_map(const GvUploadStream *stream, uint8_t *out, size_t capacity);
 int gv_stream_finish(GvUploadStream *stream, uint8_t **output, size_t *output_size);
 void gv_stream_free(GvUploadStream *stream);
 

@@ -15,27 +15,25 @@ final class LiveTranscriptionTests: XCTestCase {
         XCTAssertEqual(OverlayPosition.hidden.bubblePosition, .hidden)
     }
 
-    func testSilentFillerRequiresASeparateTimedWord() {
-        let word: [String: Any] = ["text": "응", "type": "word", "start": 10.48, "end": 10.50]
-        let event: [String: Any] = ["text": "응.", "words": [word]]
-        XCTAssertTrue(silentFiller("응.", event: event, quiet: 9.02, duration: 10.52))
-        XCTAssertFalse(silentFiller("응.", event: event, quiet: 10.51, duration: 10.52))
-        XCTAssertFalse(silentFiller("나의 대답은? 응.", event: event, quiet: 9.02, duration: 10.52))
-        XCTAssertFalse(silentFiller("응.", event: [:], quiet: 9.02, duration: 10.52))
-        let empty: [String: Any] = ["text": "네.", "words": [[String: Any]]()]
-        XCTAssertTrue(silentFiller("네.", event: empty, quiet: 6.604, duration: 7.8))
-        XCTAssertFalse(silentFiller("네.", event: empty, quiet: 0, duration: 7.8))
-        for (end, expected) in [(8.15, true), (8.151, false), (8.18, false)] {
-            let timed: [String: Any] = ["text": "응", "type": "word", "start": 8.0, "end": end]
-            XCTAssertEqual(silentFiller("응.", event: ["text": "응.", "words": [timed]],
-                                        quiet: 7.74, duration: 9.06), expected)
+    func testLastWordUsesAlignmentAndRecordedSpeechOnly() {
+        var speech = [UInt8](repeating: 0, count: 100)
+        speech[40] = 1
+        let text = "질문? 음성."
+        func check(_ words: [[String: Any]]) -> String {
+            checkedText(text, event: ["text": text, "words": words], speech: speech)
         }
+        XCTAssertEqual(check([]), "질문?")
+        XCTAssertEqual(check([["type": "word", "text": "음성"]]), "질문?")
+        XCTAssertEqual(check([["type": "word", "text": "질문?"]]), "질문?")
+        XCTAssertEqual(check([["type": "word", "text": "음성", "start": 1.0, "end": 1.9]]), "질문?")
+        XCTAssertEqual(check([["type": "word", "text": "음성", "start": 0.8, "end": 0.81]]), text)
+        XCTAssertEqual(checkedText(text, event: nil, speech: speech), text)
     }
 
-    func testTranscriptDropsEchoesFillersAndCutOffGuesses() {
+    func testTranscriptDropsEchoesAndCutOffGuesses() {
         var transcript = LiveTranscript()
         transcript.hear("네")
-        XCTAssertEqual(transcript.display, "")
+        XCTAssertEqual(transcript.display, "네")
         transcript.hear("오늘 날씨가 정말 좋습니다")
         transcript.hear("오늘")
         XCTAssertEqual(transcript.display, "오늘 날씨가 정말 좋습니다")

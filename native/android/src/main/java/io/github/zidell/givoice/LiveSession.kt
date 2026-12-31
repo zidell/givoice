@@ -29,25 +29,32 @@ private const val PACKET = 3200
 private const val PAUSE_PACKETS = 10
 private const val LISTEN_PACKETS = 20
 private const val SETTLE_MS = 500L
-private val FILLERS = setOf("아", "어", "응", "음", "네", "예")
 
-private val previewTail = Regex("""(?:^|\s+)[아어응음네예][\p{P}\s]*$""")
-
-// Keep the original transcript for timestamp checks and the final commit.
-internal fun livePreview(text: String) = text.removeSuffix("...").replace(previewTail, "").trimEnd()
+internal fun livePreview(text: String) = text.removeSuffix("...").trimEnd()
 
 private fun letters(text: String) = text.filter { it.isLetterOrDigit() }
-internal fun silentFiller(text: String, event: JSONObject, quiet: Double, duration: Double): Boolean {
-    val token = letters(text)
-    if (quiet <= 0 || token !in FILLERS || event.optString("text") != text) return false
-    val words = event.optJSONArray("words") ?: return false
-    if (words.length() == 0) return true
-    val word = (0 until words.length()).mapNotNull { words.optJSONObject(it) }
-        .singleOrNull { it.optString("type") == "word" } ?: return false
+// Match the final Scribe word to the original 20 ms speech frames.
+internal fun checkedText(text: String, event: JSONObject?, speech: ByteArray): String {
+    val words = event?.optJSONArray("words") ?: return text
+    val segment = event.optString("text").trim()
+    if (segment.isEmpty() || !text.endsWith(segment)) return text
+    val tail = segment.takeLastWhile { !it.isWhitespace() }
+    val token = letters(tail)
+    if (token.isEmpty()) return text
+    val before = text.dropLast(tail.length).trimEnd()
+    val entries = (0 until words.length()).mapNotNull { words.optJSONObject(it) }
+    val word = entries.lastOrNull { it.optString("type") == "word" } ?: return before
+    if (letters(word.optString("text")) != token) {
+        val aligned = entries.joinToString("") { it.optString("text") }
+        return if (letters(aligned) == letters(segment.dropLast(tail.length))) before else text
+    }
     val start = word.optDouble("start")
     val end = word.optDouble("end")
-    return letters(word.optString("text")) == token && start >= quiet &&
-        end > start && end <= duration && end <= start + 0.15
+    if (!start.isFinite() || !end.isFinite() || start < 0 || end <= start) return before
+    if (speech.isEmpty() || end * 50 > speech.size + 1e-8) return text
+    val from = (start * 50).toInt()
+    val to = minOf(kotlin.math.ceil(end * 50).toInt(), speech.size)
+    return if ((from until to).any { speech[it].toInt() != 0 }) text else before
 }
 private fun joined(a: String, b: String): String {
     val next = b.trim()
@@ -120,8 +127,6 @@ internal class Transcript {
         val shown = letters(interim).length
         // Long segments alternate with cut-off guesses; keep the fuller one.
         if (heard.length + 6 < shown) return
-        // A segment that starts as a lone filler is usually noise.
-        if (shown == 0 && heard in FILLERS) return
         interim = ""
         if (heard.isNotEmpty() && !tail.contains(heard)) {
             echo = ""
@@ -192,10 +197,9 @@ internal class LiveSession(
     private var commits = 0
     private var endedAt = 0L
     private var settleAt = 0L
-    private var samples = 0L
-    private var quietTail = 0.0
-    private var lastCommit: Pair<String, String>? = null
-    private var withoutTail: String? = null
+    private var speech = byteArrayOf()
+    private var lastCommit = ""
+    private var timestamps: JSONObject? = null
     private var shown = ""
     private var confirmed = ""
     private val started = System.nanoTime()
@@ -247,7 +251,6 @@ internal class LiveSession(
         // 30 s of backlog means the connection cannot keep up.
         if (pending.size() + bytes.size > 30 * RATE * 2) return fail()
         pending.write(bytes)
-        samples += count
         heard.write(bytes)
         if (heard.size() >= PACKET) {
             val block = heard.toByteArray()
@@ -316,6 +319,8 @@ internal class LiveSession(
 
     // Trailing dots mean speech is being heard that has no text yet.
     private fun show() {
+        // Defer a late commit until its timestamp check or final delivery.
+        if (!openAI && sentEnd) return
         var text = transcript.display()
         if (!transcript.pending && voice.listening) text = joined(text, "...")
         if (text != shown || confirmed != transcript.stable) {
@@ -325,8 +330,8 @@ internal class LiveSession(
         }
     }
 
-    @Synchronized fun finish(quiet: Double = 0.0) {
-        quietTail = quiet
+    @Synchronized fun finish(speech: ByteArray = byteArrayOf()) {
+        this.speech = speech
         ended = true
         flush()
     }
@@ -342,7 +347,7 @@ internal class LiveSession(
             else (settleAt != 0L && now() - settleAt >= SETTLE_MS) ||
                 // Nothing was left to commit after the server's own VAD.
                 (now() - endedAt >= 6000 && transcript.interim.isEmpty())
-        return complete to if (complete) withoutTail ?: transcript.stable else null
+        return complete to if (complete) checkedText(transcript.stable, timestamps, speech) else null
     }
 
     /** Waits for the whole transcript after finish(); null means send the recording instead. */
@@ -381,26 +386,23 @@ internal class LiveSession(
                 "conversation.item.input_audio_transcription.completed" ->
                     transcript.done(id, event.getString("transcript"))
                 "partial_transcript" -> {
-                    // Scribe invents short words ("네", "응") out of silence.
+                    // Require fresh voice activity to start a new partial.
                     if (transcript.interim.isNotEmpty() || voice.fresh)
                         transcript.hear(event.getString("text"))
                     if (transcript.interim.isNotEmpty()) settleAt = 0
                 }
                 "committed_transcript" -> {
                     val text = event.getString("text")
-                    withoutTail = null
-                    lastCommit = if (sentEnd && transcript.stable.isNotEmpty())
-                        transcript.stable to text else null
+                    if (text.isNotBlank()) {
+                        timestamps = null
+                        lastCommit = text
+                    }
                     transcript.commit(text)
                     voice.committed()
                     if (sentEnd) settleAt = now()
                 }
                 "committed_transcript_with_timestamps" -> {
-                    lastCommit?.let { (before, text) ->
-                        if (silentFiller(text, event, quietTail, samples.toDouble() / RATE))
-                            withoutTail = before
-                    }
-                    lastCommit = null
+                    if (event.optString("text") == lastCommit) timestamps = event
                     return
                 }
                 else -> {

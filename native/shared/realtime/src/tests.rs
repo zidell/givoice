@@ -56,27 +56,21 @@ fn dots_show_speech_that_has_no_text_yet() {
 }
 
 #[test]
-fn only_an_isolated_timed_filler_in_trailing_silence_is_omitted() {
-    let event = json!({"text":"응.", "words":[{"text":"응","type":"word","start":10.48,"end":10.50}]});
-    assert!(silent_filler("응.", &event, 9.02, 10.52));
-    assert!(!silent_filler("응.", &event, 0.0, 10.52));
-    assert!(!silent_filler("응.", &event, 10.51, 10.52));
-    assert!(!silent_filler("나의 대답은? 응.", &event, 9.02, 10.52));
-    assert!(!silent_filler("응.", &json!({"text":"응."}), 9.02, 10.52));
-    let spoken = json!({"text":"응.", "words":[{"text":"응","type":"word","start":9.1,"end":9.4}]});
-    assert!(!silent_filler("응.", &spoken, 9.02, 10.52));
-    let empty = json!({"text":"네.", "words":[]});
-    assert!(silent_filler("네.", &empty, 6.604, 7.8));
-    assert!(!silent_filler("네.", &empty, 0.0, 7.8));
-    assert!(!silent_filler("응.", &empty, 6.604, 7.8));
-    let short = json!({"text":"음.", "words":[{"text":"음.","type":"word","start":8.96,"end":9.04}]});
-    assert!(silent_filler("음.", &short, 7.74, 9.06));
-    for (end, expected) in [(8.15, true), (8.151, false), (8.18, false)] {
-        let event = json!({"text":"응.", "words":[{"text":"응","type":"word","start":8.0,"end":end}]});
-        assert_eq!(silent_filler("응.", &event, 7.74, 9.06), expected);
-    }
-    let english = json!({"text":"Uh.", "words":[{"text":"Uh","type":"word","start":8.0,"end":8.12}]});
-    assert!(!silent_filler("Uh.", &english, 7.74, 9.06));
+fn final_word_uses_alignment_and_recorded_speech_only() {
+    let mut speech = vec![0; 100];
+    speech[40] = 1;
+    let text = "질문? 음성.";
+    let event = |words: Value| json!({"text":text, "words":words});
+    let timed = |start: f64, end: f64| event(json!([{"type":"word","text":"음성","start":start,"end":end}]));
+    assert_eq!(checked_text(text, &event(json!([])), &speech), "질문?");
+    assert_eq!(checked_text(text, &event(json!([{"type":"word","text":"음성"}])), &speech), "질문?");
+    assert_eq!(checked_text(text, &event(json!([{"type":"word","text":"질문?"}])), &speech), "질문?");
+    assert_eq!(checked_text(text, &timed(1.0, 1.9), &speech), "질문?");
+    assert_eq!(checked_text(text, &timed(0.8, 0.81), &speech), text);
+    assert_eq!(checked_text(text, &timed(1.0, 1.9), &[]), text);
+    assert_eq!(checked_text(text, &Value::Null, &speech), text);
+    assert_eq!(checked_text(text, &json!({"text":"음성.","words":[]}), &speech), "질문?");
+    assert_eq!(checked_text("네.", &json!({"text":"네.","words":[{"type":"word","text":"네","start":0.8,"end":0.81}]}), &speech), "네.");
 }
 
 #[test]
@@ -111,11 +105,11 @@ fn committed_words_do_not_come_back_as_interim_text() {
 }
 
 #[test]
-fn interim_text_ignores_lone_fillers_and_cut_off_guesses() {
+fn interim_keeps_single_words_and_ignores_cut_off_guesses() {
     let mut t = Transcript::default();
-    for noise in ["아.", "응.", "음.", "네."] {
-        t.hear(noise);
-        assert_eq!(t.interim, "");
+    for word in ["네.", "음성.", "yes"] {
+        t.hear(word);
+        assert_eq!(t.interim, word);
     }
     t.hear("어, 오케이");
     assert_eq!(t.interim, "어, 오케이");

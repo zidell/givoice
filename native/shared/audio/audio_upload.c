@@ -120,9 +120,11 @@ void gv_stream_free(GvUploadStream *s) {
     free(s->decisions); free(s->offsets); free(s->packets.data);
     free(s);
 }
-double gv_stream_quiet_tail(const GvUploadStream *s) {
-    if (!s || s->failed || !s->trim || s->has_carry) return 0;
-    return gv_vad_quiet_tail(s->vad, s->frame, s->pending);
+size_t gv_stream_speech_map(const GvUploadStream *s, uint8_t *out, size_t capacity) {
+    if (!s || s->failed || !s->trim || s->has_carry || !out) return 0;
+    size_t frames = s->frames + (s->pending != 0);
+    if (!frames || frames > capacity) return 0;
+    return gv_vad_speech_map(s->vad, s->frame, s->pending, out) == 0 ? frames : 0;
 }
 static int encode_packet(GvUploadStream *s, const int16_t *frame) {
     uint8_t packet[1276];

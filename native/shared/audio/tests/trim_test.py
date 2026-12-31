@@ -22,8 +22,15 @@ library.gv_stream_new.restype = ctypes.c_void_p
 library.gv_stream_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
 library.gv_stream_samples.argtypes = [ctypes.c_void_p]
 library.gv_stream_samples.restype = ctypes.c_size_t
-library.gv_stream_quiet_tail.argtypes = [ctypes.c_void_p]
-library.gv_stream_quiet_tail.restype = ctypes.c_double
+library.gv_stream_speech_map.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+library.gv_stream_speech_map.restype = ctypes.c_size_t
+
+def speech_map(stream):
+    count = (library.gv_stream_samples(stream) + 319) // 320
+    flags = ctypes.create_string_buffer(count)
+    assert library.gv_stream_speech_map(stream, flags, count) == count
+    return flags.raw
+
 library.gv_stream_finish.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
 library.gv_stream_free.argtypes = [ctypes.c_void_p]
 
@@ -60,13 +67,13 @@ last_word = max(end for start, end in reference['word_spans'])
 protected_end = math.ceil((last_word + .1) * 16000) * 2
 speech = speech[:protected_end]
 stream = library.gv_stream_new()
-assert stream and library.gv_stream_quiet_tail(stream) == 0
+assert stream and not speech_map(stream)
 assert library.gv_stream_push(stream, speech, len(speech)) == 0
-assert library.gv_stream_quiet_tail(stream) == 0
+assert any(speech_map(stream)[-50:])
 assert library.gv_stream_push(stream, bytes(64000), 64000) == 0
-assert last_word < library.gv_stream_quiet_tail(stream) < last_word + 1
+assert not any(speech_map(stream)[-90:])
 assert library.gv_stream_push(stream, speech, len(speech)) == 0
-assert library.gv_stream_quiet_tail(stream) == 0
+assert any(speech_map(stream)[-50:])
 library.gv_stream_free(stream)
 assert trim(wav(speech))[0] == 0
 assert trim(wav(bytes(16000)))[0] == 0  # Don't classify/truncate sub-second utterances.
@@ -243,9 +250,7 @@ def streamed(pcm, step):
     for at in range(0, len(pcm), step):
         assert library.gv_stream_push(stream, pcm[at:at + step], len(pcm[at:at + step])) == 0
     assert library.gv_stream_samples(stream) == len(pcm) // 2
-    tail = library.gv_stream_quiet_tail(stream)
-    assert tail == library.gv_stream_quiet_tail(stream)
-    assert 0 <= tail <= len(pcm) / 32000
+    assert speech_map(stream) == speech_map(stream)
     output, size = ctypes.c_void_p(), ctypes.c_size_t()
     status = library.gv_stream_finish(stream, ctypes.byref(output), ctypes.byref(size))
     result = ctypes.string_at(output, size.value) if output.value else None

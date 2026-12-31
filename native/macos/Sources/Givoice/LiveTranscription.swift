@@ -27,17 +27,24 @@ extension Settings {
 }
 
 private func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
-func silentFiller(_ text: String, event: [String: Any], quiet: Double, duration: Double) -> Bool {
-    let token = letters(text)
-    guard quiet > 0, ["아", "어", "응", "음", "네", "예"].contains(token),
-          event["text"] as? String == text,
-          let words = event["words"] as? [[String: Any]] else { return false }
-    if words.isEmpty { return true }
-    let spoken = words.filter { $0["type"] as? String == "word" }
-    guard spoken.count == 1, let word = spoken.first,
-          letters(word["text"] as? String ?? "") == token,
-          let start = word["start"] as? Double, let end = word["end"] as? Double else { return false }
-    return start >= quiet && end > start && end <= duration && end <= start + 0.15
+// Match the final Scribe word to the original 20 ms speech frames.
+func checkedText(_ text: String, event: [String: Any]?, speech: [UInt8]) -> String {
+    guard let words = event?["words"] as? [[String: Any]],
+          let segment = (event?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          text.hasSuffix(segment), let tail = segment.split(whereSeparator: \.isWhitespace).last else { return text }
+    let token = letters(String(tail))
+    if token.isEmpty { return text }
+    let before = String(text.dropLast(tail.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let word = words.last(where: { $0["type"] as? String == "word" }) else { return before }
+    if letters(word["text"] as? String ?? "") != token {
+        let aligned = words.compactMap { $0["text"] as? String }.joined()
+        return letters(aligned) == letters(String(segment.dropLast(tail.count))) ? before : text
+    }
+    guard let start = word["start"] as? Double, let end = word["end"] as? Double,
+          start.isFinite, end.isFinite, start >= 0, end > start else { return before }
+    if speech.isEmpty || end * 50 > Double(speech.count) + 1e-8 { return text }
+    let from = Int(start * 50), to = min(Int(ceil(end * 50)), speech.count)
+    return speech[from..<to].contains(1) ? text : before
 }
 
 private func joined(_ a: String, _ b: String) -> String {
@@ -111,8 +118,6 @@ struct LiveTranscript {
         let shown = letters(interim).count
         // Long segments alternate with cut-off guesses; keep the fuller one.
         if heard.count + 6 < shown { return }
-        // A segment that starts as a lone filler is usually noise.
-        if shown == 0 && ["아", "어", "응", "음", "네", "예"].contains(heard) { return }
         interim = ""
         if !heard.isEmpty && !tail.contains(heard) {
             echo = ""
@@ -175,13 +180,12 @@ final class LiveTranscription {
     private var commits = 0
     private var endedAt: TimeInterval = 0
     private var settleAt: TimeInterval = 0
-    private var capturedBytes = 0
-    private var quietTail = 0.0
-    private var lastCommit: (String, String)?
-    private var withoutTail: String?
+    private var speech = [UInt8]()
+    private var lastCommit = ""
+    private var timestamps: [String: Any]?
 
-    func setQuietTail(_ seconds: Double) {
-        queue.async { self.quietTail = seconds }
+    func setSpeech(_ frames: [UInt8]) {
+        queue.async { self.speech = frames }
     }
     private var shown = ""
     private var shownStable = ""
@@ -298,7 +302,7 @@ final class LiveTranscription {
                     (now - endedAt >= 6 && transcript.interim.isEmpty)
             if complete {
                 socket.cancel(with: .normalClosure, reason: nil)
-                return deliver(withoutTail ?? transcript.stable)
+                return deliver(checkedText(transcript.stable, event: timestamps, speech: speech))
             }
         }
         if now > deadline { fail() }
@@ -322,7 +326,6 @@ final class LiveTranscription {
         // 30 s of backlog means the connection cannot keep up.
         if audio.count + data.count > 960_000 { return fail() }
         audio.append(data)
-        capturedBytes += data.count
         heard.append(data)
         var fed = false
         while heard.count >= Self.packet {
@@ -381,6 +384,8 @@ final class LiveTranscription {
 
     // Trailing dots mean speech is being heard that has no text yet.
     private func show() {
+        // Defer a late commit until its timestamp check or final delivery.
+        if !openAI && sentEnd { return }
         var text = transcript.display
         if !transcript.pending && voice.listening { text = joined(text, "...") }
         if text != shown || transcript.stable != shownStable {
@@ -430,22 +435,20 @@ final class LiveTranscription {
             transcript.done(id, text)
         case "partial_transcript":
             guard let text = event["text"] as? String else { return fail() }
-            // Scribe invents short words ("네", "응") out of silence.
+            // Require fresh voice activity to start a new partial.
             if !transcript.interim.isEmpty || voice.fresh { transcript.hear(text) }
             if !transcript.interim.isEmpty { settleAt = 0 }
         case "committed_transcript":
             guard let text = event["text"] as? String else { return fail() }
-            withoutTail = nil
-            lastCommit = sentEnd && !transcript.stable.isEmpty ? (transcript.stable, text) : nil
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                timestamps = nil
+                lastCommit = text
+            }
             transcript.commit(text)
             voice.committed()
             if sentEnd { settleAt = now }
         case "committed_transcript_with_timestamps":
-            if let (before, text) = lastCommit,
-               silentFiller(text, event: event, quiet: quietTail, duration: Double(capturedBytes) / 32000) {
-                withoutTail = before
-            }
-            lastCommit = nil
+            if event["text"] as? String == lastCommit { timestamps = event }
             return
         default:
             // Too little audio for the last commit: the committed text is complete.

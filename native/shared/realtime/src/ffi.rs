@@ -49,11 +49,15 @@ extern "C" fn gv_live_failed(session: &Live) -> i32 {
 #[no_mangle]
 extern "C" fn gv_live_finish(
     session: &Live,
-    quiet_tail: f64,
+    speech: *const u8,
+    frames: usize,
     cancelled: extern "C" fn(*mut c_void) -> i32,
     data: *mut c_void,
 ) -> *mut c_char {
-    export(session.finish_with_tail(quiet_tail, || cancelled(data) != 0).ok())
+    let map = if frames == 0 { Vec::new() } else {
+        unsafe { std::slice::from_raw_parts(speech, frames) }.to_vec()
+    };
+    export(session.finish_with_speech(map, || cancelled(data) != 0).ok())
 }
 #[no_mangle]
 unsafe extern "C" fn gv_live_release(text: *mut c_char) {

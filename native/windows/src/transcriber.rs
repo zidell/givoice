@@ -241,7 +241,7 @@ extern "C" {
     fn gv_stream_new() -> *mut c_void;
     fn gv_stream_push(stream: *mut c_void, pcm: *const u8, bytes: usize) -> i32;
     fn gv_stream_samples(stream: *const c_void) -> usize;
-    fn gv_stream_quiet_tail(stream: *const c_void) -> f64;
+    fn gv_stream_speech_map(stream: *const c_void, out: *mut u8, capacity: usize) -> usize;
     fn gv_stream_finish(stream: *mut c_void, output: *mut *mut u8, output_size: *mut usize) -> i32;
     fn gv_stream_free(stream: *mut c_void);
     fn gv_trim_wav(input: *const u8, size: usize, output: *mut *mut u8, output_size: *mut usize) -> i32;
@@ -266,7 +266,12 @@ impl UploadStream {
         unsafe { gv_stream_push(self.0, bytes.as_ptr(), bytes.len()) == 0 }
     }
     pub(crate) fn samples(&self) -> usize { unsafe { gv_stream_samples(self.0) } }
-    pub(crate) fn quiet_tail(&self) -> f64 { unsafe { gv_stream_quiet_tail(self.0) } }
+    pub(crate) fn speech_map(&self) -> Vec<u8> {
+        let mut speech = vec![0; self.samples().div_ceil(320)];
+        let count = unsafe { gv_stream_speech_map(self.0, speech.as_mut_ptr(), speech.len()) };
+        speech.truncate(count);
+        speech
+    }
 }
 
 impl Drop for UploadStream {

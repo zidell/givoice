@@ -15,26 +15,23 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 class LiveSessionTest {
-    @Test fun previewDefersOnlySeparateFinalFillers() {
-        assertEquals("잘했어", livePreview("잘했어 네. ..."))
+    @Test fun previewKeepsAllWords() {
+        assertEquals("잘했어 네.", livePreview("잘했어 네. ..."))
         assertEquals("네 맞아", livePreview("네 맞아"))
         assertEquals("맞네.", livePreview("맞네."))
-        assertEquals("", livePreview("음…"))
+        assertEquals("음…", livePreview("음…"))
     }
 
-    @Test fun onlyAShortTimedWordInTrailingSilenceIsOmitted() {
-        val event = JSONObject("""{"text":"응.","words":[{"text":"응","type":"word","start":10.48,"end":10.50}]}""")
-        assertEquals(true, silentFiller("응.", event, 9.02, 10.52))
-        assertEquals(false, silentFiller("응.", event, 10.51, 10.52))
-        assertEquals(false, silentFiller("나의 대답은? 응.", event, 9.02, 10.52))
-        assertEquals(false, silentFiller("응.", JSONObject(), 9.02, 10.52))
-        val empty = JSONObject("""{"text":"네.","words":[]}""")
-        assertEquals(true, silentFiller("네.", empty, 6.604, 7.8))
-        assertEquals(false, silentFiller("네.", empty, 0.0, 7.8))
-        for ((end, expected) in listOf(8.15 to true, 8.151 to false, 8.18 to false)) {
-            val timed = JSONObject("""{"text":"응.","words":[{"text":"응","type":"word","start":8.0,"end":$end}]}""")
-            assertEquals(expected, silentFiller("응.", timed, 7.74, 9.06))
-        }
+    @Test fun finalWordUsesAlignmentAndRecordedSpeechOnly() {
+        val speech = ByteArray(100).apply { this[40] = 1 }
+        val text = "질문? 음성."
+        fun check(words: String) = checkedText(text, JSONObject("""{"text":"$text","words":$words}"""), speech)
+        assertEquals("질문?", check("[]"))
+        assertEquals("질문?", check("""[{"type":"word","text":"음성"}]"""))
+        assertEquals("질문?", check("""[{"type":"word","text":"질문?"}]"""))
+        assertEquals("질문?", check("""[{"type":"word","text":"음성","start":1,"end":1.9}]"""))
+        assertEquals(text, check("""[{"type":"word","text":"음성","start":0.8,"end":0.81}]"""))
+        assertEquals(text, checkedText(text, null, speech))
     }
 
     private val words = Vocabulary("", "")
@@ -43,10 +40,10 @@ class LiveSessionTest {
     private fun session(partials: MutableList<String>) =
         LiveSession(Provider.ElevenLabs, ModelChoice("scribe_v3_live"), words) { text, _ -> partials.add(text) }
 
-    @Test fun transcriptDropsEchoesFillersAndCutOffGuesses() {
+    @Test fun transcriptDropsEchoesAndCutOffGuesses() {
         val transcript = Transcript()
         transcript.hear("네")
-        assertEquals("", transcript.display())
+        assertEquals("네", transcript.display())
         transcript.hear("오늘 날씨가 정말 좋습니다")
         transcript.hear("오늘")
         assertEquals("오늘 날씨가 정말 좋습니다", transcript.display())
@@ -74,9 +71,10 @@ class LiveSessionTest {
                 webSocket.send("""{"message_type":"session_started"}""")
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (JSONObject(text).getBoolean("commit"))
-                    webSocket.send("""{"message_type":"committed_transcript","text":"안녕하세요."}""")
-                else webSocket.send("""{"message_type":"partial_transcript","text":"안녕하"}""")
+                if (JSONObject(text).getBoolean("commit")) {
+                    webSocket.send("""{"message_type":"committed_transcript","text":"안녕하세요. 음성."}""")
+                    webSocket.send("""{"message_type":"committed_transcript_with_timestamps","text":"안녕하세요. 음성.","words":[{"type":"word","text":"안녕하세요.","start":0.5,"end":1.5},{"type":"word","text":"음성.","start":1.5,"end":2.0}]}""")
+                } else webSocket.send("""{"message_type":"partial_transcript","text":"안녕하"}""")
             }
         }))
         server.start()
@@ -85,11 +83,12 @@ class LiveSessionTest {
         live.connect(Request.Builder().url(server.url("/")).build())
         repeat(5) { live.push(ShortArray(1600), 1600) }
         repeat(10) { live.push(tone(1600), 1600) }
+        repeat(5) { live.push(ShortArray(1600), 1600) }
         Thread.sleep(500)
-        live.finish()
+        live.finish(ByteArray(100) { if (it in 25..74) 1 else 0 })
         assertEquals("안녕하세요.", live.await({ false }))
         assertEquals("...", partials.first())
-        assertEquals("안녕하세요. ...", partials.last())
+        assertEquals(false, partials.any { it.contains("음성") })
         server.shutdown()
     }
 

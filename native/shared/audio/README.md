@@ -395,19 +395,21 @@ is clearly audible in an otherwise quiet room is now uploaded.
 
 ## Checking the last word of a live transcript
 
-All four capture paths use `gv_stream_quiet_tail` before finishing the stream.
-It reads the existing Silero probabilities before speaker separation. After
-at least one second without detected speech, the protected region extends
-300 ms past the last speech chunk, matching the upload margin. A snapshot
-checks pending samples without modifying the fallback upload.
+All four capture paths use `gv_stream_speech_map` before finishing the stream.
+The snapshot applies the same waveform detection and speaker loudness analysis
+as file uploads to each 20 ms frame, before any pauses are trimmed. This leaves
+the original upload intact for fallback.
 
-The Scribe realtime adapters request word times. Only a separate one-word
-commit received after the final packet, after other text, can be omitted.
-The text must be a single Korean filler and match the timestamp event.
-With a detected quiet tail, an explicitly empty word list qualifies. For a
-timed word the whole span must lie inside that tail and last at most 150 ms.
-A later commit overrides the decision. Missing events, missing fields,
-continuous text and untimed providers keep the text. There is no extra wait.
+For Scribe realtime, check the last word of the last matching timestamp event
+at delivery, even when the segment was committed before release. Remove that
+word if its alignment is empty or lacks valid start/end times, or if no speech
+frame overlaps its interval. There is no vocabulary or duration cutoff. A
+missing timestamp event, unavailable audio for a timed word, or unrelated
+response does not justify deleting text. Interim text is never filtered by
+spelling. After release wait for the final result before publishing changes.
+
+The previous duration rule was retired on 2026-12-31. It missed longer
+hallucinations and could hide short spoken replies.
 
 On 2026-12-30, one replay each of 28 recordings produced 20 unwanted final
 syllables. Seven had empty word lists and 13 lasted 1–80 ms, including cases
