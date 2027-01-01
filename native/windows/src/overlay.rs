@@ -21,7 +21,7 @@ const WIDTH: i32 = 260;
 const HEIGHT: i32 = 52;
 const MARGIN: i32 = 40;
 /// How far the widget widens around realtime words.
-const WIDE: i32 = 360;
+const WIDE: i32 = 570;
 const WIDE_MINIMAL: i32 = 465;
 
 /// The words being spoken, on one line. The widget only widens; once full, old
@@ -86,9 +86,8 @@ impl Position {
         )
     }
 
-    fn bubble(self) -> Self {
-        if self.is_hidden() || self.is_minimal() { return self; }
-        Self::parse(&format!("minimal_{}", self.0))
+    fn caption_padding(self) -> (i32, i32) {
+        if self.is_minimal() { (74, 12) } else { (40, 62) }
     }
 
     fn is_hidden(self) -> bool {
@@ -264,13 +263,12 @@ pub unsafe fn create(instance: *mut std::ffi::c_void, owner: HWND) -> HWND {
     hwnd
 }
 
-pub unsafe fn set_position(hwnd: HWND, position: &str, bubble: bool) {
+pub unsafe fn set_position(hwnd: HWND, position: &str) {
     if hwnd.is_null() {
         return;
     }
     let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Data);
-    let position = Position::parse(position);
-    data.position = if bubble { position.bubble() } else { position };
+    data.position = Position::parse(position);
     if data.position.is_hidden() {
         ShowWindow(hwnd, SW_HIDE);
     } else {
@@ -400,7 +398,8 @@ unsafe fn advance_caption(hwnd: HWND, data: &mut Data) {
         let mut next = caption.text.len() - 200;
         if (0xdc00..=0xdfff).contains(&caption.text[next]) { next -= 1; }
         let removed = text_width(dc, &caption.text[caption.skip..next]) as f32;
-        if caption.reach - removed >= 379.0 {
+        let (lead, tail) = data.position.caption_padding();
+        if caption.reach - removed >= (data.position.widest() - lead - tail) as f32 {
             caption.reach -= removed;
             caption.reach_goal -= removed;
             caption.skip = next;
@@ -489,7 +488,7 @@ unsafe fn paint_widget(hwnd: HWND, dc: HDC) {
             let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data;
             let position = if pointer.is_null() { Position::default() } else { (*pointer).position };
             let (base, height) = position.size();
-            let (lead, tail) = if position.is_minimal() { (74, 12) } else { (40, 62) };
+            let (lead, tail) = position.caption_padding();
             let caption = (!pointer.is_null()).then(|| &(*pointer).caption).filter(|c| !c.text.is_empty());
             let (width, scroll) = caption.map_or((base, 0), |c| c.layout(base, position.widest(), lead, tail));
             SetViewportOrgEx(dc, position.inset(width), 0, ptr::null_mut());
@@ -674,21 +673,24 @@ mod tests {
         for _ in 0..80 {
             caption.advance(50.0);
         }
-        assert_eq!(caption.layout(260, 360, 40, 62), (260, 0));
+        let normal = Position::parse("bottom_center");
+        assert_eq!(normal.size(), (260, 52));
+        let (lead, tail) = normal.caption_padding();
+        assert_eq!(caption.layout(260, normal.widest(), lead, tail), (260, 0));
         for _ in 0..80 {
             caption.advance(500.0);
         }
-        assert_eq!(caption.layout(260, 360, 40, 62), (360, 500 - 258));
-        let mini = Position::parse("bottom_center").bubble();
+        assert_eq!(caption.layout(260, normal.widest(), lead, tail), (570, 500 - 468));
+        let mini = Position::parse("minimal_bottom_center");
         assert_eq!(mini.size(), (69, 30));
         assert_eq!(mini.inset(69), 198);
         assert_eq!(caption.layout(69, mini.widest(), 74, 12), (465, 121));
         caption.advance(420.0);
         assert_eq!(caption.layout(69, mini.widest(), 74, 12), (465, 121));
-        assert!(Position::parse("hidden").bubble().is_hidden());
+        assert!(Position::parse("hidden").is_hidden());
         assert_eq!(Position::parse("bottom_left").inset(260), 0);
-        assert_eq!(Position::parse("bottom_center").inset(260), 50);
-        assert_eq!(Position::parse("bottom_right").inset(360), 0);
+        assert_eq!(Position::parse("bottom_center").inset(260), 155);
+        assert_eq!(Position::parse("bottom_right").inset(570), 0);
     }
 
     #[test]

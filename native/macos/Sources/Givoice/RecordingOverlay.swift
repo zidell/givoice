@@ -21,9 +21,10 @@ enum OverlayPosition: String, CaseIterable {
     var isMinimal: Bool { rawValue.hasPrefix("minimal_") }
     private var direction: String { isMinimal ? String(rawValue.dropFirst(8)) : rawValue }
 
-    var bubblePosition: OverlayPosition {
-        OverlayPosition(rawValue: "minimal_" + direction) ?? self
-    }
+    // Keep the clock on minimal widgets and the level bars on regular ones.
+    var captionLead: CGFloat { isMinimal ? 74 : 40 }
+    var captionTail: CGFloat { isMinimal ? 12 : 62 }
+    var captionWidth: CGFloat { isMinimal ? 379 : 468 }
 
     var title: String {
         if self == .hidden { return "표시 안 함" }
@@ -76,7 +77,8 @@ final class RecordingOverlay {
         }
     }
 
-    private var minimal = false
+    private var position: OverlayPosition = .bottomCenter
+    private var minimal: Bool { position.isMinimal }
     private var width: CGFloat { minimal ? 69 : 260 }
     private var height: CGFloat { minimal ? 30 : 52 }
     private let dot = CALayer()
@@ -93,10 +95,6 @@ final class RecordingOverlay {
     private var reachGoal: CGFloat = 0
     private var anchor = NSPoint.zero
     private var alignment: CGFloat = 0.5
-    // Match the Linux minimal caption: clock ends at 69, then a 5pt gap.
-    private let lead: CGFloat = 74
-    private let tail: CGFloat = 12
-    private let widest: CGFloat = 465
     private var shownWidth: CGFloat = 260
     private var levels = Array(repeating: CGFloat(0), count: 5)
     private var state: State?
@@ -151,7 +149,7 @@ final class RecordingOverlay {
     func show(_ state: State, position: OverlayPosition = .bottomCenter) {
         levels = Array(repeating: 0, count: 5)
         if state == .recording { elapsed = "00:00" }
-        minimal = position.isMinimal
+        self.position = position
         self.state = state
         window.setContentSize(NSSize(width: width, height: height))
         window.contentView?.layer?.cornerRadius = height / 2
@@ -164,7 +162,7 @@ final class RecordingOverlay {
         dot.isHidden = !minimal
         // The words stay while the result is made; any other state replaces them.
         if state != .transcribing { clearWords() }
-        label.isHidden = false
+        label.isHidden = !minimal && !clip.isHidden
         alignment = position.rawValue.hasSuffix("_left") ? 0 : position.rawValue.hasSuffix("_right") ? 1 : 0.5
         shownWidth = width
         phase = 0
@@ -196,6 +194,7 @@ final class RecordingOverlay {
         }
         words.attributedStringValue = styled
         words.sizeToFit()
+        label.isHidden = !minimal
         clip.isHidden = false
     }
 
@@ -213,7 +212,9 @@ final class RecordingOverlay {
         let speaking = state == .recording && levels.contains { $0 * 24 >= 1 }
         reachGoal = max(reachGoal, length + (speaking ? 12 : 0))
         reach = state == .recording ? reach + (reachGoal - reach) * 0.15 : reachGoal
-        shownWidth = max(width, lead + min(widest - lead - tail, ceil(reach)) + tail)
+        let lead = position.captionLead
+        let tail = position.captionTail
+        shownWidth = max(width, lead + min(position.captionWidth, ceil(reach)) + tail)
         let room = shownWidth - lead - tail
         window.setFrame(NSRect(x: (anchor.x - (shownWidth - width) * alignment).rounded(), y: anchor.y,
                                width: shownWidth, height: height), display: true)

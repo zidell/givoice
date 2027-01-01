@@ -930,7 +930,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // 위젯을 꺼 두었어도 타이머는 계속 돌려서 메뉴 막대의 경과 시간을 갱신한다.
         if overlayPosition.showsWidget {
             if overlay == nil { overlay = RecordingOverlay() }
-            overlay?.show(state, position: bubbleInput ? overlayPosition.bubblePosition : overlayPosition)
+            overlay?.show(state, position: overlayPosition)
         } else {
             overlay?.hide()
         }

@@ -54,8 +54,9 @@ Windows also detects some rejected input. Apps may silently
 ignore input. Select bubble for those apps. Keep the desktop widget visible
 to see previews. Linux shows the fixed bubble choice and ignores live_input.
 
-macOS and Windows use the Linux minimal design for bubble input.
-Desktop bubbles include the volume-reactive dot and clock. Provisional words
+Desktop bubbles keep the selected widget style. Live words replace the timer
+between the dot and level bars in the regular widget. The minimal widget
+keeps its clock and shows words to its right. Provisional words
 are underlined. The capsule grows around its anchor, then scrolls to the
 left. Desktop positions use the selected anchor and respect hidden.
 Direct input keeps the configured

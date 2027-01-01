@@ -9,10 +9,15 @@ final class LiveTranscriptionTests: XCTestCase {
         XCTAssertTrue(TranscriptionProvider.groq.liveModels.isEmpty)
     }
 
-    func testBubbleKeepsTheClockAtTheConfiguredAnchor() {
-        XCTAssertEqual(OverlayPosition.bottomCenter.bubblePosition, .minimalBottomCenter)
-        XCTAssertEqual(OverlayPosition.minimalTopRight.bubblePosition, .minimalTopRight)
-        XCTAssertEqual(OverlayPosition.hidden.bubblePosition, .hidden)
+    func testBubbleReservesSpaceForConfiguredWidgetStyle() {
+        let regular = OverlayPosition.bottomCenter
+        XCTAssertEqual(regular.captionLead, 40)
+        XCTAssertEqual(regular.captionWidth, 468)
+        XCTAssertEqual(regular.captionTail, 62)
+        let mini = OverlayPosition.minimalTopRight
+        XCTAssertEqual(mini.captionLead, 74)
+        XCTAssertEqual(mini.captionWidth, 379)
+        XCTAssertEqual(mini.captionTail, 12)
     }
 
     func testLastWordUsesAlignmentAndRecordedSpeechOnly() {

@@ -489,7 +489,7 @@ pub fn run() -> Result<(), String> {
         tray.hIcon = icons.idle;
         write_wide(&mut tray.szTip, "Givoice · 준비됨");
         let overlay = overlay::create(instance, hwnd);
-        overlay::set_position(overlay, &settings.overlay_position, false);
+        overlay::set_position(overlay, &settings.overlay_position);
         let state = Box::new(App {
             tray,
             icons,
@@ -1182,7 +1182,7 @@ unsafe fn set_status(hwnd: HWND, status: &str) {
 unsafe fn active_overlay(hwnd: HWND, state: overlay::State) {
     app(hwnd).overlay_expires = None;
     let current = app(hwnd);
-    overlay::set_position(current.overlay, &current.settings.overlay_position, current.bubble_input);
+    overlay::set_position(current.overlay, &current.settings.overlay_position);
     overlay::show(current.overlay, state);
     SetTimer(hwnd, 1, if current.bubble_input { 16 } else { 50 }, None);
 }
@@ -1211,7 +1211,7 @@ unsafe fn update_recording_elapsed(hwnd: HWND) {
 }
 
 unsafe fn transient_overlay(hwnd: HWND, state: overlay::State) {
-    overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position, false);
+    overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position);
     app(hwnd).overlay_expires = Some(Instant::now() + Duration::from_millis(2500));
     overlay::show(app(hwnd).overlay, state);
     SetTimer(hwnd, 1, 50, None);
@@ -1386,7 +1386,7 @@ unsafe fn type_live(hwnd: HWND) {
             app(hwnd).cursor_input = false;
             if app(hwnd).settings.live_input != "auto" { return; }
             app(hwnd).bubble_input = true;
-            overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position, true);
+            overlay::set_position(app(hwnd).overlay, &app(hwnd).settings.overlay_position);
             SetTimer(hwnd, 1, 16, None);
             show_caption(hwnd, Some(raw));
         }
@@ -3239,7 +3239,7 @@ unsafe fn save_dialog(hwnd: HWND) {
         Ok(()) => {
             TARGET_KEY.store(shortcut_key(&updated.shortcut), Ordering::SeqCst);
             TARGET_KEYS.store(shortcut_mask(&updated.recording_shortcuts()), Ordering::SeqCst);
-            overlay::set_position(app(root).overlay, &updated.overlay_position, app(root).bubble_input);
+            overlay::set_position(app(root).overlay, &updated.overlay_position);
             crate::debug_log::set_retention(updated.log_retention_hours);
             app(root).settings = updated;
             app(root).pressed = false;
