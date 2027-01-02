@@ -107,6 +107,8 @@ static RIGHT_ALT_DOWN_TIME: AtomicU32 = AtomicU32::new(0);
 static ESCAPE_CAPTURE: AtomicBool = AtomicBool::new(false);
 static ESCAPE_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 static LAST_TYPING_MS: AtomicU32 = AtomicU32::new(0);
+static CAPTION_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CAPTION_DOWN: AtomicBool = AtomicBool::new(false);
 static SUBMIT_CAPTURE: AtomicBool = AtomicBool::new(false);
 static SUBMIT_DOWN_CAPTURED: AtomicBool = AtomicBool::new(false);
 
@@ -285,6 +287,7 @@ struct App {
     cursor_input: bool,
     live_confirmed: String,
     live_caption: String,
+    caption_edit: givoice_realtime::Caption,
     typing: Option<crate::typing::Typing>,
     recording_started_at: Option<Instant>,
     recording_deadline: Option<Instant>,
@@ -323,6 +326,7 @@ impl App {
 }
 
 struct Job {
+    caption_edit: givoice_realtime::Caption,
     id: u64,
     typing: Option<crate::typing::Typing>,
     submit: bool,
@@ -508,6 +512,7 @@ pub fn run() -> Result<(), String> {
             cursor_input: false,
             live_confirmed: String::new(),
             live_caption: String::new(),
+            caption_edit: Default::default(),
             typing: None,
             recording_started_at: None,
             recording_deadline: None,
@@ -649,6 +654,18 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let target = TARGET_KEY.load(Ordering::Relaxed) as u32;
         let recording_key = recording_key_enabled(physical) || HELD_TRIGGER.load(Ordering::Relaxed) as u32 == physical;
         let root = ROOT.load(Ordering::Relaxed) as HWND;
+        if physical == VK_BACK as u32 && !recording_key {
+            let held = CAPTION_DOWN.load(Ordering::Relaxed);
+            if !down && CAPTION_DOWN.swap(false, Ordering::Relaxed) { return 1; }
+            if down && CAPTION_ACTIVE.load(Ordering::Relaxed) &&
+                ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_SHIFT].iter()
+                    .any(|key| GetAsyncKeyState(*key as i32) < 0) {
+                CAPTION_DOWN.store(true, Ordering::Relaxed);
+                PostMessageW(root, KEY_MESSAGE, VK_BACK as usize, 1);
+                return 1;
+            }
+            if held { return 1; }
+        }
         // Only remember time, never text. Shift also produces ordinary characters.
         let capture = SUBMIT_CAPTURE.load(Ordering::Relaxed);
         if capture && down && !recording_key && matches!(physical as u16,
@@ -798,7 +815,13 @@ unsafe extern "system" fn root_proc(
             0
         }
         KEY_MESSAGE => {
-            handle_key(hwnd, wparam as u32, lparam != 0);
+            if wparam == VK_BACK as usize && CAPTION_ACTIVE.load(Ordering::Relaxed) {
+                let current = app(hwnd);
+                current.caption_edit.delete(current.live_caption.trim_end_matches("...").trim_end());
+                show_caption(hwnd, None);
+            } else {
+                handle_key(hwnd, wparam as u32, lparam != 0);
+            }
             0
         }
         CHIME_FINISHED_MESSAGE => {
@@ -1350,9 +1373,11 @@ unsafe fn start(hwnd: HWND) {
 unsafe fn show_caption(hwnd: HWND, raw: Option<String>) {
     let current = app(hwnd);
     if let Some(text) = raw { current.live_caption = text; }
-    let text = current.live_caption.trim_end_matches("...").trim_end();
+    let text = current.caption_edit.apply(current.live_caption.trim_end_matches("...").trim_end());
+    CAPTION_ACTIVE.store(!text.is_empty() && current.recording.is_some() &&
+        current.settings.overlay_position != overlay::HIDDEN_POSITION, Ordering::Relaxed);
     let sure = if text.starts_with(&current.live_confirmed) { current.live_confirmed.len() } else { 0 };
-    overlay::set_words(current.overlay, text, sure);
+    overlay::set_words(current.overlay, &text, sure);
 }
 
 unsafe fn type_live(hwnd: HWND) {
@@ -1449,6 +1474,7 @@ unsafe fn start_with_sound(hwnd: HWND, play_start_sound: bool) {
             app(hwnd).bubble_input = bubble;
             app(hwnd).live_confirmed.clear();
             app(hwnd).live_caption.clear();
+            app(hwnd).caption_edit = Default::default();
             app(hwnd).typing = (cursor && !app(hwnd).transcribing() && !app(hwnd).paste_scheduled)
                 .then(|| crate::typing::Typing::new(GIVOICE_INPUT_MARKER));
             app(hwnd).live = live;
@@ -1511,6 +1537,7 @@ unsafe fn play_recording_limit_sound(hwnd: HWND) {
 
 
 unsafe fn stop(hwnd: HWND, limit_reached: bool) {
+    CAPTION_ACTIVE.store(false, Ordering::Relaxed);
     crate::debug_log::log(|| "recording stop requested".into());
     let Some(recording) = app(hwnd).recording.take() else {
         crate::debug_log::log(|| "recording stop ignored reason=no_recording".into());
@@ -1565,7 +1592,9 @@ unsafe fn stop(hwnd: HWND, limit_reached: bool) {
     app(hwnd).next_job += 1;
     let job = app(hwnd).next_job;
     let typing = app(hwnd).typing.take();
+    let caption_edit = std::mem::take(&mut app(hwnd).caption_edit);
     app(hwnd).jobs.push_back(Job {
+        caption_edit,
         typing,
         id: job,
         submit: app(hwnd).continue_turn,
@@ -1647,7 +1676,7 @@ unsafe fn complete_job(hwnd: HWND, id: u64, result: Result<String, String>) {
     let Some(job) = app(hwnd).jobs.iter_mut().find(|job| job.id == id) else {
         return;
     };
-    job.result = Some(result);
+    job.result = Some(result.map(|raw| job.caption_edit.apply(&raw)));
     deliver_ready(hwnd);
 }
 
@@ -1757,6 +1786,7 @@ unsafe fn settle_overlay(hwnd: HWND) {
 /// Esc는 지금 위젯에 보이는 것을 취소한다. 녹음 중이면 그 녹음만 버리고 앞서
 /// 끝낸 녹음의 변환은 이어 간다. 변환만 남았다면 변환을 모두 취소한다.
 unsafe fn cancel(hwnd: HWND) {
+    CAPTION_ACTIVE.store(false, Ordering::Relaxed);
     let cancelling_turn = app(hwnd).continue_turn;
     app(hwnd).continue_turn = false;
     app(hwnd).restart_after_paste = false;

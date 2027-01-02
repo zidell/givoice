@@ -177,7 +177,8 @@ static gboolean input(GIOChannel *channel, GIOCondition condition, void *user) {
     // A momentary blank while listening must not shrink the widget back.
     if (fresh || !recording || parts[4][1]) {
         g_free(live_text);
-        live_text = next_live ? g_strdup(parts[4] + 1) : NULL;
+        // A lone boundary means the user deleted the last visible character.
+        live_text = next_live && !g_str_equal(parts[4] + 1, "\x1f") ? g_strdup(parts[4] + 1) : NULL;
     }
     if (resized) {
         minimal = next_minimal;
@@ -311,7 +312,7 @@ static void draw_words(cairo_t *cr, double lead, double tail, double *left, doub
     double inner = window_width() - lead - tail;
     double width = MAX(widget_width(), lead + MIN(inner, reach) + tail);
     double room = width - lead - tail;
-    double scroll = MAX(0, reach - inner) - skipped_width;
+    double scroll = MAX(0, MIN(reach, length_now + gap) - inner) - skipped_width;
     double x = (window_width() - width) * (caption_align + 1) / 2;
     int height = widget_height();
     cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.9);

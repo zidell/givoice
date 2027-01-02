@@ -1,6 +1,11 @@
 #pragma once
 #include "core.h"
 
+typedef struct GvCaption GvCaption;
+GvCaption *gv_caption_new(void);
+void gv_caption_delete(GvCaption *edit, const char *raw);
+char *gv_caption_apply(GvCaption *edit, const char *raw);
+void gv_caption_free(GvCaption *edit);
 typedef struct GvLive GvLive;
 GvLive *gv_live_new(const char *model, const char *key, const char *language,
                     const char *keyterms, int no_verbatim);

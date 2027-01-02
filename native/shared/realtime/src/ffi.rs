@@ -1,5 +1,24 @@
 //! The GTK thread owns the session until stop, then transfers it to the job.
-use super::{Config, Live};
+use super::{Caption, Config, Live};
+
+#[no_mangle]
+extern "C" fn gv_caption_new() -> *mut Caption {
+    Box::into_raw(Box::new(Caption::default()))
+}
+#[no_mangle]
+unsafe extern "C" fn gv_caption_delete(edit: &mut Caption, raw: *const c_char) {
+    edit.delete(value(raw))
+}
+#[no_mangle]
+unsafe extern "C" fn gv_caption_apply(edit: &Caption, raw: *const c_char) -> *mut c_char {
+    export(Some(edit.apply(value(raw))))
+}
+#[no_mangle]
+unsafe extern "C" fn gv_caption_free(edit: *mut Caption) {
+    if !edit.is_null() {
+        drop(Box::from_raw(edit))
+    }
+}
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 unsafe fn value<'a>(s: *const c_char) -> &'a str {

@@ -182,7 +182,8 @@ final class RecordingOverlay {
 
     /// `settled` is the start of `text` the service will not change any more.
     func setWords(_ text: String, settled: String) {
-        guard state == .recording || state == .transcribing, !text.isEmpty else { return }
+        guard state == .recording || state == .transcribing else { return }
+        guard !text.isEmpty else { clearWords(); return }
         let line = text.replacingOccurrences(of: "\n", with: " ")
         let styled = NSMutableAttributedString(string: line, attributes: [
             .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.white,
@@ -219,7 +220,7 @@ final class RecordingOverlay {
         window.setFrame(NSRect(x: (anchor.x - (shownWidth - width) * alignment).rounded(), y: anchor.y,
                                width: shownWidth, height: height), display: true)
         clip.frame = NSRect(x: lead, y: 0, width: room, height: height)
-        words.setFrameOrigin(NSPoint(x: -max(0, (reach - room).rounded()),
+        words.setFrameOrigin(NSPoint(x: -max(0, (min(reach, length) - room).rounded()),
                                      y: ((height - words.frame.height) / 2).rounded()))
     }
 

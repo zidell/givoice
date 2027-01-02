@@ -1,5 +1,36 @@
 import Foundation
 
+// A backspace fixes the prefix the user actually saw. Only subsequent
+// speech can extend it, even when the recognizer revises its last words.
+struct CaptionEdit {
+    private var source = ""
+    private var kept = ""
+    private(set) var raw = ""
+    var line: String { applying(to: raw) }
+
+    mutating func show(_ text: String) { raw = text }
+
+    mutating func deleteLast() {
+        let visible = line
+        guard !visible.isEmpty else { return }
+        kept = String(visible.dropLast())
+        source = raw
+    }
+
+    func applying(to text: String) -> String {
+        guard !source.isEmpty else { return text }
+        let tail: String
+        if text.hasPrefix(source) {
+            tail = String(text.dropFirst(source.count).drop(while: { ".,!?。！？…".contains($0) }))
+        } else {
+            let count = source.split(whereSeparator: \.isWhitespace).count
+            let rest = text.split(whereSeparator: \.isWhitespace).dropFirst(count)
+            tail = rest.isEmpty ? "" : " " + rest.joined(separator: " ")
+        }
+        return kept + (kept.last?.isWhitespace != false ? String(tail.drop(while: \.isWhitespace)) : tail)
+    }
+}
+
 extension TranscriptionProvider {
     var liveModels: [String] {
         switch self {

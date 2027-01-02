@@ -29,6 +29,7 @@ public:
         auto bus = QDBusConnection::sessionBus();
         bus.registerObject("/com/videostew/givoice/Keyboard", this, QDBusConnection::ExportAllSlots);
         bus.connect(app, path, iface, "StateChanged", this, SLOT(stateChanged(bool)));
+        bus.connect(app, path, iface, "CaptionChanged", this, SLOT(captionChanged(bool)));
         bus.connect(app, path, iface, "SubmitStateChanged", this, SLOT(submitStateChanged(bool)));
         bus.connect(app, path, iface, "TriggerChanged", this, SLOT(refreshTriggers()));
         bus.connect(app, path, iface, "TriggersChanged", this, SLOT(triggersChanged(QStringList)));
@@ -38,6 +39,7 @@ public:
             [this](const QString &, const QString &, const QString &owner) {
                 ++m_generation;
                 m_active = false;
+                m_captionActive = false;
                 m_submitActive = false;
                 ++m_submitGeneration;
                 ++m_triggerGeneration;
@@ -86,15 +88,26 @@ public:
         if (m_consumed.contains(event->nativeScanCode)) {
             if (event->state == KeyboardKeyState::Released) {
                 m_consumed.remove(event->nativeScanCode);
+                if (event->nativeScanCode == m_captionScan) m_captionScan = 0;
                 if (event->nativeScanCode == m_submitScan) {
                     m_submitScan = 0;
                     submitKey(false);
                 }
+            } else if (event->nativeScanCode == m_captionScan && m_captionActive && !effects->isScreenLocked()) {
+                deleteCaption();
             }
             return true;
         }
         const auto mods = event->modifiersRelevantForGlobalShortcuts;
         const bool shortcut = mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        if (m_captionActive && !effects->isScreenLocked() && event->key == Qt::Key_Backspace &&
+            !shortcut && !(mods & Qt::ShiftModifier) && event->state == KeyboardKeyState::Pressed) {
+            m_captionScan = event->nativeScanCode;
+            m_consumed.insert(m_captionScan);
+            input()->keyboard()->addFilteredKey(m_captionScan);
+            deleteCaption();
+            return true;
+        }
         const bool plainSpace = event->key == Qt::Key_Space && !shortcut && !(mods & Qt::ShiftModifier);
         // Only retain a timestamp. A space passed to the editor extends the typing burst.
         const bool typing = m_typing.isValid() && m_typing.elapsed() < 1000;
@@ -152,12 +165,20 @@ private Q_SLOTS:
         ++m_generation;
         m_active = active;
     }
+    void captionChanged(bool active) {
+        m_captionActive = active;
+        if (!active) m_captionScan = 0;
+    }
     void submitStateChanged(bool active) {
         ++m_submitGeneration;
         m_submitActive = active;
         if (!active) m_typing.invalidate();
     }
 private:
+    void deleteCaption() {
+        QDBusConnection::sessionBus().asyncCall(
+            QDBusMessage::createMethodCall(app, path, iface, "DeleteCaption"), 1000);
+    }
     void submitKey(bool down) {
         auto message = QDBusMessage::createMethodCall(app, path, iface, "Submit");
         message << down;
@@ -231,6 +252,8 @@ private:
     }
     QVector<const ShortcutPreset *> m_triggers;
     uint32_t m_recordScan = 0;
+    bool m_captionActive = false;
+    uint32_t m_captionScan = 0;
     uint32_t m_submitScan = 0;
     bool m_recordNotified = false;
     unsigned m_triggerGeneration = 0;

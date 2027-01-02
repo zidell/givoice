@@ -76,6 +76,7 @@ typedef struct {
     guint live_timer;
     char *live_text;  // Transcript so far, shown in the widget only.
     char *live_partial, *live_confirmed;
+    GvCaption *caption;
     gboolean live_view;
     Spectrum spectrum;
     double bands[5];
@@ -93,6 +94,7 @@ static void stop_recording(StopReason reason);
 static void start_recording(gboolean shortcut);
 static void start_recording_with_sound(gboolean shortcut, gboolean play_start_sound);
 static void process_results(void);
+static void render_caption(GvCaption *edit);
 static void cancel_jobs(void);
 static void discard_settings(GtkWidget *w, void *user);
 static void keyboard_done(GVariant *values, const GError *error, void *user);
@@ -148,6 +150,7 @@ static void set_state(State state) {
         state = TRANSCRIBING;
     app.state = state;
     portal_capture_escape(&app.portal, state != IDLE);
+    if (state != RECORDING) portal_capture_caption(&app.portal, FALSE);
     update_submit_capture();
     g_autofree char *event =
         g_strdup_printf("state=%d pending=%u", state, g_queue_get_length(&app.jobs));
@@ -251,6 +254,14 @@ static gboolean key_press(GtkWidget *w, GdkEventKey *event, void *user) {
 #define HOLD_TO_TALK_US G_USEC_PER_SEC
 static void shortcut(const char *id, gboolean pressed, void *user) {
     (void)user;
+    if (g_str_equal(id, "delete-caption")) {
+        if (pressed && app.portal.caption_active && app.live && app.live_partial) {
+            if (!app.caption) app.caption = gv_caption_new();
+            gv_caption_delete(app.caption, app.live_partial);
+            render_caption(app.caption);
+        }
+        return;
+    }
     if (g_str_equal(id, "submit")) {
         if (pressed && !app.stop_timer && app.portal.submit_active) {
             ++app.turn_generation;
@@ -509,6 +520,7 @@ typedef struct {
     GCancellable *cancel;
     gboolean paste, ready, submit;
     GvLive *live;
+    GvCaption *caption;
     guint turn_generation;
     guint references;
 } Job;
@@ -532,6 +544,7 @@ static void job_free(void *data) {
     g_free(j->path);
     gv_stream_free(j->upload);
     gv_live_free(j->live);
+    gv_caption_free(j->caption);
     g_free(j->text);
     g_clear_error(&j->error);
     g_clear_object(&j->cancel);
@@ -569,9 +582,18 @@ static gboolean live_tick(void *user) {
         app.live_confirmed = g_strdup(confirmed);
         gv_live_release(confirmed);
     }
+    if (text && app.live_partial && (!*text || g_str_equal(text, "..."))) {
+        // The widget holds its last line across empty interim updates.
+        gv_live_release(text);
+        text = NULL;
+    }
     if (text) {
         g_free(app.live_partial);
         app.live_partial = g_strdup(text);
+        if (g_str_has_suffix(text, "...")) {
+            app.live_partial[strlen(text) - 3] = 0;
+            g_strchomp(app.live_partial);
+        }
         g_autofree char *event =
             g_strdup_printf("live text characters=%ld", g_utf8_strlen(text, -1));
         debug_log(event);
@@ -579,17 +601,20 @@ static gboolean live_tick(void *user) {
     }
     if (!app.live_partial)
         return G_SOURCE_CONTINUE;
-    g_free(app.live_text);
-    // A unit separator marks where the words that may still change begin.
-    size_t sure = app.live_confirmed && g_str_has_prefix(app.live_partial, app.live_confirmed)
-                      ? strlen(app.live_confirmed)
-                      : 0;
-    size_t visible = strlen(app.live_partial);
-    app.live_text = visible ? g_strdup_printf("%.*s\x1f%.*s", (int)sure, app.live_partial,
-                                               (int)(visible - sure), app.live_partial + sure)
-                            : g_strdup("");
-    update_overlay();
+    render_caption(app.live ? app.caption : j->caption);
     return G_SOURCE_CONTINUE;
+}
+static void render_caption(GvCaption *edit) {
+    char *edited = edit ? gv_caption_apply(edit, app.live_partial) : NULL;
+    const char *line = edited ? edited : app.live_partial;
+    size_t sure = app.live_confirmed && g_str_has_prefix(line, app.live_confirmed)
+                      ? strlen(app.live_confirmed) : 0;
+    g_free(app.live_text);
+    app.live_text = *line ? g_strdup_printf("%.*s\x1f%s", (int)sure, line, line + sure) : g_strdup(edit ? "\x1f" : "");
+    portal_capture_caption(&app.portal, app.live && app.live_view && app.state == RECORDING &&
+                           *line && g_strcmp0(app.settings.overlay_position, "hidden") != 0);
+    gv_live_release(edited);
+    update_overlay();
 }
 static void live_stop_updates(void) {
     if (app.live_timer)
@@ -599,6 +624,8 @@ static void live_stop_updates(void) {
 static void live_clear(void) {
     live_stop_updates();
     g_clear_pointer(&app.live, gv_live_free);
+    g_clear_pointer(&app.caption, gv_caption_free);
+    portal_capture_caption(&app.portal, FALSE);
     g_clear_pointer(&app.live_text, g_free);
     g_clear_pointer(&app.live_partial, g_free);
     g_clear_pointer(&app.live_confirmed, g_free);
@@ -839,6 +866,12 @@ static void transcribed(GObject *obj, GAsyncResult *result, void *user) {
     GTask *task = G_TASK(result);
     Job *j = g_task_get_task_data(task);
     j->text = g_task_propagate_pointer(task, &j->error);
+    if (j->text && j->caption) {
+        char *edited = gv_caption_apply(j->caption, j->text);
+        g_free(j->text);
+        j->text = g_strdup(edited);
+        gv_live_release(edited);
+    }
     j->ready = TRUE;
     show_final_text(j);
     debug_log(j->error ? "transcription finished error" : "transcription finished success");
@@ -1135,6 +1168,7 @@ static void finish_recording(StopReason reason) {
     j->path = g_strdup(app.wav);
     j->upload = upload;
     j->live = live;
+    j->caption = g_steal_pointer(&app.caption);
     j->submit = app.continue_turn;
     j->paste = app.from_shortcut || j->submit;
     j->turn_generation = app.turn_generation;
@@ -1483,6 +1517,7 @@ static void save_settings(GtkWidget *w, void *user) {
     }
     settings_clear(&app.settings);
     app.settings = next;
+    if (app.live && app.live_partial) render_caption(app.caption);
     reset_key_field();
     update_submit_capture();
     prune_recordings(app.logs_dir, next.retention_hours);

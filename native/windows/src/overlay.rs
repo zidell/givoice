@@ -407,6 +407,9 @@ unsafe fn advance_caption(hwnd: HWND, data: &mut Data) {
     }
     let length = text_width(dc, &caption.text[caption.skip..]) as f32;
     let speaking = data.indicator == Indicator::Recording && data.levels.iter().any(|v| v * 24.0 >= 1.0);
+    // Keep the last visible character in view when a deletion shortens a long line.
+    caption.reach = caption.reach.min(length + 12.0);
+    caption.reach_goal = caption.reach_goal.min(length + 12.0);
     caption.advance(length + if speaking { 12.0 } else { 0.0 });
     if data.indicator != Indicator::Recording { caption.reach = caption.reach_goal; }
     SelectObject(dc, previous);

@@ -2,6 +2,15 @@ import XCTest
 @testable import Givoice
 
 final class LiveTranscriptionTests: XCTestCase {
+    func testCaptionDeleteSurvivesLateFinal() {
+        var caption = CaptionEdit()
+        caption.show("오늘 날씨👩‍💻")
+        caption.deleteLast()
+        XCTAssertEqual(caption.line, "오늘 날씨")
+        caption.deleteLast()
+        XCTAssertEqual(caption.applying(to: "오늘 날씨. 다시"), "오늘 날 다시")
+    }
+
     func testCursorOnlyByDefaultAndRealtimeChoices() {
         XCTAssertEqual(Settings().liveInput, "direct")
         XCTAssertEqual(TranscriptionProvider.openAI.liveModels, ["gpt-live-transcribe"])

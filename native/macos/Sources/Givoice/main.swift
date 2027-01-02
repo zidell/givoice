@@ -14,6 +14,7 @@ private enum Phase {
 /// 녹음 한 번을 전사하는 작업. 녹음이 끝나는 대로 하나씩 생기고, 전사는 서로
 /// 겹쳐 돌 수 있지만 결과는 녹음한 순서대로 붙여넣는다.
 private final class TranscriptionJob {
+    var caption = CaptionEdit()
     var live: LiveTranscription?
     var typing: LiveTyping?
     let transcriber = Transcriber()
@@ -51,6 +52,7 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType,
         let flags = event.flags
         // The tap source runs on the main run loop, so the phase behind this
         // decision is the same one the handler below will act on.
+        if app.deleteCaption(type: type, code: code, flags: flags) { return nil }
         consumed = app.consumesFunctionTrigger(code: code) || app.consumesEscape(type: type, code: code) ||
             app.consumesSubmit(type: type, code: code, flags: flags)
         let repeatedSubmit = type == .keyDown && code == 49 &&
@@ -114,6 +116,8 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var live: LiveTranscription?
     private var liveToken = UUID()
     private var bubbleInput = false
+    private var caption = CaptionEdit()
+    private var captionKeyDown = false
     private var cursorInput = false
     private var liveTyping: LiveTyping?
     private var recordingStartedAt: TimeInterval?
@@ -557,10 +561,27 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return sound
     }
 
+    func deleteCaption(type: CGEventType, code: CGKeyCode, flags: CGEventFlags) -> Bool {
+        guard code == kVK_Delete else { return false }
+        if type == .keyUp {
+            defer { captionKeyDown = false }
+            return captionKeyDown
+        }
+        guard type == .keyDown, phase == .recording, bubbleInput, overlayPosition.showsWidget,
+              flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
+              !caption.line.isEmpty else { return captionKeyDown }
+        captionKeyDown = true
+        caption.deleteLast()
+        overlay?.setWords(caption.line, settled: caption.line)
+        return true
+    }
+
     private func typeLive(_ raw: String, settled: String, token: UUID) {
         guard liveToken == token else { return }
         if bubbleInput {
-            let line = raw.hasSuffix("...") ? String(raw.dropLast(3)) : raw
+            let heard = raw.hasSuffix("...") ? String(raw.dropLast(3)) : raw
+            caption.show(heard.trimmingCharacters(in: .whitespacesAndNewlines))
+            let line = caption.line
             overlay?.setWords(line, settled: line.hasPrefix(settled) ? settled : "")
             return
         }
@@ -665,6 +686,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             // Encode while recording so stopping does not wait for the whole file.
             let token = UUID()
             liveToken = token
+            caption = CaptionEdit()
             live = settings.liveModel.map { model in
                 LiveTranscription(settings: settings, model: model) { [weak self] text, settled in
                     DispatchQueue.main.async { self?.typeLive(text, settled: settled, token: token) }
@@ -746,6 +768,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         DebugLog.shared.record("recording stopped; audio restore attempted; saved=\(url.lastPathComponent)")
         recordingURL = nil
         let job = TranscriptionJob()
+        job.caption = caption
         job.submit = continueTurn
         job.session = session
         jobs.append(job)
@@ -795,7 +818,7 @@ final class GivoiceApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private func complete(_ job: TranscriptionJob, with result: Result<String, Error>) {
         // 취소된 작업은 목록에서 이미 빠져 있다.
         guard jobs.contains(where: { $0 === job }) else { return }
-        job.result = result
+        job.result = result.map { job.caption.applying(to: $0) }
         // Show the finished text right away; only finalizing it waits.
         if case .success(let transcript) = result, let typing = job.typing, typing.wrote {
             let text = settings.applyingReplacements(to: transcript)

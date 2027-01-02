@@ -21,10 +21,17 @@ export default class GivoiceEscape extends Extension {
         this._submitDown = new Set();
         this._typingTimer = 0;
         this._typingUntil = 0;
+        this._captionGrab = 0;
+        this._captionDown = false;
         this._submitGrabs = new Map();
         this._submitGeneration = 0;
         this._overrides = [];
         this._pressed = global.display.connect('accelerator-activated', (_display, action) => {
+            if (this._captionGrab && action === this._captionGrab) {
+                this._captionDown = true;
+                this._deleteCaption();
+                return;
+            }
             if (this._submitGrabs.has(action)) {
                 const key = this._submitGrabs.get(action);
                 if (!this._submitDown.has(key)) {
@@ -38,6 +45,11 @@ export default class GivoiceEscape extends Extension {
             this._cancel();
         });
         this._released = global.display.connect('accelerator-deactivated', (_display, action) => {
+            if (this._captionGrab && action === this._captionGrab) {
+                this._captionDown = false;
+                this._caption(this._captionActive);
+                return;
+            }
             if (this._submitGrabs.has(action)) {
                 this._submitDown.delete(this._submitGrabs.get(action));
                 this._submit(false);
@@ -52,6 +64,9 @@ export default class GivoiceEscape extends Extension {
             Gio.BusNameWatcherFlags.NONE,
             (bus, name, owner) => {
                 this._owner = owner;
+                this._captionSubscription = bus.signal_subscribe(owner, IFACE,
+                    'CaptionChanged', PATH, null, Gio.DBusSignalFlags.NONE,
+                    (_bus, _sender, _path, _iface, _signal, parameters) => this._caption(parameters.deep_unpack()[0]));
                 this._submitSubscription = bus.signal_subscribe(owner, IFACE,
                     'SubmitStateChanged', PATH, null, Gio.DBusSignalFlags.NONE,
                     (_bus, _sender, _path, _iface, _signal, parameters) => {
@@ -91,6 +106,7 @@ export default class GivoiceEscape extends Extension {
                         }
                     });
             }, bus => {
+                this._clearCaption();
                 this._submitGeneration++;
                 this._submitActive = false;
                 this._syncSubmitGrabs();
@@ -158,6 +174,32 @@ export default class GivoiceEscape extends Extension {
             Gio.DBusCallFlags.NONE, 1000, null, (bus, result) => {
                 try { bus.call_finish(result); } catch (_) { /* App exited. */ }
             });
+    }
+
+    _caption(active) {
+        this._captionActive = active;
+        if (active && !this._captionGrab) {
+            this._captionGrab = global.display.grab_accelerator('BackSpace', Meta.KeyBindingFlags.TRIGGER_RELEASE);
+            if (this._captionGrab)
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._captionGrab), Shell.ActionMode.NORMAL);
+        } else if (!active && !this._captionDown && this._captionGrab) {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._captionGrab), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(this._captionGrab);
+            this._captionGrab = 0;
+        }
+    }
+
+    _deleteCaption() {
+        if (!this._captionActive || !this._owner) return;
+        Gio.DBus.session.call(this._owner, PATH, IFACE, 'DeleteCaption', null, null,
+            Gio.DBusCallFlags.NONE, 1000, null, null);
+    }
+
+    _clearCaption() {
+        if (this._captionSubscription) Gio.DBus.session.signal_unsubscribe(this._captionSubscription);
+        this._captionSubscription = 0;
+        this._captionDown = false;
+        this._caption(false);
     }
 
     _submit(down) {
@@ -267,6 +309,7 @@ export default class GivoiceEscape extends Extension {
     }
 
     disable() {
+        this._clearCaption();
         this._submitGeneration++;
         this._submit(false);
         this._submitActive = false;

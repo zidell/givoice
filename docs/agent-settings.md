@@ -54,6 +54,11 @@ Windows also detects some rejected input. Apps may silently
 ignore input. Select bubble for those apps. Keep the desktop widget visible
 to see previews. Linux shows the fixed bubble choice and ignores live_input.
 
+During recording, plain Backspace edits the visible bubble one character at
+a time. The edited prefix is kept when recognition finishes. Later speech
+can still extend it. Direct typing and hidden widgets leave Backspace with
+the focused application. Linux requires the KDE or GNOME integration.
+
 Desktop bubbles keep the selected widget style. Live words replace the timer
 between the dot and level bars in the regular widget. The minimal widget
 keeps its clock and shows words to its right. Provisional words

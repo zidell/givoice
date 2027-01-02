@@ -247,7 +247,7 @@ Log in again after the initial helper installation, or load the bootstrap in KWi
 Givoice also requests helper loading at startup. The helper observes Givoice's
 D-Bus recording state, releases its cancellation state when the app exits, and
 keeps a consumed Escape held through key-up without touching the recording shortcut.
-The Space-turn helper uses a new plugin ID (`givoice-shortcuts-v8`) so KWin
+The caption editing helper uses a new plugin ID (`givoice-shortcuts-v9`) so KWin
 does not reuse an older library cached in the current session. Startup unloads
 the earlier helper before loading this one.
 

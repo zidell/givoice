@@ -19,6 +19,8 @@ use tungstenite::{client::IntoClientRequest, Message};
 
 #[cfg(target_os = "linux")]
 mod ffi;
+mod caption;
+pub use caption::Caption;
 #[cfg(test)]
 mod tests;
 

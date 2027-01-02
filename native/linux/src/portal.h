@@ -18,7 +18,7 @@ typedef struct {
     void *user;
     gboolean keyboard_pending, shortcuts_pending, clipboard_enabled;
     gboolean ibus_managed;
-    gboolean escape_active;
+    gboolean escape_active, caption_active;
     gboolean submit_active, submit_down;
     gboolean native_shortcut, record_down;
     gboolean recover_keyboard, recover_shortcuts, backend_lost;
@@ -36,5 +36,6 @@ void portal_enable_keyboard(Portal *p, PortalResult callback, void *user);
 gboolean portal_key(Portal *p, int keysym, gboolean pressed, GError **error);
 gboolean portal_set_text(Portal *p, const char *text, GError **error);
 
+void portal_capture_caption(Portal *p, gboolean active);
 void portal_capture_escape(Portal *p, gboolean active);
 void portal_capture_submit(Portal *p, gboolean active);
