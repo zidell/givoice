@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-PolyForm-Perimeter-1.0.0
 #pragma once
 #include <stddef.h>
 #include <string.h>

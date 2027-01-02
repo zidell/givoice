@@ -1,12 +1,12 @@
 # Givoice
 
-[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: PolyForm Perimeter](https://img.shields.io/badge/License-PolyForm%20Perimeter-blue.svg)](LICENSE)
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
 [![Givoice transcribe una respuesta de voz y la pega en el chat](assets/demo.gif)](https://zidell.github.io/givoice/?lang=es)
 
-> Givoice es un proyecto personal publicado de forma gratuita. Puedes usarlo libremente, pero no se aceptan sugerencias de funciones, informes de errores ni solicitudes de soporte. Si necesitas algo distinto, haz un fork bajo la GPLv3 y adáptalo.
+> Givoice es un proyecto personal publicado de forma gratuita. Puedes usarlo libremente, pero no se aceptan sugerencias de funciones, informes de errores ni solicitudes de soporte. Si necesitas algo distinto, haz un fork y adáptalo. No puedes distribuirlo como un producto competidor.
 
 Givoice es una aplicación de dictado que transcribe las grabaciones del micrófono y pega el texto resultante en el campo activo. Mantiene deliberadamente un conjunto pequeño de funciones y está implementada de forma nativa, con un objetivo de memoria en reposo de unos 20 MB. Puedes usar una API de OpenAI, ElevenLabs o Groq (Groq puede usarse gratis). No incluye un modelo propio.
 
@@ -136,4 +136,4 @@ Puedes consultar el estado y los errores en el menú de la barra de menús o de 
 - Ubuntu: `~/.local/share/givoice/logs/` (o `$XDG_DATA_HOME/givoice/logs/`)
 - Ejecuciones de desarrollo: `dist-native/logs/`
 
-El [aviso de privacidad](docs/privacy.md) explica cómo se envía el audio y se almacenan las claves de API. El código fuente está disponible bajo la [licencia GNU GPL v3](LICENSE).
+El [aviso de privacidad](docs/privacy.md) explica cómo se envía el audio y se almacenan las claves de API. El código fuente está disponible bajo la [PolyForm Perimeter License 1.0.0](LICENSE): puedes usarlo y modificarlo, pero no distribuir un producto competidor, ni siquiera gratis. Las extensiones de KWin y GNOME Shell usan la [GPL](LICENSE.GPL-3.0). Las versiones publicadas antes de este cambio siguen bajo la GPLv3.

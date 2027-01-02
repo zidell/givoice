@@ -1,12 +1,12 @@
 # Givoice
 
-[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: PolyForm Perimeter](https://img.shields.io/badge/License-PolyForm%20Perimeter-blue.svg)](LICENSE)
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
 [![Givoice transcribes a spoken reply and pastes it into a chat](assets/demo.gif)](https://zidell.github.io/givoice/?lang=en)
 
-> Givoice is a personal project released for free. You are welcome to use it, but feature requests, bug reports, and support requests are not accepted. If you need something different, fork it under the GPLv3 and adapt it.
+> Givoice is a personal project released for free. You are welcome to use it, but feature requests, bug reports, and support requests are not accepted. If you need something different, fork it and adapt it. You may not distribute it as a competing product.
 
 Givoice is a voice-input app that transcribes microphone recordings and pastes the resulting text into the active input field. It deliberately keeps the feature set small and is implemented natively, with an idle-memory target of roughly 20 MB. Use an OpenAI, ElevenLabs, or Groq API key (Groq can be used for free). It does not bundle a model.
 
@@ -152,4 +152,4 @@ You can check app status and errors in the menu-bar or tray menu. **Logs & Recor
 
 The [privacy notice](docs/privacy.md) explains how audio is sent and API keys are stored.
 
-The source code is available under the [GNU General Public License v3.0](LICENSE).
+The source code is available under the [PolyForm Perimeter License 1.0.0](LICENSE): you may use and change it, but not distribute a competing product, even for free. The KWin and GNOME Shell extensions are under the [GPL](LICENSE.GPL-3.0). Versions published before this change remain under the GPLv3.

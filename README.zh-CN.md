@@ -1,12 +1,12 @@
 # Givoice
 
-[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: PolyForm Perimeter](https://img.shields.io/badge/License-PolyForm%20Perimeter-blue.svg)](LICENSE)
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
 [![Givoice 将语音回复转成文字并粘贴到聊天窗口](assets/demo.gif)](https://zidell.github.io/givoice/?lang=zh-CN)
 
-> 这是个人开发并免费公开的应用。欢迎自由使用，但不接受功能建议、错误报告或使用支持请求。如需其他功能，请依据 GPLv3 fork 后自行修改。
+> 这是个人开发并免费公开的应用。欢迎自由使用，但不接受功能建议、错误报告或使用支持请求。如需其他功能，请 fork 后自行修改，但不得作为竞争产品分发。
 
 Givoice 是一款语音输入应用：它将麦克风录音转写为文字，并粘贴到当前输入框。应用以原生方式实现，只保留必要功能，目标是在空闲时使用约 20 MB 内存。可选择 OpenAI、ElevenLabs 或 Groq API（Groq 可免费使用）；应用不附带模型。
 
@@ -134,4 +134,4 @@ Groq 密钥归属于所选项目，免费层有请求和音频处理限制。提
 - Ubuntu：`~/.local/share/givoice/logs/`（或 `$XDG_DATA_HOME/givoice/logs/`）
 - 开发运行：`dist-native/logs/`
 
-[隐私说明](docs/privacy.md)介绍音频传输和 API 密钥存储方式。源代码采用 [GNU GPL v3 许可证](LICENSE)发布。
+[隐私说明](docs/privacy.md)介绍音频传输和 API 密钥存储方式。源代码采用 [PolyForm Perimeter 1.0.0](LICENSE) 发布：可以使用和修改，但不得分发竞争产品，即使免费也不行。KWin 和 GNOME Shell 扩展采用 [GPL](LICENSE.GPL-3.0)。本次变更之前发布的版本仍适用 GPLv3。

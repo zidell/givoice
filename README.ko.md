@@ -1,12 +1,12 @@
 # Givoice
 
-[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: PolyForm Perimeter](https://img.shields.io/badge/License-PolyForm%20Perimeter-blue.svg)](LICENSE)
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
 [![Givoice가 말로 한 답장을 글자로 바꿔 채팅창에 붙여넣는 모습](assets/demo.gif)](https://zidell.github.io/givoice/?lang=ko)
 
-> 개인이 만들어 무료로 공개하는 앱입니다. 자유롭게 쓰셔도 되지만 기능 제안, 버그 신고, 사용 지원은 받지 않습니다. 원하는 기능이 있으면 GPLv3에 따라 포크해서 고쳐 쓰세요.
+> 개인이 만들어 무료로 공개하는 앱입니다. 자유롭게 쓰셔도 되지만 기능 제안, 버그 신고, 사용 지원은 받지 않습니다. 원하는 기능이 있으면 포크해서 고쳐 쓰세요. 다만 경쟁 제품으로 배포할 수는 없습니다.
 
 Givoice는 마이크로 녹음된 음성을 텍스트로 변환해 현재 입력창에 붙여넣는 보이스 입력 앱입니다. 가장 단순한 형태로 최소한의 기능만 제공하며, 네이티브로 구현해 대기 메모리 20MB 안팎을 목표로 합니다. OpenAI, ElevenLabs, Groq API를 선택할 수 있습니다. 자체 모델은 포함하지 않으며 Groq API는 무료로도 사용할 수 있습니다.
 
@@ -162,4 +162,4 @@ Groq 키는 선택한 프로젝트에 귀속되고 무료 tier에는 요청·오
 
 음성 전송과 API 키 저장 방식은 [개인정보 안내](docs/privacy.md)에 설명되어 있습니다.
 
-소스 코드는 [GNU GPL v3 라이선스](LICENSE)로 공개합니다.
+소스 코드는 [PolyForm Perimeter 1.0.0](LICENSE)으로 공개합니다. 쓰고 고칠 수 있지만 경쟁 제품으로는 무료로도 배포할 수 없습니다. KWin·GNOME Shell 확장은 [GPL](LICENSE.GPL-3.0)이며, 이 변경 전에 공개한 버전은 GPLv3로 남습니다.

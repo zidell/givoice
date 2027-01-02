@@ -24,6 +24,7 @@ install -Dm644 "$root/native/shared/audio/THIRD_PARTY_NOTICES.txt" "$stage/usr/s
 install -Dm644 "$root/native/linux/README.md" "$stage/usr/share/doc/givoice/linux-readme.md"
 install -Dm644 "$root/native/linux/vendor/tomlc17/LICENSE" "$stage/usr/share/doc/givoice/tomlc17-LICENSE"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/doc/givoice/copyright"
+install -Dm644 "$root/LICENSE.GPL-3.0" "$stage/usr/share/doc/givoice/LICENSE.GPL-3.0"
 mkdir -p "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: givoice

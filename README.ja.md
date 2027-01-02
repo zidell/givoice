@@ -1,12 +1,12 @@
 # Givoice
 
-[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/zidell/givoice/actions/workflows/ci.yml/badge.svg)](https://github.com/zidell/givoice/actions/workflows/ci.yml) [![License: PolyForm Perimeter](https://img.shields.io/badge/License-PolyForm%20Perimeter-blue.svg)](LICENSE)
 
 [English](README.md) | [한국어](README.ko.md) | [中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
 [![Givoice が音声を文字に変換し、チャットに貼り付ける様子](assets/demo.gif)](https://zidell.github.io/givoice/?lang=ja)
 
-> 個人が作って無料で公開しているアプリです。自由に使っていただけますが、機能の提案、バグ報告、使い方のサポートは受け付けていません。必要な機能があれば、GPLv3に従ってフォークして改変してください。
+> 個人が作って無料で公開しているアプリです。自由に使っていただけますが、機能の提案、バグ報告、使い方のサポートは受け付けていません。必要な機能があれば、フォークして改変してください。ただし、競合製品として配布することはできません。
 
 Givoiceは、マイクの録音を文字起こしし、現在の入力欄へ貼り付ける音声入力アプリです。必要な機能だけをネイティブ実装し、待機時メモリは約20 MBを目標にしています。OpenAI・ElevenLabs・Groq APIを選べます。独自モデルは搭載していません（Groqは無料でも利用できます）。
 
@@ -135,4 +135,4 @@ Groqキーは選択したプロジェクトに属し、無料枠にはリクエ�
 - Ubuntu: `~/.local/share/givoice/logs/`（または`$XDG_DATA_HOME/givoice/logs/`）
 - 開発実行: `dist-native/logs/`
 
-[プライバシー通知](docs/privacy.md)では音声送信とAPIキー保存について説明しています。ソースコードは[GNU GPL v3ライセンス](LICENSE)で公開しています。
+[プライバシー通知](docs/privacy.md)では音声送信とAPIキー保存について説明しています。ソースコードは[PolyForm Perimeter 1.0.0](LICENSE)で公開しています。利用と改変はできますが、無料であっても競合製品は配布できません。KWinとGNOME Shellの拡張は[GPL](LICENSE.GPL-3.0)です。この変更より前に公開した版はGPLv3のままです。
